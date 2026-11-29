@@ -13,6 +13,7 @@
 // they drive.
 
 #include "gt4r/formats/course/ai_line.h"
+#include "vfs/vfs.h"
 #include "gt4r/race/simulation.h"
 #include "gt4r/sim/ai/course_lines.h"
 #include "gt4r/sim/ai/tables.h"
@@ -188,11 +189,13 @@ public:
     // The same over any cars (kept by the caller while the field lives).
     Field(const Cars& cars, const course::AiData& data, const Program& program, std::span<const size_t> computer, const Pace& pace = {});
     ~Field();
-    // With the course's driver file read from the disc (crs/<course>.ad). Throws std::runtime_error without one.
+    // With the course's driver file read from the disc (crs/<course>.ad), a mod's first when `vfs` is given. Throws
+    // std::runtime_error without one.
     static std::unique_ptr<Field> open(Disc& disc, const std::string& course, const Session& session, std::span<const size_t> computer,
-                                       const Pace& pace = {});
-    // The file of a course (crs/<course>.ad), nullopt when the disc has none.
-    static std::optional<course::AiData> read(Disc& disc, const std::string& course);
+                                       const Pace& pace = {}, const gt3r::Vfs* vfs = nullptr);
+    // The file of a course (crs/<course>.ad): through `vfs` when given (a mod's replacing the disc's, as the course file
+    // itself is read), else the disc's; nullopt when there is none.
+    static std::optional<course::AiData> read(Disc& disc, const std::string& course, const gt3r::Vfs* vfs = nullptr);
 
     // The inputs during a start's countdown: the engines held around their shift speed.
     void hold(std::span<race::CarInput> inputs);
