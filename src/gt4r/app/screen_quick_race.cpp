@@ -31,6 +31,7 @@
 #include "gt4r/app/page.h"
 
 #include "base/log.h"
+#include "gt4r/formats/db/mod_courses.h"
 #include "gt4r/formats/db/race_events.h"
 #include "gt4r/formats/db/race_labels.h"
 #include "gt4r/menu/game.h"
@@ -369,6 +370,18 @@ private:
                 if (!seen.insert(c.label).second || !app.vfs()->exists("crs/" + c.label)) continue;
                 QuickEvent q;
                 q.kind = Kind::Arcade, q.id = "arcade:" + c.label, q.course = c.label, q.name = q.course_name = course_name(c.label);
+                cat.events.push_back(events_.size());
+                events_.push_back(std::move(q));
+            }
+            if (!cat.events.empty()) categories_.push_back(std::move(cat));
+        }
+        // The mods' courses (formats/db/mod_courses.h): Arcade's single race on each, as on a disc course.
+        {
+            Category cat{"Single Race", "Mods' courses", {}};
+            for (const db::ModCourseDef& c : app.db() ? app.db()->mod_courses().courses() : std::vector<db::ModCourseDef>{}) {
+                if (!app.vfs()->exists("crs/" + c.label)) continue;
+                QuickEvent q;
+                q.kind = Kind::Arcade, q.id = "arcade:" + c.label, q.course = c.label, q.name = q.course_name = c.name;
                 cat.events.push_back(events_.size());
                 events_.push_back(std::move(q));
             }

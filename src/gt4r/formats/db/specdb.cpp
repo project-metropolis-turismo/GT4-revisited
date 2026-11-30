@@ -1,6 +1,7 @@
 #include "gt4r/formats/db/specdb.h"
 
 #include "gt4r/formats/db/mod_cars.h"
+#include "gt4r/formats/db/mod_courses.h"
 #include "gt4r/formats/db/mod_makers.h"
 #include "gt4r/formats/db/specdb_prologue.h"
 
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <set>
 
 namespace gt4r::db {
 
@@ -208,7 +210,7 @@ Strings Strings::parse(ByteSpan d) {
     return s;
 }
 
-SpecDb::SpecDb(Reader read, const Lister& list, std::string language) : read_(std::move(read)), language_(std::move(language)) {
+SpecDb::SpecDb(Reader read, const Lister& list, std::string language) : read_(std::move(read)), list_(list), language_(std::move(language)) {
     for (const std::string& name : list("specdb"))
         if (!name.empty() && name.back() == '/') {
             folder_ = "specdb/" + name;
@@ -271,7 +273,50 @@ void SpecDb::prepare_mods() {
         if (l) mods_->extend(name, *l);
     for (auto& [name, s] : strings_)
         if (s) mods_->extend(name, *s);
+    prepare_mod_courses();
     mods_state_ = 2;
+}
+
+// The mods' courses, after their cars (the course names go into the pools after the cars' strings).
+void SpecDb::prepare_mod_courses() {
+    std::vector<ModCourseDef> defs;
+    if (!prologue_ && list_) {
+        std::vector<std::string> files = list_("crs/");
+        if (files.empty()) files = list_("crs");
+        const std::set<std::string> present(files.begin(), files.end());
+        for (const std::string& f : files) {
+            if (f.size() <= 4 || f.compare(f.size() - 4, 4, ".ini") != 0) continue;
+            const std::string label = f.substr(0, f.size() - 4);
+            if (!present.count(label)) {
+                LOG_WARN("Mod course %s: crs/%s.ini without a course file crs/%s", label.c_str(), label.c_str(), label.c_str());
+                continue;
+            }
+            const std::optional<Bytes> text = read_("crs/" + f);
+            if (!text) continue;
+            std::string error;
+            if (std::optional<ModCourseDef> d = parse_mod_course(std::string_view(reinterpret_cast<const char*>(text->data()), text->size()), label, &error)) {
+                d->file = "crs/" + f;
+                defs.push_back(std::move(*d));
+            } else
+                LOG_WARN("Mod course %s: %s", label.c_str(), error.c_str());
+        }
+    }
+    ModCourses c = defs.empty() ? ModCourses() : ModCourses::build(*this, defs);
+    for (const ModCourses::Status& st : c.statuses())
+        if (!st.loaded()) LOG_WARN("Mod course %s: %s", st.label.c_str(), st.error.c_str());
+        else LOG_INFO("Mod course %s added", st.label.c_str());
+    courses_of_mods_ = std::make_unique<ModCourses>(std::move(c));
+    for (auto& [name, t] : tables_)
+        if (t) courses_of_mods_->extend(name, *t);
+    for (auto& [name, l] : labels_)
+        if (l) courses_of_mods_->extend(name, *l);
+    for (auto& [name, st] : strings_)
+        if (st) courses_of_mods_->extend(name, *st);
+}
+
+const ModCourses& SpecDb::mod_courses() {
+    prepare_mods();
+    return *courses_of_mods_;
 }
 
 const ModCars& SpecDb::mod_cars() {
@@ -368,6 +413,7 @@ const Table* SpecDb::table(const std::string& name) {
         if (const std::optional<Bytes> file = read_(folder_ + file_name + ".dbt")) t = Table::parse(*file);
         if (t && prologue_) t = prologue::to_gt4(name, *t, *this);
         if (t && mods_) mods_->extend(name, *t);
+        if (t && courses_of_mods_) courses_of_mods_->extend(name, *t);
         it = tables_.emplace(name, std::move(t)).first;
     }
     return it->second ? &*it->second : nullptr;
@@ -381,6 +427,7 @@ const Labels* SpecDb::labels(const std::string& name) {
         if (const std::optional<Bytes> file = read_(folder_ + (prologue_ ? prologue::file_name(name) : name) + ".idi")) l = Labels::parse(*file);
         if (l && prologue_) l = prologue::to_gt4(std::move(*l));
         if (l && mods_) mods_->extend(name, *l);
+        if (l && courses_of_mods_) courses_of_mods_->extend(name, *l);
         it = labels_.emplace(name, std::move(l)).first;
     }
     return it->second ? &*it->second : nullptr;
@@ -393,6 +440,7 @@ const Strings* SpecDb::strings(const std::string& name) {
         std::optional<Strings> s;
         if (const std::optional<Bytes> file = read_(folder_ + name + ".sdb")) s = Strings::parse(*file);
         if (s && mods_) mods_->extend(name, *s);
+        if (s && courses_of_mods_) courses_of_mods_->extend(name, *s);
         it = strings_.emplace(name, std::move(s)).first;
     }
     return it->second ? &*it->second : nullptr;

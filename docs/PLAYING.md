@@ -213,6 +213,21 @@ the textures of the 3D models, the menus' pictures and the race display's pictur
 race display picture drawn larger than the original takes the original's place on screen. Mods' cars are below; their
 events and liveries are not read.
 
+**Mods' courses**: a mod adds a course with three files in `files/crs/`: the course file `<label>`, its drivers' lines
+`<label>.ad`, and `<label>.ini`, which names it and a donor, a course of the disc whose database row it starts from:
+
+```ini
+[course]
+name = Shibuya 06
+donor = akasaka   ; a disc course
+max_cars = 6      ; optional: the most cars on it
+surface = dry     ; optional: dry, wet, dirt or snow
+```
+
+The label is lower-case letters, digits and `_`, and not one of the disc's. The course is listed and named like a disc
+course: *Quick race* shows each in *Single Race: Mods' courses*, and the custom race offers it. A course logo of its own
+goes in `files/piece/crs_logo/<label>.img`.
+
 **PCSX2 texture packs** can be added in Settings > Mods. **Choose folder** registers the folder containing
 `replacements/` (or `replacements/` itself), so keep the folder available while the mod is on. **Choose ZIP**
 unpacks an archive into Mods, with no `mod.ini` required. The ZIP can have `replacements/` at its root or inside its

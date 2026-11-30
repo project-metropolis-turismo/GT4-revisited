@@ -167,6 +167,10 @@ if(GT4R_BUILD_TOOLS AND NOT IOS) # (no command-line tools or tests on a phone)
   file(GLOB GT4TOOL_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/gt4tool/*.cpp)
   add_executable(gt4tool ${GT4TOOL_SOURCES})
   target_link_libraries(gt4tool PRIVATE gt4r_engine)
+  # crstool: a course file and its drivers' file read from the host's disk with the game's own readers (courses made
+  # outside the game, such as the mods' courses).
+  add_executable(crstool tools/crstool/crstool.cpp)
+  target_link_libraries(crstool PRIVATE gt4r_engine)
   # A developer's check: routines of the user's own program run in the shared engine's interpreter, against ours.
   file(GLOB GT4DIFF_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/gt4diff/*.cpp)
   set(GT3R_EE ${GT3R_DIR}/tools/diffharness)
