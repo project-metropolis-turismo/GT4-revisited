@@ -523,6 +523,7 @@ std::string Runtime::translate(const Value& module, const std::string& page, con
             if (const std::string* t = p->text().find(m->path(), key)) return *t;
         }
     }
+    if (const std::string* t = added_text("*", key)) return *t;
     return key;
 }
 

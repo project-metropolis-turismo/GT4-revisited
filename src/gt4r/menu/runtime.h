@@ -304,6 +304,13 @@ public:
     std::string translate(const script::Value& module, const std::string& page, const std::string& key);
     // A text of ours for a key of a page of the text (a mod maker's name under "TunerName"), over every project's.
     void add_text(const std::string& page, const std::string& key, const std::string& text) { added_text_[page][key] = text; }
+    // add_text's for the page, else for any page ("*": a key that is a mod's own label, as a mod course's).
+    const std::string* added_text(const std::string& page, const std::string& key) const {
+        for (const std::string& p : {page, std::string("*")})
+            if (const auto it = added_text_.find(p); it != added_text_.end())
+                if (const auto t = it->second.find(key); t != it->second.end()) return &t->second;
+        return nullptr;
+    }
     std::shared_ptr<LiveWidget> common_page(const std::string& name);
     // Calls a widget's script function now, to its end (a wait in it is passed over).
     script::Value call_now(LiveWidget& w, const std::string& name, std::vector<script::Value> args);

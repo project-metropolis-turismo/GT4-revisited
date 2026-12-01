@@ -13,6 +13,7 @@
 // country page its button (image/piece/tuner_logo2/<key>.png): the mod's pictures (ModMakers::picture). Arcade's makers'
 // page (ArcadeProject::MakerRoot) lists MakerData `<nation>_makers` that have cars: the key goes on its country's.
 
+#include "gt4r/formats/db/mod_courses.h"
 #include "gt4r/formats/db/mod_cars.h"
 #include "gt4r/formats/db/mod_makers.h"
 #include "gt4r/menu/game_internal.h"
@@ -152,6 +153,10 @@ void use_mod_makers(Database& d) {
         d.names.makers[m.maker] = m.key, d.names.tuners[m.tuner] = m.key;
         if (d.rt) d.rt->add_text("TunerName", m.key, m.name), d.rt->add_text("TunerDoc", m.key, m.description.empty() ? m.name : m.description);
     }
+    // The mods' courses' names where the pages translate a course's label (formats/db/mod_courses.h).
+    if (d.rt)
+        for (const db::ModCourseDef& c : d.db->mod_courses().courses())
+            for (const char* page : {"CourseName", "CourseNameCaption", "*"}) d.rt->add_text(page, c.label, c.name);
 }
 
 void add_mod_cars_to_lists(GameNatives& n, const std::shared_ptr<Module>& into) {

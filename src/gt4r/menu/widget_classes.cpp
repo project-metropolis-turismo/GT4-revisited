@@ -1774,6 +1774,7 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
                 LiveWidget* page = w->page();
                 Project* p = page ? r->project_of(*page) : nullptr;
                 const std::string where = w->data.has("key_page") ? w->data.text("key_page") : page ? page->name : std::string();
+                if (const std::string* t = r->added_text(where, key)) return Value::string(*t);
                 return Value::string(p ? p->translate(where, key) : key);
             };
             a->write = [w](const Value& v) { w->set_property("value", v); };
