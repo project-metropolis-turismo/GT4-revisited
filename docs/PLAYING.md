@@ -228,6 +228,12 @@ The label is lower-case letters, digits and `_`, and not one of the disc's. The 
 course: *Quick race* shows each in *Single Race: Mods' courses*, and the custom race offers it. A course logo of its own
 goes in `files/piece/crs_logo/<label>.img`.
 
+**Course telemetry** (for a course's maker): with `GT4R_TELEMETRY=<file.csv>` set, every step of a race goes to that file:
+the time (the race's clock), the car's place in the course's frame, heading, speeds, controls, the height of the road under
+each wheel (and the wheels with no road under them) and the collision step's wall and car hits. `GT4R_TELEMETRY_CARS`
+picks the cars: `0` (the default: the player's car in a single race), `all`, or a list such as `0,2`. F8 marks the next
+row, a place to look at; each new race in the same run of the app is a new `run` in the file.
+
 **PCSX2 texture packs** can be added in Settings > Mods. **Choose folder** registers the folder containing
 `replacements/` (or `replacements/` itself), so keep the folder available while the mod is on. **Choose ZIP**
 unpacks an archive into Mods, with no `mod.ini` required. The ZIP can have `replacements/` at its root or inside its

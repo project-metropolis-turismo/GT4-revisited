@@ -6,6 +6,7 @@
 
 #include "gt4r/input/player_controls.h"
 #include "gt4r/menu/program_tables.h"
+#include "gt4r/sim/telemetry.h"
 
 #include "app/button_prompts.h"
 #include "base/file.h"
@@ -902,6 +903,8 @@ SDL_AppResult App::event(const SDL_Event& e) {
         else if (disc_ && !screens_.empty() && !screens_.back()->follows_aspect()) push_dropped_mod(path);
     }
     if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F12 && !e.key.repeat) screenshot_wanted_ = true;
+    // (GT4R_TELEMETRY: a mark on the telemetry's next row, a place to look at)
+    if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F8 && !e.key.repeat) sim::telemetry::mark();
 #if GT3R_XR
     if (xr_ && e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F9 && !e.key.repeat) xr_->recenter(); // (Recenter view)
 #endif

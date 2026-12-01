@@ -9,6 +9,7 @@
 #include "gt4r/sim/rules_wheels.h"
 #include "gt4r/sim/rules_build.h"
 #include "gt4r/sim/rules_start.h"
+#include "gt4r/sim/telemetry.h"
 
 #include "base/ee_math.h"
 #include "gt4r/disc/disc.h"
@@ -1044,6 +1045,7 @@ void Session::step_once(std::span<const race::CarInput> inputs, const Decider& d
     // (❓ the race flow counts its countdown down after the step)
     if (countdown_ > 0) --countdown_;
     if (!countdown) ++steps_;
+    if (telemetry::enabled()) telemetry::step(*this);
 }
 
 void Session::step(std::span<const race::CarInput> inputs, float dt) {
