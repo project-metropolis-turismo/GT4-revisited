@@ -24,6 +24,14 @@ struct Log {
 };
 
 std::atomic<int> marks{0};
+std::atomic<double> frame_longest{0.0}; // the longest frame since the last row (ms)
+std::atomic<double> frame_fps{0.0};     // the frame rate counter's
+
+// Whether the rows carry the drawing's pace (GT4R_TELEMETRY_FPS set, besides GT4R_TELEMETRY).
+bool frames_on() {
+    static const bool on = [] { const char* v = std::getenv("GT4R_TELEMETRY_FPS"); return v && *v && *v != '0'; }();
+    return on;
+}
 
 Log& log() {
     static Log l = [] {
@@ -51,7 +59,7 @@ Log& log() {
         std::fprintf(l.file,
                      "run,step,t,car,driver,lap,course_v,x,y,z,heading_deg,speed_kmh,vx,vy,vz,fwd_ms,side_ms,yaw_rate,"
                      "steer,throttle,brake,gear,contact_kind,contact,wall_j,car_hit,hits,hit_parts,"
-                     "g0,g1,g2,g3,miss,mark\n");
+                     "g0,g1,g2,g3,miss,mark%s\n", frames_on() ? ",frame_ms,fps" : "");
         std::fprintf(stderr, "telemetry: writing %s (F8 marks a place)\n", path);
         return l;
     }();
@@ -68,6 +76,13 @@ void mark() {
     std::fprintf(stderr, "telemetry: mark %d\n", n);
 }
 
+void frame(double ms, double fps) {
+    if (!frames_on() || !log().file) return;
+    double was = frame_longest.load();
+    while (ms > was && !frame_longest.compare_exchange_weak(was, ms)) {}
+    frame_fps.store(fps);
+}
+
 void step(const Session& s) {
     Log& l = log();
     if (!l.file) return;
@@ -78,6 +93,7 @@ void step(const Session& s) {
     const auto cars = s.cars();
     const auto& hits = s.hits();
     const int mark_now = marks.exchange(0);
+    const double frame_ms = frame_longest.exchange(0.0);
     const long step = std::lround(s.time() * 60.0);
     auto log_car = [&](size_t i) {
         if (i >= cars.size()) return;
@@ -100,12 +116,14 @@ void step(const Session& s) {
         for (int w = 0; w < 4; ++w) miss |= r.g[w].miss ? 1 << w : 0;
         std::fprintf(l.file,
                      "%d,%ld,%.4f,%zu,%d,%d,%.2f,%.3f,%.3f,%.3f,%.2f,%.2f,%.3f,%.3f,%.3f,%.3f,%.3f,%.4f,"
-                     "%.3f,%.3f,%.3f,%d,%d,%.4f,%.1f,%.4f,%d,%s,%.3f,%.3f,%.3f,%.3f,%d,%d\n",
+                     "%.3f,%.3f,%.3f,%d,%d,%.4f,%.1f,%.4f,%d,%s,%.3f,%.3f,%.3f,%.3f,%d,%d",
                      l.run, step, s.time(), i, int(r.control), c.lap, c.course_v, c.position.x, c.position.y, c.position.z,
                      heading, c.speed * 3.6f, c.velocity.x, c.velocity.y, c.velocity.z, c.speed, side,
                      r.yaw_rate.host(), c.steer, c.throttle, c.brake, c.gear, int(c.contact_kind), c.contact, c.wall_hit,
                      c.car_hit, n, parts.c_str(), r.g[0].height.host(), r.g[1].height.host(), r.g[2].height.host(),
                      r.g[3].height.host(), miss, mark_now);
+        if (frames_on()) std::fprintf(l.file, ",%.2f,%.1f", frame_ms, frame_fps.load());
+        std::fputc('\n', l.file);
     };
     if (l.all)
         for (size_t i = 0; i < cars.size(); ++i) log_car(i);

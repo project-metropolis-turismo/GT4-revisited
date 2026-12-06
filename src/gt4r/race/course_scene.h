@@ -12,6 +12,7 @@
 #include "gt4r/formats/course/runway.h"
 #include "gt4r/race/animated_models.h"
 #include "gt4r/race/gadgets.h"
+#include "gt4r/race/scenery_lists.h"
 #include "race/clut_animations.h"
 #include "race/occluder.h"
 #include "race/scenery_fade.h"
@@ -68,9 +69,10 @@ public:
     // The reflection's strength on the road: the environment's color and gain (Env0 +0xC10..+0xC1C).
     float reflection_gain() const { return reflection_gain_; }
 
-    // The scenery models the view draws from `eye` (null: all of them). Valid while the scene lives.
+    // The scenery models the view draws from `eye` (null: all of them; also while F7 has turned the lists off,
+    // scenery_lists.h). Valid while the scene lives.
     const std::vector<u16>* visible_nodes(const render::Vec3& eye, View view = View::Race) const {
-        return vis_[size_t(view)].visible(eye.x, eye.y, eye.z);
+        return scenery_lists_on.load(std::memory_order_relaxed) ? vis_[size_t(view)].visible(eye.x, eye.y, eye.z) : nullptr;
     }
     // The environment block's values (fog, lights, sun, shadows), as the shared engine reads them.
     const gt3r::race::SunParams& env() const { return env_; }

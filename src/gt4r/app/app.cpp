@@ -6,6 +6,7 @@
 
 #include "gt4r/input/player_controls.h"
 #include "gt4r/menu/program_tables.h"
+#include "gt4r/race/scenery_lists.h"
 #include "gt4r/sim/telemetry.h"
 
 #include "app/button_prompts.h"
@@ -637,9 +638,11 @@ SDL_AppResult App::iterate() {
     if (xr_dt_ > 0) dt = std::min(xr_dt_, 0.1);
 #endif
     idle_cursor(now);
+    const double frame_ms = fps_last_ ? double(now - fps_last_) / 1e6 : 0.0;
     if (fps_last_) ++fps_frames_, fps_time_ += double(now - fps_last_) / 1e9; // (a picture's frame: with the wait in it)
     fps_last_ = now;
     if (fps_time_ >= 0.5) fps_shown_ = fps_frames_ / fps_time_, fps_frames_ = 0, fps_time_ = 0;
+    if (sim::telemetry::enabled()) sim::telemetry::frame(frame_ms, fps_shown_); // (the drawing's pace on the rows)
     if (!sweep_.empty()) dt = 1.0 / 60.0; // (a sweep's frames: a 60th of a second each, as fast as they come)
     if (!shot_path_.empty() || recorder_) {
         // Pictures do not depend on the machine's speed: a frame is a 60th of a second, and the
@@ -905,6 +908,10 @@ SDL_AppResult App::event(const SDL_Event& e) {
     if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F12 && !e.key.repeat) screenshot_wanted_ = true;
     // (GT4R_TELEMETRY: a mark on the telemetry's next row, a place to look at)
     if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F8 && !e.key.repeat) sim::telemetry::mark();
+    // (the scenery's visibility lists off and on again: scenery_lists.h)
+    if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F7 && !e.key.repeat)
+        race::scenery_lists_on.store(!race::scenery_lists_on.load()),
+            LOG_INFO("scenery visibility lists %s (F7)", race::scenery_lists_on.load() ? "on" : "off: all scenery drawn");
 #if GT3R_XR
     if (xr_ && e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F9 && !e.key.repeat) xr_->recenter(); // (Recenter view)
 #endif

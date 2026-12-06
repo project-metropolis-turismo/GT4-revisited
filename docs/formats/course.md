@@ -412,7 +412,7 @@ wider, at full resolution) show models at the sides and at a distance that the o
 instant switch pops in far more visibly than on the console. For up to 0.6 s after a switch a leaving model can still show,
 fading, where GT4 has already dropped it; a settled view draws exactly the list. Checked by picture from the original's eye in
 `07-courses/state_grand_canyon_chase` (`eye=`): the ridge, the trees and the far camper vans as the original's. Which
-lists belong to which view, from the draw routines:
+lists belong to which view, from the draw routines (**ours**: F7 in a race turns the lists off and on again, every model drawn while they are off and the frame rate counter saying so: `race/scenery_lists.h`, for comparing; no counterpart in GT4):
 
 | Slot | For | View |
 |---|---|---|

@@ -2,6 +2,7 @@
 
 #include "gt4r/app/app.h"
 #include "gt4r/app/game_area.h"
+#include "gt4r/race/scenery_lists.h"
 
 #include "audio/audio_engine.h"
 #include "audio/voice_mixer.h"
@@ -268,8 +269,8 @@ void App::draw_fps(bool own_page) {
     int pw = 0, ph = 0;
     SDL_GetCurrentRenderOutputSize(renderer_, &pw, &ph);
     const float k = std::max(0.25f, std::min(float(pw) / Ui::kWidth, float(ph) / Ui::kHeight)); // pixels per UI unit
-    char text[16];
-    std::snprintf(text, sizeof text, "%d FPS", int(std::lround(fps_shown_)));
+    char text[40];
+    std::snprintf(text, sizeof text, "%d FPS%s", int(std::lround(fps_shown_)), race::scenery_lists_on.load() ? "" : " (all scenery)");
     const float w = std::ceil(Ui::text_width(text)) + 8, h = Ui::kChar + 4;
     // The area it keeps to (UI units): the whole output, or on phones and tablets the part clear of the cutout and rounded corners.
     float x0 = 0, y0 = 0, x1 = float(pw) / k, y1 = float(ph) / k;
