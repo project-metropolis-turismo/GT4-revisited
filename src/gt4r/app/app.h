@@ -460,6 +460,9 @@ struct RaceStart {
     std::function<void(const menu::RaceResult&)> on_result;
     // A car challenge (with a free run's sequence): the player's run ends at its first lap at or under this (ms; 0 none).
     s64 target_lap_ms = 0;
+    // The player's driving aids whatever the sequence's own (Quick race's mod events): 0 none, 1 the TCS, 2 the TCS and ASM;
+    // -1 the sequence's.
+    int aids = -1;
 };
 std::unique_ptr<Screen> make_race_screen(App& app, const RaceStart& start);
 // The photo shoot the menus ask for (the sequence "photo_shoot"): the location and the car of the running menus' request; it runs the

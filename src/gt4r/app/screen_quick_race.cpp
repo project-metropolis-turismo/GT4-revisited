@@ -195,6 +195,7 @@ public:
         level_ = config_int(app, "level", 0);
         laps_ = std::clamp(config_int(app, "laps", 0), 0, 99);
         free_run_ = config_get(app, "run") == "free";
+        if (const std::string a = config_get(app, "aids"); !a.empty()) aids_ = std::clamp(std::atoi(a.c_str()), 0, 2);
         const std::string last = config_get(app, "event");
         for (size_t i = 0; i < events_.size(); ++i)
             if (events_[i].id == last) event_ = int(i);
@@ -643,6 +644,7 @@ private:
             r.choice("Color", names, size_t(std::clamp(car_.paint, 0, int(names.size()) - 1)), [this](size_t i) { car_.paint = int(i), keep(); });
         }
         r.choice("Transmission", {"Automatic", "Manual"}, manual_ ? 1 : 0, [this](size_t i) { manual_ = i == 1, keep(); });
+        if (e.kind == Kind::ModEvent) aids_row(r);
         if (e.kind == Kind::Arcade && prologue_) {
             r.choice("Difficulty", {"1", "2", "3"}, size_t(std::clamp(level_, 0, 2)), [this](size_t i) { level_ = int(i), keep(); });
             std::vector<std::string> laps{"The race's"};
@@ -677,6 +679,13 @@ private:
         r.action("Start", "", "start the race", [this] { go_ = [this] { start(app_); }; });
     }
 
+    // The driving aids of a mod event or car challenge, as Arcade's quick tune has them (QuickTuneDrivingAssist): none, the traction
+    // control, or it and the stability control (the race's TCS is on whenever the ASM is). None unless chosen: the request's
+    // assist_asm, assist_tcs and RaceStart::aids (a free run takes no aids of the request).
+    void aids_row(PageRows& r) {
+        r.choice("Driving aids", {"None", "Traction control", "Traction and stability"}, size_t(aids_), [this](size_t i) { aids_ = int(i), keep(); });
+    }
+
     // A car challenge's page: the car and its color, the lap to beat, the garage, and the car it replaces when full.
     void build_challenge(PageRows& r, const QuickEvent& e) {
         const ModList& l = mod_lists_[size_t(e.list)];
@@ -689,6 +698,7 @@ private:
             if (!names.empty()) r.choice("Color", names, size_t(std::clamp(challenge_paint_, 0, int(names.size()) - 1)), [this](size_t i) { challenge_paint_ = int(i); });
         }
         r.choice("Transmission", {"Automatic", "Manual"}, manual_ ? 1 : 0, [this](size_t i) { manual_ = i == 1, keep(); });
+        aids_row(r);
         r.info("Lap to beat", lap_text(c.target_ms));
         r.info("Laps", "As many as it takes");
         const std::vector<PickedCar> g = garage_of(e.list);
@@ -911,6 +921,7 @@ private:
             q.sequence = "single_race", q.race = "sample_entry_6", q.course = custom.course, q.laps = std::clamp(custom.laps, 1, kMaxLaps);
             q.car = custom.car.label, q.paint = custom.car.paint, q.manual = manual_ ? 1 : 0, q.garage_slot = -1;
             q.assist_asm = g.option_int("assist_asm", 0), q.assist_tcs = g.option_int("assist_tcs", 0);
+            if (mod_aids_) q.assist_asm = aids_ == 2, q.assist_tcs = aids_ >= 1; // (a mod event's own row)
             const int n = std::min(int(custom.opponents.size()), field_size(custom.course) - 1);
             q.max_entry = n + 1, q.overwrite_enemy_num = 0;
             script::Vm& vm = rt->vm();
@@ -935,6 +946,7 @@ private:
             s.menus = rt.get(), s.sequence = "single_race";
             custom.place = std::min(custom.place, n);
             s.grid_slots = custom.grid_slots();
+            if (mod_aids_) s.aids = aids_;
             s.on_result = std::move(on_result);
             LOG_INFO("Quick race: custom race at %s, %d laps, %s and %d opponents, the player %d", q.course.c_str(), q.laps, q.car.c_str(), n, s.grid_slots[0] + 1);
             std::unique_ptr<Screen> race = make_race_screen(app, s);
@@ -960,6 +972,7 @@ private:
         c.set(kSection, "car", car_.label), c.set(kSection, "paint", std::to_string(car_.paint));
         c.set(kSection, "mt", manual_ ? "1" : "0"), c.set(kSection, "level", std::to_string(level_)), c.set(kSection, "laps", std::to_string(laps_));
         c.set(kSection, "run", free_run_ ? "free" : "test");
+        c.set(kSection, "aids", std::to_string(aids_));
         app_.save_config();
     }
 
@@ -1084,6 +1097,7 @@ private:
             case Kind::CarChallenge: {
                 const db::ModCarChallenge& c = mod_lists_[size_t(e.list)].cars[size_t(e.mod)];
                 q.car = c.label, q.paint = std::max(0, challenge_paint_ < 0 ? c.paint : challenge_paint_);
+                q.assist_asm = aids_ == 2, q.assist_tcs = aids_ >= 1;
                 sequence = "freerun", q.course = e.course, q.max_entry = 1;
                 break;
             }
@@ -1102,7 +1116,7 @@ private:
             s.menus = rt.get(), s.sequence = sequence;
             if (e.kind == Kind::CarChallenge) {
                 const db::ModCarChallenge& c = mod_lists_[size_t(e.list)].cars[size_t(e.mod)];
-                s.target_lap_ms = c.target_ms;
+                s.target_lap_ms = c.target_ms, s.aids = aids_;
                 s.on_result = [this, id = e.id, key = mod_key(e), list = e.list, car = PickedCar{q.car, q.paint}, replace = replace_](const menu::RaceResult& r) {
                     if (r.watched) return;
                     if (!r.finished) {
@@ -1152,6 +1166,11 @@ private:
             grid.opponents.resize(size_t(std::max(0, field)));
         }
         const std::string id = e.id, key = mod_key(e);
+        mod_aids_ = true;
+        struct Off {
+            bool& b;
+            ~Off() { b = false; }
+        } off{mod_aids_};
         start_grid(app, grid, [this, id, key](const menu::RaceResult& r) {
             if (r.watched) return;
             const bool won = r.finished && r.place == 0;
@@ -1244,6 +1263,8 @@ private:
     };
     std::vector<ModList> mod_lists_;
     int challenge_paint_ = -1, replace_ = 0, garage_pick_ = 0; // a car challenge's page's choices; a garage list's event's car
+    int aids_ = 0;          // a mod event's or car challenge's driving aids: 0 none, 1 the TCS, 2 the TCS and ASM ([quickrace] aids)
+    bool mod_aids_ = false; // start_grid for a mod event (its aids_)
     // The custom race.
     CustomRace custom_;
     std::vector<CustomRace> saved_;

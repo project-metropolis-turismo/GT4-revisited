@@ -3470,6 +3470,8 @@ public:
             setup_.paint = u32(std::max(0, chosen->paint));
             setup_.cars = std::clamp(chosen->cars, 1, 16), setup_.laps = db::event_laps(chosen->laps);
             setup_.target_lap_ms = chosen->target_lap_ms;
+            // (the aids are each sequence's choice and this: a free run has no choice of its own, its aids on)
+            if (chosen->aids >= 0) setup_.player.asm_on = chosen->aids == 2, setup_.player.tcs_on = chosen->aids >= 1;
             setup_.scripted = true;
             from_menus_ = true;
             // GT4R_AUTODRIVE=1: the computer drives the player's car in every race the menus start (scripted

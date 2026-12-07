@@ -261,7 +261,8 @@ place = last                    ; optional: the player's start place, pole, last
 
 `[car]`, `[chapter]` and `[event]` repeat. *Quick race* lists each chapter under *Mods' events: <title>*, after the
 list's *Garage*. An event is raced as a
-custom race on its course with its opponents and laps, in the car and color chosen on its page. The event is won when the
+custom race on its course with its opponents and laps, in the car and color chosen on its page. Its page and a car challenge's have
+their own *Driving aids* (none, traction control, or traction and stability control): none unless chosen there. The event is won when the
 player's car finishes first; *Won* then shows beside it, kept in `config.ini` `[quickrace_mod_events]`. An event whose
 course or opponent cars are missing is left out, with a line in the log saying why; opponents beyond the course's field
 are left at home.
