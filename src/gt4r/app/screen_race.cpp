@@ -54,6 +54,7 @@
 #include "gt4r/save/codec.h"
 #include "gt4r/sim/record_image.h"
 #include "gt4r/race/replay_file.h"
+#include "gt4r/race/scenery_lists.h"
 #include "gt4r/formats/replay/demonstration_prologue.h"
 #include "gt4r/race/license_prologue.h"
 #include "gt4r/race/license_rules.h"
@@ -3737,6 +3738,7 @@ public:
         }
     }
     ~RaceScreen() override {
+        race::scenery_replaying.store(false);
         feedback_.stop(app_.input(), 0);
         report();
     }
@@ -3857,6 +3859,7 @@ public:
         // has no result and brings no one out).
         if (is_license(sequence_) && !prologue_hud_ && !race_->replaying() && race_->flow().player_finished() && !race_->license_failed())
             race_->world().license_result(prize_level() < 3);
+        race::scenery_replaying.store(race_->replaying(), std::memory_order_relaxed); // (all the scenery in a replay)
         // A replay: Start ends it; the title's time-out's any button, and the time-out with it (0x10BBB0's end code 2).
         if (race_->replaying()) {
             if (attract_ && menus_ && any_button_pressed(m)) menus_->game().menu_result = "terminate", race_->stop_replay();

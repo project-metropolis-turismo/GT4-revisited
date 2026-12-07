@@ -270,7 +270,7 @@ void App::draw_fps(bool own_page) {
     SDL_GetCurrentRenderOutputSize(renderer_, &pw, &ph);
     const float k = std::max(0.25f, std::min(float(pw) / Ui::kWidth, float(ph) / Ui::kHeight)); // pixels per UI unit
     char text[40];
-    std::snprintf(text, sizeof text, "%d FPS%s", int(std::lround(fps_shown_)), race::scenery_lists_on.load() ? "" : " (all scenery)");
+    std::snprintf(text, sizeof text, "%d FPS%s", int(std::lround(fps_shown_)), race::scenery_lists_used() ? "" : " (all scenery)");
     const float w = std::ceil(Ui::text_width(text)) + 8, h = Ui::kChar + 4;
     // The area it keeps to (UI units): the whole output, or on phones and tablets the part clear of the cutout and rounded corners.
     float x0 = 0, y0 = 0, x1 = float(pw) / k, y1 = float(ph) / k;

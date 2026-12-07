@@ -72,7 +72,7 @@ public:
     // The scenery models the view draws from `eye` (null: all of them; also while F7 has turned the lists off,
     // scenery_lists.h). Valid while the scene lives.
     const std::vector<u16>* visible_nodes(const render::Vec3& eye, View view = View::Race) const {
-        return scenery_lists_on.load(std::memory_order_relaxed) ? vis_[size_t(view)].visible(eye.x, eye.y, eye.z) : nullptr;
+        return scenery_lists_used() ? vis_[size_t(view)].visible(eye.x, eye.y, eye.z) : nullptr;
     }
     // The environment block's values (fog, lights, sun, shadows), as the shared engine reads them.
     const gt3r::race::SunParams& env() const { return env_; }
