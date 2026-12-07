@@ -98,3 +98,37 @@ TEST(mod_events_folder) {
     CHECK(lists[0].file == "events/a.ini" && lists[0].title == "A");
     CHECK(lists[1].file == "events/b.ini" && lists[1].title == "b");
 }
+
+TEST(mod_events_garage) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[events]\ntitle = Career\n"
+        "[garage]\nslots = 3\n"
+        "[car]\ncar = ka_01\ncourse = msr_fishermans_03\ntime = 0:25.00\nopen = start\n"
+        "[car]\ncar = kb_02\npaint = 2\ncourse = msr_pacific_01\ntime = 1:02.5\nopen = ch01\n"
+        "[car]\ncar = kc_03\ncourse = msr_pacific_01\ntime = 75.25\nopen = ch09   ; a chapter the list does not hold\n"
+        "[car]\ncar = kd_04\ncourse = msr_pacific_01\ntime = 1:75\n"
+        "[car]\ncourse = msr_pacific_01\ntime = 30\n"
+        "[chapter]\nid = ch01\nname = Training\n[event]\ncourse = msr_a\n",
+        "events/career.ini", &warnings);
+    CHECK(l);
+    if (!l) return;
+    CHECK(warnings.size() == 2); // (kd_04's time, the car without a car)
+    CHECK(l->garage_slots == 3 && l->cars.size() == 3);
+    if (l->cars.size() != 3) return;
+    CHECK(l->cars[0].label == "ka_01" && l->cars[0].course == "msr_fishermans_03" && l->cars[0].target_ms == 25000 && l->cars[0].open.empty());
+    CHECK(l->cars[1].paint == 2 && l->cars[1].target_ms == 62500 && l->cars[1].open == "ch01");
+    CHECK(l->cars[2].target_ms == 75250 && l->cars[2].open.empty());
+    CHECK(l->chapters.size() == 1 && l->chapters[0].id == "ch01");
+    // A list of car challenges alone is a list.
+    CHECK(db::parse_mod_events("[car]\ncar = ka_01\ncourse = msr_a\ntime = 20\n", "events/cars.ini", nullptr));
+}
+
+TEST(mod_events_lap_time) {
+    CHECK(db::parse_lap_time("0:25.00") == 25000);
+    CHECK(db::parse_lap_time("1:02.345") == 62345);
+    CHECK(db::parse_lap_time("25.3") == 25300);
+    CHECK(!db::parse_lap_time("1:60"));
+    CHECK(!db::parse_lap_time("abc"));
+    CHECK(!db::parse_lap_time("0"));
+}

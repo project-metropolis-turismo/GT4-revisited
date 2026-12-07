@@ -6,7 +6,17 @@
 //   [events]
 //   title = Street Racing           ; the list's name in Quick race
 //
+//   [garage]                        ; optional: the player races the list's events in the cars of its garage
+//   slots = 3                       ; how many cars it holds
+//
+//   [car]                           ; a car challenge: the car won by a lap under a time on a course, as many laps as it takes
+//   car = <car>                     ; the car's label
+//   course = msr_fishermans_03
+//   time = 0:25.00                  ; the lap to beat: m:ss.xx, or seconds
+//   open = start                    ; when the challenge opens: start, or the id of the chapter whose events must all be won
+//
 //   [chapter]
+//   id = ch01                       ; optional (default: its place, 1 ..), what a car's open names
 //   name = Training
 //
 //   [event]
@@ -18,8 +28,9 @@
 //   opponents = <car>:2, <car>:0    ; each opponent's car label and paint (its index, from 0), in grid order
 //   place = last                    ; optional: the player's start place, pole, last or 1 .. (default last)
 //
-// [chapter] and [event] repeat; an [event] before any [chapter] goes into a chapter named after the list. Keys and the goal
-// are read in any case; a value may end with a " ; comment".
+// [car], [chapter] and [event] repeat; an [event] before any [chapter] goes into a chapter named after the list. A car whose
+// opening chapter is not in the list (a list of a few routes) opens at the start. Keys and the goal are read in any case; a
+// value may end with a " ; comment".
 
 #include <functional>
 #include <optional>
@@ -43,16 +54,28 @@ struct ModEvent {
     int place = -1; // the player's start place: 0 the pole, -1 the back
 };
 
+struct ModCarChallenge {
+    std::string label, course;
+    int paint = 0;
+    long long target_ms = 0; // the lap to beat
+    std::string open;        // the chapter id whose events open it ("": at the start)
+};
+
 struct ModEventChapter {
-    std::string name;
+    std::string id, name;
     std::vector<ModEvent> events;
 };
 
 struct ModEventList {
     std::string file;  // its path (events/<name>.ini)
     std::string title;
+    int garage_slots = 0; // 0: no garage (the player picks any car)
+    std::vector<ModCarChallenge> cars;
     std::vector<ModEventChapter> chapters;
 };
+
+// A lap time as a list writes it, "m:ss.xx" or seconds ("25.3"), in ms; nullopt when it is not one.
+std::optional<long long> parse_lap_time(const std::string& text);
 
 // A list file's text. Events that cannot be run (no course, an unknown goal, a bad value) are left out, each with a line in
 // `warnings`; nullopt (and a line) when the file holds no event at all.

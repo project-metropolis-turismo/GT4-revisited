@@ -235,7 +235,18 @@ their events, in the order *Quick race* shows them:
 [events]
 title = Street Racing           ; the list's name
 
+[garage]                        ; optional: the list's events are raced in the cars of its garage
+slots = 3                       ; how many cars it holds
+
+[car]                           ; a car challenge, won by a lap under the time
+car = <car>                     ; the car's label
+paint = 0                       ; optional (counted from 0)
+course = msr_fishermans_03
+time = 0:25.00                  ; the lap to beat: m:ss.xx, or seconds
+open = start                    ; start, or the id of the chapter whose events must all be won first
+
 [chapter]
+id = ch01                       ; optional (default: its place, 1, 2 ..), what a car's open names
 name = Training
 
 [event]
@@ -248,11 +259,20 @@ opponents = <car>:2, <car>:0    ; each opponent's car label and paint (counted f
 place = last                    ; optional: the player's start place, pole, last or a number (default last)
 ```
 
-`[chapter]` and `[event]` repeat. *Quick race* lists each chapter under *Mods' events: <title>*. An event is raced as a
+`[car]`, `[chapter]` and `[event]` repeat. *Quick race* lists each chapter under *Mods' events: <title>*, after the
+list's *Garage*. An event is raced as a
 custom race on its course with its opponents and laps, in the car and color chosen on its page. The event is won when the
 player's car finishes first; *Won* then shows beside it, kept in `config.ini` `[quickrace_mod_events]`. An event whose
 course or opponent cars are missing is left out, with a line in the log saying why; opponents beyond the course's field
 are left at home.
+
+A list with a `[garage]`: its *Garage* page lists the car challenges. A challenge is a free run on its course in its car,
+with as many laps as it takes: the first lap at or under the time ends the run at the line (the computer drives on, the
+results show), and the car goes into the garage. When the garage is full, the challenge's page asks which car the new
+one replaces. A challenge opens at the start or once every event of its chapter (those listed) is won; a chapter the
+file does not hold counts as won. The list's events are then raced in a car of the garage, chosen on their page; with
+an empty garage they cannot start. The garage is kept in `config.ini` `[quickrace_mod_garage]`, the challenges won in
+`[quickrace_mod_events]`.
 
 **Course telemetry** (for a course's maker): with `GT4R_TELEMETRY=<file.csv>` set, every step of a race goes to that file:
 the time (the race's clock), the car's place in the course's frame, heading, speeds, controls, the height of the road under

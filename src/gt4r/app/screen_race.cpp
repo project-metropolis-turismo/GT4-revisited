@@ -203,6 +203,8 @@ struct Setup {
     // A championship's Free Qualify (0x119310): the race's field in a free practice (no laps, no hold, the others rolling in from
     // behind the line), its best laps the grid after it.
     bool qualify = false;
+    // A car challenge (RaceStart::target_lap_ms): a free run whose player's run ends at its first lap at or under this (ms; 0 none).
+    s64 target_lap_ms = 0;
     // A machine test's kind (its RACE row's laps: 1 the 0-400 m, 2 the 0-1000 m, 3 the top speed; 0 not one).
     int machine_test = 0;
     // A license test, pace car test or mission: its conductor, its rules (its row's) and its target times.
@@ -1393,7 +1395,14 @@ public:
         // (A rolling start's clock stands until the first car takes the line: RaceFlow.)
         // A free run's hand-over, 3 s from the set-up (DynamicsConductorFreeRun::vf14).
         if (!hold && world_->count_rolling(0)) world_->release_start(0), flow_.signal_start();
-        const race::RaceFlow::Events ev = flow_.step(world_->cars());
+        race::RaceFlow::Events ev = flow_.step(world_->cars());
+        // A car challenge: the first lap at or under its time ends the player's run at the line (finished as at a race's end: the
+        // computer drives on, the results).
+        if (setup_.target_lap_ms > 0 && ev.lap_done(0) && !flow_.player_finished() && flow_.car(0).last_lap_ms > 0 && flow_.car(0).last_lap_ms <= setup_.target_lap_ms) {
+            LOG_INFO("Drive: the challenge's lap %lld ms, at or under %lld ms: the run ends", (long long)flow_.car(0).last_lap_ms, (long long)setup_.target_lap_ms);
+            flow_.finish_now(0);
+            ev.finished.push_back(0), ev.player_finished = true;
+        }
         // (`pit=1`: the command taken once the race lets the car ask, after its first crossing)
         if (pit_pending_ && !hold) world_->pit_command(0, true), pit_pending_ = !world_->pit_requested(0);
         if (net_) step_online(ev);
@@ -3460,6 +3469,7 @@ public:
             setup_.course = chosen->course, setup_.car = chosen->car;
             setup_.paint = u32(std::max(0, chosen->paint));
             setup_.cars = std::clamp(chosen->cars, 1, 16), setup_.laps = db::event_laps(chosen->laps);
+            setup_.target_lap_ms = chosen->target_lap_ms;
             setup_.scripted = true;
             from_menus_ = true;
             // GT4R_AUTODRIVE=1: the computer drives the player's car in every race the menus start (scripted

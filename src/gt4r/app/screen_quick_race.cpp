@@ -14,7 +14,10 @@
 //
 // The mods' events (formats/db/mod_events.h): each list's chapters, each event raced as a custom race on its course with its
 // opponents and laps and the player's choice of car. An event won (the player first across the line) is kept in config.ini
-// [quickrace_mod_events] under `<list file>#<event id>`.
+// [quickrace_mod_events] under `<list file>#<event id>`. A list with a garage: its Garage page holds its car challenges (a
+// free run in the car, ended at the first lap under the time), each open from the start or once a chapter's events are all
+// won; a car won goes into the garage ([quickrace_mod_garage] `<list file>` = label:paint, ..., the challenge kept as
+// `<list file>#car:<label>`), in place of a car the player picks when it is full; the list's events take only its cars.
 //
 // Scripted runs (tests, pictures):
 //   GT4R_QUICKRACE="event=am_sunday_0001,car=ka_01,paint=1,mt=1,start"
@@ -62,7 +65,7 @@ namespace {
 
 using script::Value;
 
-enum class Kind { Event, License, Mission, Arcade, ModEvent };
+enum class Kind { Event, License, Mission, Arcade, ModEvent, CarChallenge };
 
 struct QuickEvent {
     std::string id;       // [quickrace] event: the race's label, or "arcade:<course>"
@@ -72,7 +75,9 @@ struct QuickEvent {
     std::string course_name;
     Kind kind = Kind::Event;
     int laps = 0, grid = 0; // the event row's (0: none)
-    int mod = -1;           // a mod event's index in the mod events
+    int mod = -1;           // a mod event's index in the mod events; a car challenge's in its list's cars
+    int list = -1;          // a mod event's or car challenge's list (mod_lists_)
+    std::string chapter;    // a mod event's chapter id
 };
 
 struct Category {
@@ -116,6 +121,14 @@ int config_int(App& app, const char* key, int fallback) {
 constexpr const char* kCustomSection = "quickrace_custom";
 constexpr const char* kSavedSection = "quickrace_race";
 constexpr const char* kModEventsSection = "quickrace_mod_events";
+constexpr const char* kModGarageSection = "quickrace_mod_garage";
+
+// A lap time, "m:ss.xx".
+std::string lap_text(long long ms) {
+    char b[32];
+    std::snprintf(b, sizeof b, "%lld:%02lld.%02lld", ms / 60000, ms / 1000 % 60, ms / 10 % 100);
+    return b;
+}
 
 std::string ordinal(int n) {
     const int t = n % 100;
@@ -251,6 +264,11 @@ public:
             if (rows && e->laps > 0) line(std::to_string(e->laps) + (e->laps == 1 ? " lap" : " laps"), colors::kDim);
             if (rows && e->grid > 1) line(std::to_string(e->grid - 1) + (e->grid == 2 ? " opponent" : " opponents"), colors::kDim);
             if (e->kind == Kind::ModEvent) line(mod_passed(*e) ? "Won" : "Goal: finish first", colors::kDim);
+            if (e->kind == Kind::CarChallenge) {
+                const db::ModCarChallenge& c = mod_lists_[size_t(e->list)].cars[size_t(e->mod)];
+                line("A lap under " + lap_text(c.target_ms) + ", as many laps as it takes", colors::kDim);
+                line(challenge_state(*e), colors::kDim);
+            }
             y += 8;
         }
         if (p.kind == Page::Custom) {
@@ -264,7 +282,15 @@ public:
         } else if (p.kind == Page::Top)
             line("Any event of the game with any car. Nothing is unlocked and nothing is saved to your game.", colors::kDim);
         if (p.kind == Page::Setup) {
-            line("The event's entry rules are not asked for. The results are not kept in your game.", colors::kDim);
+            const Kind k = event_ >= 0 ? events_[size_t(event_)].kind : Kind::Event;
+            if (k == Kind::CarChallenge)
+                line("Beat the time on any lap: the car is yours once a lap is under it. Kept by GT4 Revisited (config.ini), not in your game.", colors::kDim);
+            else if (k == Kind::ModEvent && mod_lists_[size_t(events_[size_t(event_)].list)].slots > 0)
+                line("Raced in a car of your garage. A win is kept by GT4 Revisited (config.ini), not in your game.", colors::kDim);
+            else if (k == Kind::ModEvent)
+                line("Any car may enter. A win is kept by GT4 Revisited (config.ini), not in your game.", colors::kDim);
+            else
+                line("The event's entry rules are not asked for. The results are not kept in your game.", colors::kDim);
         }
         if (!error_.empty()) y += 8, line(error_, colors::kBad);
         const std::string hint = p.rows.hint();
@@ -420,9 +446,27 @@ private:
             },
             &warnings);
         for (const std::string& w : warnings) LOG_WARN("Mod events: %s", w.c_str());
-        for (const db::ModEventList& l : lists)
+        for (const db::ModEventList& l : lists) {
+            const int li = int(mod_lists_.size());
+            mod_lists_.push_back({l.file, l.title, l.garage_slots, l.cars, l.chapters});
+            const std::string group = "Mods' events: " + l.title;
+            Category garage{"Garage", group, {}};
+            for (size_t k = 0; k < l.cars.size(); ++k) {
+                const db::ModCarChallenge& c = l.cars[k];
+                const std::string missing = !vfs->exists("crs/" + c.course) ? "the course " + c.course : !cars_->find(c.label) ? "the car " + c.label : "";
+                if (!missing.empty()) {
+                    LOG_WARN("Mod events: %s, the %s challenge left out: no %s", l.file.c_str(), c.label.c_str(), missing.c_str());
+                    continue;
+                }
+                QuickEvent q;
+                q.kind = Kind::CarChallenge, q.id = "mod:" + l.file + "#car:" + c.label, q.course = c.course, q.course_name = course_name(c.course);
+                q.name = cars_->name(c.label), q.grid = 1, q.mod = int(k), q.list = li;
+                garage.events.push_back(events_.size());
+                events_.push_back(std::move(q));
+            }
+            if (!garage.events.empty()) categories_.push_back(std::move(garage));
             for (const db::ModEventChapter& c : l.chapters) {
-                Category cat{c.name, "Mods' events: " + l.title, {}};
+                Category cat{c.name, group, {}};
                 for (const db::ModEvent& e : c.events) {
                     std::string missing;
                     if (!vfs->exists("crs/" + e.course)) missing = "the course " + e.course;
@@ -435,17 +479,63 @@ private:
                     QuickEvent q;
                     q.kind = Kind::ModEvent, q.id = "mod:" + l.file + "#" + e.id, q.course = e.course, q.course_name = course_name(e.course);
                     q.name = e.name.empty() ? q.course_name : e.name;
-                    q.laps = e.laps, q.grid = int(e.opponents.size()) + 1, q.mod = int(mod_events_.size());
+                    q.laps = e.laps, q.grid = int(e.opponents.size()) + 1, q.mod = int(mod_events_.size()), q.list = li, q.chapter = c.id;
                     mod_events_.push_back(e);
                     cat.events.push_back(events_.size());
                     events_.push_back(std::move(q));
                 }
                 if (!cat.events.empty()) categories_.push_back(std::move(cat));
             }
+        }
     }
     // A mod event won before (config.ini [quickrace_mod_events]).
     bool mod_passed(const QuickEvent& e) const { return app_.config().get(kModEventsSection, mod_key(e)).value_or("") == "won"; }
     static std::string mod_key(const QuickEvent& e) { return e.id.substr(4); } // ("mod:" off)
+    bool won(const std::string& key) const { return app_.config().get(kModEventsSection, key).value_or("") == "won"; }
+    // A list's garage, as config.ini keeps it (cars the catalog no longer has left out).
+    std::vector<PickedCar> garage_of(int list) const {
+        std::vector<PickedCar> out;
+        const std::string v = app_.config().get(kModGarageSection, mod_lists_[size_t(list)].file).value_or("");
+        for (std::string_view item : gt3r::split(v, ',')) {
+            const std::string t(gt3r::trim(item));
+            const size_t colon = t.find(':');
+            PickedCar c{t.substr(0, colon), colon == std::string::npos ? 0 : std::atoi(t.c_str() + colon + 1)};
+            if (!c.label.empty() && cars_->find(c.label)) out.push_back(c);
+        }
+        return out;
+    }
+    void set_garage(int list, const std::vector<PickedCar>& cars) {
+        std::string v;
+        for (const PickedCar& c : cars) v += (v.empty() ? "" : ",") + c.label + ":" + std::to_string(c.paint);
+        app_.config().set(kModGarageSection, mod_lists_[size_t(list)].file, v);
+        app_.save_config();
+    }
+    // A chapter of a list won: every event of it listed here won.
+    bool chapter_won(int list, const std::string& id) const {
+        for (const QuickEvent& e : events_)
+            if (e.kind == Kind::ModEvent && e.list == list && e.chapter == id && !mod_passed(e)) return false;
+        return true;
+    }
+    std::string chapter_name(int list, const std::string& id) const {
+        for (const db::ModEventChapter& c : mod_lists_[size_t(list)].chapters)
+            if (c.id == id) return c.name;
+        return id;
+    }
+    bool challenge_open(const QuickEvent& e) const {
+        const db::ModCarChallenge& c = mod_lists_[size_t(e.list)].cars[size_t(e.mod)];
+        return c.open.empty() || chapter_won(e.list, c.open);
+    }
+    bool in_garage(int list, const std::string& label) const {
+        const std::vector<PickedCar> g = garage_of(list);
+        return std::any_of(g.begin(), g.end(), [&](const PickedCar& c) { return c.label == label; });
+    }
+    std::string challenge_state(const QuickEvent& e) const {
+        const db::ModCarChallenge& c = mod_lists_[size_t(e.list)].cars[size_t(e.mod)];
+        if (in_garage(e.list, c.label)) return "In your garage";
+        if (won(mod_key(e))) return "Won";
+        if (!challenge_open(e)) return "Opens once " + chapter_name(e.list, c.open) + " is won";
+        return "Open";
+    }
 
     // ---- Pages ---------------------------------------------------------------------------------------------------------
     std::string title(const Page& p) const {
@@ -497,7 +587,10 @@ private:
         if (p.kind == Page::List) {
             for (size_t k : categories_[p.category].events) {
                 const QuickEvent& e = events_[k];
-                const std::string shown = e.kind == Kind::ModEvent ? (mod_passed(e) ? std::string("Won") : std::string())
+                const std::string shown = e.kind == Kind::CarChallenge ? (in_garage(e.list, mod_lists_[size_t(e.list)].cars[size_t(e.mod)].label) ? std::string("In garage")
+                                                                          : !challenge_open(e) ? std::string("Locked")
+                                                                                               : lap_text(mod_lists_[size_t(e.list)].cars[size_t(e.mod)].target_ms))
+                                          : e.kind == Kind::ModEvent ? (mod_passed(e) ? std::string("Won") : std::string())
                                           : e.kind == Kind::Arcade || e.name.find(e.course_name) != std::string::npos ? std::string() : e.course_name;
                 r.action(e.name, shown, "set it up", [this, k] {
                     go_ = [this, k] { event_ = int(k), open_setup(); };
@@ -523,6 +616,18 @@ private:
         if (event_ < 0) return;
         const QuickEvent& e = events_[size_t(event_)];
         r.info("Course", e.course_name);
+        if (e.kind == Kind::CarChallenge) return build_challenge(r, e);
+        const bool garage_list = e.kind == Kind::ModEvent && mod_lists_[size_t(e.list)].slots > 0;
+        std::vector<PickedCar> garage;
+        if (garage_list) {
+            garage = garage_of(e.list);
+            if (garage.empty()) r.info("Car", "None yet: win one in the Garage");
+            else {
+                std::vector<std::string> names;
+                for (const PickedCar& c : garage) names.push_back(cars_->name(c.label) + ", " + paint_name(c));
+                r.choice("Car", names, size_t(std::clamp(garage_pick_, 0, int(names.size()) - 1)), [this](size_t i) { garage_pick_ = int(i); });
+            }
+        } else
         r.action("Car", cars_->name(car_.label), "choose another", [this] {
             go_ = [this] {
                 CarPickerOptions o;
@@ -531,7 +636,7 @@ private:
                 app_.push(make_car_picker(app_, cars_, o, [this](const PickedCar& c) { car_ = c, keep(); }));
             };
         });
-        {
+        if (!garage_list) {
             const std::vector<CarCatalog::Paint>& paints = cars_->paints(car_.label);
             std::vector<std::string> names;
             for (const CarCatalog::Paint& c : paints) names.push_back(c.name);
@@ -568,7 +673,36 @@ private:
                 r.info("Result", last != mod_last_.end() ? last->second : mod_passed(e) ? std::string("Won before") : std::string("Not won yet"));
             }
         }
+        if (garage_list && garage.empty()) return;
         r.action("Start", "", "start the race", [this] { go_ = [this] { start(app_); }; });
+    }
+
+    // A car challenge's page: the car and its color, the lap to beat, the garage, and the car it replaces when full.
+    void build_challenge(PageRows& r, const QuickEvent& e) {
+        const ModList& l = mod_lists_[size_t(e.list)];
+        const db::ModCarChallenge& c = l.cars[size_t(e.mod)];
+        r.info("Car", cars_->name(c.label));
+        {
+            std::vector<std::string> names;
+            for (const CarCatalog::Paint& p : cars_->paints(c.label)) names.push_back(p.name);
+            if (challenge_paint_ < 0) challenge_paint_ = c.paint;
+            if (!names.empty()) r.choice("Color", names, size_t(std::clamp(challenge_paint_, 0, int(names.size()) - 1)), [this](size_t i) { challenge_paint_ = int(i); });
+        }
+        r.choice("Transmission", {"Automatic", "Manual"}, manual_ ? 1 : 0, [this](size_t i) { manual_ = i == 1, keep(); });
+        r.info("Lap to beat", lap_text(c.target_ms));
+        r.info("Laps", "As many as it takes");
+        const std::vector<PickedCar> g = garage_of(e.list);
+        const bool owned = in_garage(e.list, c.label);
+        if (l.slots > 0) r.info("Garage", std::to_string(g.size()) + " of " + std::to_string(l.slots) + (l.slots == 1 ? " car" : " cars"));
+        const auto last = mod_last_.find(e.id);
+        r.info("Result", last != mod_last_.end() ? last->second : challenge_state(e));
+        if (!challenge_open(e)) return;
+        if (!owned && l.slots > 0 && int(g.size()) >= l.slots) {
+            std::vector<std::string> names;
+            for (const PickedCar& p : g) names.push_back(cars_->name(p.label));
+            r.choice("Replaces", names, size_t(std::clamp(replace_, 0, int(names.size()) - 1)), [this](size_t i) { replace_ = int(i); });
+        }
+        r.action("Start", "", "start the challenge", [this] { go_ = [this] { start(app_); }; });
     }
 
     // ---- The custom race ------------------------------------------------------------------------------------------------
@@ -814,6 +948,7 @@ private:
     }
 
     void open_setup() {
+        challenge_paint_ = -1, replace_ = 0, garage_pick_ = 0;
         Page n{Page::Setup, 0, {}};
         pages_.push_back(std::move(n));
         keep();
@@ -946,6 +1081,12 @@ private:
                 break;
             case Kind::Mission: sequence = "mission", q.race = e.race, q.course = e.course, q.max_entry = std::max(1, e.grid); break;
             case Kind::ModEvent: return; // (start_mod_event)
+            case Kind::CarChallenge: {
+                const db::ModCarChallenge& c = mod_lists_[size_t(e.list)].cars[size_t(e.mod)];
+                q.car = c.label, q.paint = std::max(0, challenge_paint_ < 0 ? c.paint : challenge_paint_);
+                sequence = "freerun", q.course = e.course, q.max_entry = 1;
+                break;
+            }
             case Kind::Arcade:
                 sequence = "single_race";
                 if (prologue_) prologue_setup(*rt, e);
@@ -959,6 +1100,27 @@ private:
             RaceStart s;
             s.course = q.course, s.car = q.car, s.paint = q.paint, s.cars = std::max(1, q.max_entry), s.laps = q.laps > 0 ? q.laps : 3;
             s.menus = rt.get(), s.sequence = sequence;
+            if (e.kind == Kind::CarChallenge) {
+                const db::ModCarChallenge& c = mod_lists_[size_t(e.list)].cars[size_t(e.mod)];
+                s.target_lap_ms = c.target_ms;
+                s.on_result = [this, id = e.id, key = mod_key(e), list = e.list, car = PickedCar{q.car, q.paint}, replace = replace_](const menu::RaceResult& r) {
+                    if (r.watched) return;
+                    if (!r.finished) {
+                        mod_last_[id] = "Not won";
+                        return;
+                    }
+                    app_.config().set(kModEventsSection, key, "won");
+                    std::vector<PickedCar> g = garage_of(list);
+                    const int slots = mod_lists_[size_t(list)].slots;
+                    if (slots > 0 && std::none_of(g.begin(), g.end(), [&](const PickedCar& p) { return p.label == car.label; })) {
+                        if (int(g.size()) < slots) g.push_back(car);
+                        else if (!g.empty()) g[size_t(std::clamp(replace, 0, int(g.size()) - 1))] = car;
+                    }
+                    set_garage(list, g); // (saves the config)
+                    mod_last_[id] = slots > 0 ? "Won: in your garage" : "Won";
+                    LOG_INFO("Quick race: car challenge %s won", id.c_str());
+                };
+            }
             LOG_INFO("Quick race: %s (%s) at %s with %s, paint %d, %d cars", e.name.c_str(), sequence.c_str(), q.course.c_str(), q.car.c_str(), q.paint, s.cars);
             std::unique_ptr<Screen> race = make_race_screen(app, s);
             race_menus_ = std::move(rt); // (they outlive the race screen: it runs its menus on them)
@@ -977,6 +1139,11 @@ private:
         const db::ModEvent& m = mod_events_[size_t(e.mod)];
         CustomRace grid;
         grid.course = m.course, grid.laps = m.laps, grid.place = m.place, grid.car = car_;
+        if (mod_lists_[size_t(e.list)].slots > 0) { // (a list with a garage: one of its cars)
+            const std::vector<PickedCar> g = garage_of(e.list);
+            if (g.empty()) return;
+            grid.car = g[size_t(std::clamp(garage_pick_, 0, int(g.size()) - 1))];
+        }
         for (const db::ModEventCar& o : m.opponents) // (a paint past the car's last: its last)
             grid.opponents.push_back({o.label, std::clamp(o.paint, 0, std::max(0, int(cars_->paints(o.label).size()) - 1))});
         const int field = field_size(m.course) - 1;
@@ -1069,6 +1236,14 @@ private:
     // The mods' events (QuickEvent::mod), and each one's last result this visit by its id.
     std::vector<db::ModEvent> mod_events_;
     std::map<std::string, std::string> mod_last_;
+    struct ModList {
+        std::string file, title;
+        int slots = 0;
+        std::vector<db::ModCarChallenge> cars;
+        std::vector<db::ModEventChapter> chapters;
+    };
+    std::vector<ModList> mod_lists_;
+    int challenge_paint_ = -1, replace_ = 0, garage_pick_ = 0; // a car challenge's page's choices; a garage list's event's car
     // The custom race.
     CustomRace custom_;
     std::vector<CustomRace> saved_;
