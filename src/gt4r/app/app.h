@@ -463,6 +463,8 @@ struct RaceStart {
     // The player's driving aids whatever the sequence's own (Quick race's mod events): 0 none, 1 the TCS, 2 the TCS and ASM;
     // -1 the sequence's.
     int aids = -1;
+    // A race to finish within a time (a mod event's goal "time"): the player's run ends once the race clock passes it (ms; 0 none).
+    s64 time_limit_ms = 0;
 };
 std::unique_ptr<Screen> make_race_screen(App& app, const RaceStart& start);
 // The photo shoot the menus ask for (the sequence "photo_shoot"): the location and the car of the running menus' request; it runs the

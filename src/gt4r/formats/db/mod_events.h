@@ -24,7 +24,9 @@
 //   name = Pacific Heights sprint   ; optional (default: the course's name)
 //   course = msr_pacific_16         ; a course label, the disc's or a mod's
 //   laps = 3                        ; optional, 1 .. 99 (default 3)
-//   goal = win                      ; optional: win = finish first (the only goal so far)
+//   goal = win                      ; optional: win (finish first; the default), lap (a lap under the time), average (the
+//                                   ; laps' average under it) or time (the race finished within it: the run ends there)
+//   time = 1:13.00                  ; the goal's time (lap, average, time): m:ss.xx, or seconds
 //   opponents = <car>:2, <car>:0    ; each opponent's car label and paint (its index, from 0), in grid order
 //   place = last                    ; optional: the player's start place, pole, last or 1 .. (default last)
 //
@@ -46,10 +48,11 @@ struct ModEventCar {
 };
 
 struct ModEvent {
-    enum class Goal { Win };
+    enum class Goal { Win, Lap, Average, Time };
     std::string id, name, course;
     int laps = 3;
     Goal goal = Goal::Win;
+    long long time_ms = 0; // the goal's time (Lap, Average, Time)
     std::vector<ModEventCar> opponents;
     int place = -1; // the player's start place: 0 the pole, -1 the back
 };

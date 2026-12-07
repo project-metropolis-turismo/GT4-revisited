@@ -254,7 +254,8 @@ id = training_01                ; optional: what the result is kept under (defau
 name = Opening sprint           ; optional (default: the course's name)
 course = msr_pacific_16         ; a course label, the disc's or a mod's
 laps = 3                        ; optional, 1 to 99 (default 3)
-goal = win                      ; optional: win, finish first
+goal = win                      ; optional: win (finish first), lap, average or time (below)
+time = 1:13.00                  ; the time of a lap, average or time goal: m:ss.xx, or seconds
 opponents = <car>:2, <car>:0    ; each opponent's car label and paint (counted from 0), in grid order
 place = last                    ; optional: the player's start place, pole, last or a number (default last)
 ```
@@ -263,7 +264,8 @@ place = last                    ; optional: the player's start place, pole, last
 list's *Garage*. An event is raced as a
 custom race on its course with its opponents and laps, in the car and color chosen on its page. Its page and a car challenge's have
 their own *Driving aids* (none, traction control, or traction and stability control): none unless chosen there. The event is won when the
-player's car finishes first; *Won* then shows beside it, kept in `config.ini` `[quickrace_mod_events]`. An event whose
+player's car finishes first (goal `win`), has a lap under the time (`lap`), an average lap under it (`average`: the
+race's time over its laps) or finishes the race within it (`time`: the run ends when the time is up); *Won* then shows beside it, kept in `config.ini` `[quickrace_mod_events]`. An event whose
 course or opponent cars are missing is left out, with a line in the log saying why; opponents beyond the course's field
 are left at home.
 

@@ -205,6 +205,8 @@ struct Setup {
     bool qualify = false;
     // A car challenge (RaceStart::target_lap_ms): a free run whose player's run ends at its first lap at or under this (ms; 0 none).
     s64 target_lap_ms = 0;
+    // A race to finish within a time (RaceStart::time_limit_ms): the player's run ends once the clock passes it (ms; 0 none).
+    s64 time_limit_ms = 0;
     // A machine test's kind (its RACE row's laps: 1 the 0-400 m, 2 the 0-1000 m, 3 the top speed; 0 not one).
     int machine_test = 0;
     // A license test, pace car test or mission: its conductor, its rules (its row's) and its target times.
@@ -1400,6 +1402,12 @@ public:
         // computer drives on, the results).
         if (setup_.target_lap_ms > 0 && ev.lap_done(0) && !flow_.player_finished() && flow_.car(0).last_lap_ms > 0 && flow_.car(0).last_lap_ms <= setup_.target_lap_ms) {
             LOG_INFO("Drive: the challenge's lap %lld ms, at or under %lld ms: the run ends", (long long)flow_.car(0).last_lap_ms, (long long)setup_.target_lap_ms);
+            flow_.finish_now(0);
+            ev.finished.push_back(0), ev.player_finished = true;
+        }
+        // A race to finish within a time: past it, the player's run ends where the car is (the computer drives on).
+        if (setup_.time_limit_ms > 0 && !flow_.player_finished() && flow_.steps_since_start() >= 0 && flow_.time_ms() > setup_.time_limit_ms) {
+            LOG_INFO("Drive: the race's %lld ms are up: the player's run ends", (long long)setup_.time_limit_ms);
             flow_.finish_now(0);
             ev.finished.push_back(0), ev.player_finished = true;
         }
@@ -3469,7 +3477,7 @@ public:
             setup_.course = chosen->course, setup_.car = chosen->car;
             setup_.paint = u32(std::max(0, chosen->paint));
             setup_.cars = std::clamp(chosen->cars, 1, 16), setup_.laps = db::event_laps(chosen->laps);
-            setup_.target_lap_ms = chosen->target_lap_ms;
+            setup_.target_lap_ms = chosen->target_lap_ms, setup_.time_limit_ms = chosen->time_limit_ms;
             // (the aids are each sequence's choice and this: a free run has no choice of its own, its aids on)
             if (chosen->aids >= 0) setup_.player.asm_on = chosen->aids == 2, setup_.player.tcs_on = chosen->aids >= 1;
             setup_.scripted = true;

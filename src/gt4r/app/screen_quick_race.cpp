@@ -264,7 +264,7 @@ public:
             const bool rows = e->kind == Kind::Event || e->kind == Kind::ModEvent;
             if (rows && e->laps > 0) line(std::to_string(e->laps) + (e->laps == 1 ? " lap" : " laps"), colors::kDim);
             if (rows && e->grid > 1) line(std::to_string(e->grid - 1) + (e->grid == 2 ? " opponent" : " opponents"), colors::kDim);
-            if (e->kind == Kind::ModEvent) line(mod_passed(*e) ? "Won" : "Goal: finish first", colors::kDim);
+            if (e->kind == Kind::ModEvent) line(mod_passed(*e) ? "Won" : "Goal: " + goal_text(mod_events_[size_t(e->mod)]), colors::kDim);
             if (e->kind == Kind::CarChallenge) {
                 const db::ModCarChallenge& c = mod_lists_[size_t(e->list)].cars[size_t(e->mod)];
                 line("A lap under " + lap_text(c.target_ms) + ", as many laps as it takes", colors::kDim);
@@ -670,7 +670,7 @@ private:
                         const db::ModEventCar& o = mod_events_[size_t(e.mod)].opponents[k];
                         r.info("Opponent " + std::to_string(k + 1), cars_->name(o.label) + ", " + paint_name({o.label, o.paint}));
                     }
-                r.info("Goal", "Finish first");
+                r.info("Goal", goal_text(mod_events_[size_t(e.mod)]));
                 const auto last = mod_last_.find(e.id);
                 r.info("Result", last != mod_last_.end() ? last->second : mod_passed(e) ? std::string("Won before") : std::string("Not won yet"));
             }
@@ -909,8 +909,42 @@ private:
     // Arcade's single race (its race row sample_entry_6: its start, tires and drivers) with the custom race's cars and places.
     void start_custom(App& app) { start_grid(app, custom_, {}); }
 
+    // A mod event's goal, as its page says it.
+    static std::string goal_text(const db::ModEvent& m) {
+        const std::string t = lap_text(m.time_ms), laps = std::to_string(m.laps) + (m.laps == 1 ? " lap" : " laps");
+        switch (m.goal) {
+        case db::ModEvent::Goal::Lap: return "A lap under " + t + " in " + laps;
+        case db::ModEvent::Goal::Average: return "An average lap under " + t + " over " + laps;
+        case db::ModEvent::Goal::Time: return "The " + laps + " in under " + t;
+        case db::ModEvent::Goal::Win: break;
+        }
+        return "Finish first";
+    }
+    // Whether a run met a mod event's goal, and what to say of it.
+    static std::pair<bool, std::string> judge(const db::ModEvent& m, const menu::RaceResult& r) {
+        if (!r.finished) return {false, "Not finished"};
+        switch (m.goal) {
+        case db::ModEvent::Goal::Lap: {
+            const bool ok = r.best_lap_ms > 0 && r.best_lap_ms <= m.time_ms;
+            return {ok, (r.best_lap_ms > 0 ? "Best lap " + lap_text(r.best_lap_ms) : std::string("No lap")) + (ok ? ": won" : ": not won")};
+        }
+        case db::ModEvent::Goal::Average: {
+            const long long avg = m.laps > 0 ? (long long)r.time_ms / m.laps : 0;
+            const bool ok = avg > 0 && avg <= m.time_ms;
+            return {ok, "Average " + lap_text(avg) + (ok ? ": won" : ": not won")};
+        }
+        case db::ModEvent::Goal::Time: {
+            const bool ok = r.time_ms <= m.time_ms;
+            return {ok, ok ? "In " + lap_text(r.time_ms) + ": won" : std::string("Out of time: not won")};
+        }
+        case db::ModEvent::Goal::Win: break;
+        }
+        const bool ok = r.place == 0;
+        return {ok, ordinal(r.place + 1) + (ok ? ": won" : ": not won")};
+    }
+
     // A race of the custom race's kind: `custom`'s course, laps, cars and the player's place; `on_result` given each run's result.
-    void start_grid(App& app, CustomRace custom, std::function<void(const menu::RaceResult&)> on_result) {
+    void start_grid(App& app, CustomRace custom, std::function<void(const menu::RaceResult&)> on_result, s64 time_limit_ms = 0) {
         if (custom.course.empty() || !cars_->find(custom.car.label)) return;
         try {
             std::unique_ptr<menu::Runtime> rt = new_menus(app);
@@ -947,7 +981,7 @@ private:
             custom.place = std::min(custom.place, n);
             s.grid_slots = custom.grid_slots();
             if (mod_aids_) s.aids = aids_;
-            s.on_result = std::move(on_result);
+            s.on_result = std::move(on_result), s.time_limit_ms = time_limit_ms;
             LOG_INFO("Quick race: custom race at %s, %d laps, %s and %d opponents, the player %d", q.course.c_str(), q.laps, q.car.c_str(), n, s.grid_slots[0] + 1);
             std::unique_ptr<Screen> race = make_race_screen(app, s);
             race_menus_ = std::move(rt);
@@ -1171,13 +1205,13 @@ private:
             bool& b;
             ~Off() { b = false; }
         } off{mod_aids_};
-        start_grid(app, grid, [this, id, key](const menu::RaceResult& r) {
+        start_grid(app, grid, [this, id, key, m](const menu::RaceResult& r) {
             if (r.watched) return;
-            const bool won = r.finished && r.place == 0;
-            mod_last_[id] = !r.finished ? std::string("Not finished") : ordinal(r.place + 1) + (won ? ": won" : ": not won");
+            const auto [won, said] = judge(m, r);
+            mod_last_[id] = said;
             if (won) app_.config().set(kModEventsSection, key, "won"), app_.save_config();
             LOG_INFO("Quick race: mod event %s, %s", id.c_str(), mod_last_[id].c_str());
-        });
+        }, m.goal == db::ModEvent::Goal::Time ? s64(m.time_ms) : 0);
     }
 
     void script_from_env() {

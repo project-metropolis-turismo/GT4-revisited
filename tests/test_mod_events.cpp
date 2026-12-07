@@ -132,3 +132,22 @@ TEST(mod_events_lap_time) {
     CHECK(!db::parse_lap_time("abc"));
     CHECK(!db::parse_lap_time("0"));
 }
+
+TEST(mod_events_goals) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[event]\ncourse = msr_a\ngoal = lap\ntime = 0:39.5\nlaps = 3\n"
+        "[event]\ncourse = msr_a\ngoal = Average\ntime = 26\n"
+        "[event]\ncourse = msr_a\ngoal = time\ntime = 1:13.00\nopponents = ka_01:0\n"
+        "[event]\ncourse = msr_a\ngoal = lap\n",
+        "events/goals.ini", &warnings);
+    CHECK(l);
+    if (!l) return;
+    CHECK(warnings.size() == 1); // (the lap goal without a time)
+    CHECK(l->chapters.size() == 1 && l->chapters[0].events.size() == 3);
+    if (l->chapters[0].events.size() != 3) return;
+    const auto& e = l->chapters[0].events;
+    CHECK(e[0].goal == db::ModEvent::Goal::Lap && e[0].time_ms == 39500 && e[0].laps == 3);
+    CHECK(e[1].goal == db::ModEvent::Goal::Average && e[1].time_ms == 26000);
+    CHECK(e[2].goal == db::ModEvent::Goal::Time && e[2].time_ms == 73000 && e[2].opponents.size() == 1);
+}

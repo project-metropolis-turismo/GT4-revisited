@@ -106,6 +106,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
         if (!event) return;
         Pending& p = *event;
         if (!p.bad && p.e.course.empty()) p.bad = true, p.why = "no course";
+        if (!p.bad && p.e.goal != ModEvent::Goal::Win && p.e.time_ms <= 0) p.bad = true, p.why = "a goal with no time";
         if (p.bad) warn(p.line, "event left out: " + p.why);
         else {
             ModEventChapter& c = chapter();
@@ -207,8 +208,15 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 if (!laps || *laps < 1 || *laps > 99) bad("laps = " + v + ": 1 .. 99");
                 else e.laps = *laps;
             } else if (key == "goal") {
-                if (to_lower(v) == "win") e.goal = ModEvent::Goal::Win;
-                else bad("the goal " + v + " is not one the game runs (win)");
+                const std::string g = to_lower(v);
+                if (g == "win") e.goal = ModEvent::Goal::Win;
+                else if (g == "lap") e.goal = ModEvent::Goal::Lap;
+                else if (g == "average") e.goal = ModEvent::Goal::Average;
+                else if (g == "time") e.goal = ModEvent::Goal::Time;
+                else bad("the goal " + v + " is not one the game runs (win, lap, average, time)");
+            } else if (key == "time") {
+                if (const std::optional<long long> ms = parse_lap_time(v)) e.time_ms = *ms;
+                else bad("time = " + v + ": m:ss.xx or seconds");
             } else if (key == "opponents") {
                 e.opponents.clear();
                 for (std::string_view item : gt3r::split(v, ',')) {
