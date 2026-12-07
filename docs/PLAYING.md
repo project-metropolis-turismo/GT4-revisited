@@ -211,7 +211,7 @@ the texture they replace: *Save the game's textures* writes every car's, course'
 (`gt4tool textures <disc> <folder> car/lod/fdeu0006` a few of them). Packs change what is loaded from then on. They replace
 the textures of the 3D models, the menus' pictures and the race display's pictures; the fonts are not replaced. A menu or
 race display picture drawn larger than the original takes the original's place on screen. Mods' cars are below; their
-events and liveries are not read.
+liveries are not read. Mods' events are below.
 
 **Mods' courses**: a mod adds a course with three files in `files/crs/`: the course file `<label>`, its drivers' lines
 `<label>.ad`, and `<label>.ini`, which names it and a donor, a course of the disc whose database row it starts from:
@@ -227,6 +227,32 @@ surface = dry     ; optional: dry, wet, dirt or snow
 The label is lower-case letters, digits and `_`, and not one of the disc's. The course is listed and named like a disc
 course: *Quick race* shows each in *Single Race: Mods' courses*, and the custom race offers it. A course logo of its own
 goes in `files/piece/crs_logo/<label>.img`.
+
+**Mods' events**: a mod adds lists of events with one text file per list in `files/events/`. Each file holds chapters and
+their events, in the order *Quick race* shows them:
+
+```ini
+[events]
+title = Street Racing           ; the list's name
+
+[chapter]
+name = Training
+
+[event]
+id = training_01                ; optional: what the result is kept under (default: its place, 1.1)
+name = Opening sprint           ; optional (default: the course's name)
+course = msr_pacific_16         ; a course label, the disc's or a mod's
+laps = 3                        ; optional, 1 to 99 (default 3)
+goal = win                      ; optional: win, finish first
+opponents = <car>:2, <car>:0    ; each opponent's car label and paint (counted from 0), in grid order
+place = last                    ; optional: the player's start place, pole, last or a number (default last)
+```
+
+`[chapter]` and `[event]` repeat. *Quick race* lists each chapter under *Mods' events: <title>*. An event is raced as a
+custom race on its course with its opponents and laps, in the car and color chosen on its page. The event is won when the
+player's car finishes first; *Won* then shows beside it, kept in `config.ini` `[quickrace_mod_events]`. An event whose
+course or opponent cars are missing is left out, with a line in the log saying why; opponents beyond the course's field
+are left at home.
 
 **Course telemetry** (for a course's maker): with `GT4R_TELEMETRY=<file.csv>` set, every step of a race goes to that file:
 the time (the race's clock), the car's place in the course's frame, heading, speeds, controls, the height of the road under

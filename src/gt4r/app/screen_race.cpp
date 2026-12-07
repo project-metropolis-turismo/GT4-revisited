@@ -3466,6 +3466,7 @@ public:
             // play through Gran Turismo mode, license tests included).
             if (const char* e = SDL_getenv("GT4R_AUTODRIVE"); e && *e == '1') setup_.auto_drive = true;
             menus_ = chosen->menus, sequence_ = chosen->sequence, attract_ = chosen->attract;
+            on_result_ = chosen->on_result;
             setup_.sequence = chosen->sequence;
             if (chosen->online) {
                 const Setup env = setup_from_env(); // (a scripted run: `drive`, `view`, `skip`, `hud`, `pit`)
@@ -5211,6 +5212,7 @@ private:
             if (row.finished) f.time_ms = u32(row.total_ms);
             r.order.push_back(std::move(f));
         }
+        if (on_result_) on_result_(r);
         try {
             const s64 prize = menus_->race_finished(r); // (the single race keeps its course's best A-spec score: 0x111E98)
             if (session_kind()) w.set("prize", s32(std::clamp<s64>(prize, 0, 0x7FFFFFFF)));
@@ -6250,6 +6252,7 @@ private:
     std::string error_;
     bool paused_ = false, look_back_ = false, from_menus_ = false;
     bool attract_ = false; // a recorded race the title's time-out plays (RaceStart::attract)
+    std::function<void(const menu::RaceResult&)> on_result_; // RaceStart::on_result
     bool replay_paused_ = false; // a replay held still (Select)
     std::unique_ptr<RacePhotoPause> photo_; // the photo pause (Select in the Replay Theater and the photo drive)
     bool photo_saving_ = false;             // its photo's page (photo_save) up

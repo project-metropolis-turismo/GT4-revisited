@@ -431,6 +431,7 @@ std::unique_ptr<Screen> make_race_screen(App& app);
 namespace menu {
 class Runtime;
 struct RaceRequest;
+struct RaceResult;
 }
 namespace net {
 struct OnlineRace;
@@ -455,6 +456,8 @@ struct RaceStart {
     std::map<std::string, std::variant<s32, float, std::string>> options;
     // Each entry's start place (0 the front) by the entry's number, 0 the player's (Quick race's custom race); empty: the race's own.
     std::vector<int> grid_slots;
+    // Called with each run's result as the race gives it to the menus (menu::RaceResult; Quick race's mod events).
+    std::function<void(const menu::RaceResult&)> on_result;
 };
 std::unique_ptr<Screen> make_race_screen(App& app, const RaceStart& start);
 // The photo shoot the menus ask for (the sequence "photo_shoot"): the location and the car of the running menus' request; it runs the

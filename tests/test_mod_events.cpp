@@ -1,0 +1,100 @@
+// Mod events (formats/db/mod_events.*): a list file's chapters and events, what is left out, and the events/ folder read.
+
+#include "test_framework.h"
+
+#include "gt4r/formats/db/mod_events.h"
+
+#include <map>
+
+using namespace gt4r;
+
+TEST(mod_events_file) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[events]\n"
+        "title = Street Racing\n"
+        "\n"
+        "[chapter]\n"
+        "name = Training\n"
+        "[event]\n"
+        "id = training_01\n"
+        "name = Opening sprint   ; the first one\n"
+        "course = msr_pacific_16\n"
+        "laps = 2\n"
+        "goal = WIN\n"
+        "opponents = ka_01:2, kb_02\n"
+        "place = pole\n"
+        "[event]\n"
+        "course = msr_shibuya_06\n"
+        "place = 3\n"
+        "[chapter]\n"
+        "name = Beginner\n"
+        "[event]\n"
+        "course = msr_trafalgar_01\n",
+        "events/street.ini", &warnings);
+    CHECK(l);
+    if (!l) return;
+    CHECK(warnings.empty());
+    CHECK(l->file == "events/street.ini" && l->title == "Street Racing");
+    CHECK(l->chapters.size() == 2);
+    if (l->chapters.size() != 2) return;
+    CHECK(l->chapters[0].name == "Training" && l->chapters[0].events.size() == 2);
+    CHECK(l->chapters[1].name == "Beginner" && l->chapters[1].events.size() == 1);
+    const db::ModEvent& a = l->chapters[0].events[0];
+    CHECK(a.id == "training_01" && a.name == "Opening sprint" && a.course == "msr_pacific_16" && a.laps == 2);
+    CHECK(a.goal == db::ModEvent::Goal::Win && a.place == 0);
+    CHECK(a.opponents.size() == 2 && a.opponents[0].label == "ka_01" && a.opponents[0].paint == 2);
+    CHECK(a.opponents[1].label == "kb_02" && a.opponents[1].paint == 0);
+    // The defaults: the id its place in the list, 3 laps, the back of the grid.
+    const db::ModEvent& b = l->chapters[0].events[1];
+    CHECK(b.id == "1.2" && b.name.empty() && b.laps == 3 && b.place == 2 && b.opponents.empty());
+    CHECK(l->chapters[1].events[0].id == "2.1" && l->chapters[1].events[0].place == -1);
+}
+
+TEST(mod_events_left_out) {
+    std::vector<std::string> warnings;
+    // Events without a course, with an unknown goal or a bad value go, each with a warning; the others stay.
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[event]\nname = no course\n"
+        "[event]\ncourse = msr_a\ngoal = drift\n"
+        "[event]\ncourse = msr_a\nlaps = 0\n"
+        "[event]\ncourse = Msr A\n"
+        "[event]\ncourse = msr_a\nopponents = ka_01:red\n"
+        "[event]\ncourse = msr_a\nplace = middle\n"
+        "[event]\ncourse = msr_ok\n",
+        "events/mixed.ini", &warnings);
+    CHECK(l);
+    if (!l) return;
+    CHECK(warnings.size() == 6);
+    CHECK(l->chapters.size() == 1 && l->chapters[0].name == "mixed"); // (no [chapter]: the list's name, here the file's)
+    CHECK(l->chapters[0].events.size() == 1 && l->chapters[0].events[0].course == "msr_ok");
+    // A file with nothing to run.
+    warnings.clear();
+    CHECK(!db::parse_mod_events("[events]\ntitle = Empty\n[chapter]\nname = x\n", "events/empty.ini", &warnings));
+    CHECK(warnings.size() == 1);
+}
+
+TEST(mod_events_folder) {
+    const std::map<std::string, std::string> files = {
+        {"events/b.ini", "[event]\ncourse = msr_b\n"},
+        {"events/a.ini", "[events]\ntitle = A\n[event]\ncourse = msr_a\n"},
+        {"events/readme.txt", "not a list"},
+    };
+    std::vector<std::string> warnings;
+    const std::vector<db::ModEventList> lists = db::read_mod_events(
+        [&](const std::string& dir) {
+            std::vector<std::string> out;
+            if (dir == "events/")
+                for (const auto& [path, text] : files) out.push_back(path.substr(7));
+            return out;
+        },
+        [&](const std::string& path) -> std::optional<std::string> {
+            const auto it = files.find(path);
+            return it == files.end() ? std::nullopt : std::optional<std::string>(it->second);
+        },
+        &warnings);
+    CHECK(lists.size() == 2 && warnings.empty());
+    if (lists.size() != 2) return;
+    CHECK(lists[0].file == "events/a.ini" && lists[0].title == "A");
+    CHECK(lists[1].file == "events/b.ini" && lists[1].title == "b");
+}
