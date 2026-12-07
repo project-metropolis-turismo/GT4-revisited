@@ -616,6 +616,7 @@ pages as drawn, at the window's pixel size: 2560 x 1440 for the 1280 x 720 windo
   streamed music is never played. A recorded run opens no sound device, so nothing reaches the speakers. Mux the sound
   afterwards (`ffmpeg -i out.mkv -i out.sfx.wav -map 0:v -map 1:a -c:v copy -c:a aac out.mp4`).
 - `--record-frames <n>` ends the run after n frames; `quit` among the keys ends it too.
+- A saved replay filmed (`GT4R_RACE="replay_file=<path>"`) ends the run when it has played to its end.
 - The frames are held to 60 a second (the menus' movies run by the clock); `--fast` does not hold them.
   `GT4R_RECORD_REALTIME=1` holds them to a 60 Hz schedule instead, a late frame made up by the next ones (the log says
   how late they got), for what goes by real time: an online race, which takes one step a frame while it is recorded (its

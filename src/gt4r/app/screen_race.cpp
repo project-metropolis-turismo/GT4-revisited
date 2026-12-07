@@ -6039,6 +6039,8 @@ private:
         if (menus_) return run_over();
         if (from_menus_ || saved_replay_) {
             report();
+            // A saved replay filmed (--record, GT4R_RACE="replay_file=..."): the film ends with it.
+            if (saved_replay_ && app.recording()) LOG_INFO("Drive: the saved replay played to its end: the recording ends"), app.quit();
             app.pop();
             return;
         }
