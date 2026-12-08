@@ -417,7 +417,7 @@ public:
     std::function<bool()> transition_shown;
 };
 
-// Ours: `to` (a copy of `from`, LiveWidget::copy) given actors like `from`'s and its children's (fade actors so far): the
+// Ours: `to` (a copy of `from`, LiveWidget::copy) given actors like `from`'s and its children's (fade and move actors so far): the
 // copy's script then finds `widget.actor` as on the original (app/title_entry.h).
 void copy_actors(const LiveWidget& from, LiveWidget& to);
 

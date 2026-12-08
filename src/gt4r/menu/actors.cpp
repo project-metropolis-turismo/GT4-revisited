@@ -669,11 +669,42 @@ static std::shared_ptr<FadeActor> make_fade_actor(const std::shared_ptr<LiveWidg
     return act;
 }
 
+// MMoveActor(widget, ...) with its methods and fields; its places set by the caller.
+static std::shared_ptr<MoveActor> make_move_actor(const std::shared_ptr<LiveWidget>& w) {
+    auto act = std::make_shared<MoveActor>("MMoveActor");
+    act->widget = w;
+    MoveActor* p = act.get();
+    common_methods(act);
+    act->method("warp", [p](Vm&, const Value&, Args) {
+        p->warp();
+        return Value{};
+    });
+    act->method("doFlip", [p](Vm&, const Value&, Args) {
+        p->out = !p->out;
+        return Value{};
+    });
+    number_field(*act, "destinationX", &p->destination[0]);
+    number_field(*act, "destinationY", &p->destination[1]);
+    number_field(*act, "ratio", &p->ratio);
+    flag_field(*act, "out", &p->out);
+    flag_field(*act, "repeat", &p->repeat);
+    flag_field(*act, "linear", &p->linear);
+    flag_field(*act, "flip", &p->flip);
+    return act;
+}
+
 void copy_actors(const LiveWidget& from, LiveWidget& to) {
     if (const auto* f = dynamic_cast<const FadeActor*>(from.actor.get()); f && !to.actor) {
         const std::shared_ptr<FadeActor> a = make_fade_actor(to.self(), f->source, f->destination);
         a->now = f->now, a->velocity = f->velocity, a->slope = f->slope, a->src_over = f->src_over, a->dest_over = f->dest_over;
         a->out = f->out, a->repeat = f->repeat, a->done = f->done;
+        attach_actor(to, object_value(a));
+    } else if (const auto* m = dynamic_cast<const MoveActor*>(from.actor.get()); m && !to.actor) {
+        // (its places are the widget's own, within its parent: the same in a copied row)
+        const std::shared_ptr<MoveActor> a = make_move_actor(to.self());
+        std::copy(m->source, m->source + 4, a->source), std::copy(m->destination, m->destination + 4, a->destination);
+        std::copy(m->now, m->now + 4, a->now);
+        a->ratio = m->ratio, a->out = m->out, a->repeat = m->repeat, a->linear = m->linear, a->flip = m->flip;
         attach_actor(to, object_value(a));
     }
     for (size_t i = 0; i < from.children.size() && i < to.children.size(); ++i) copy_actors(*from.children[i], *to.children[i]);
@@ -688,30 +719,12 @@ void install_actor_natives(Runtime& rt, script::Module& menu) {
     }));
 
     menu.define("MMoveActor", Vm::native("MMoveActor", [widget_of](Vm&, const Value&, Args a) {
-        auto act = std::make_shared<MoveActor>("MMoveActor");
         const std::shared_ptr<LiveWidget> w = widget_of(a);
-        act->widget = w;
+        auto act = make_move_actor(w);
         const Rect at = w && w->data.rect("geometry") ? *w->data.rect("geometry") : Rect{};
         act->source[0] = act->now[0] = at.x, act->source[1] = act->now[1] = at.y;
         act->destination[0] = arg_number(a, 1, at.x), act->destination[1] = arg_number(a, 2, at.y);
         act->destination[2] = act->destination[3] = arg_number(a, 3, 1);
-        MoveActor* p = act.get();
-        common_methods(act);
-        act->method("warp", [p](Vm&, const Value&, Args) {
-            p->warp();
-            return Value{};
-        });
-        act->method("doFlip", [p](Vm&, const Value&, Args) {
-            p->out = !p->out;
-            return Value{};
-        });
-        number_field(*act, "destinationX", &p->destination[0]);
-        number_field(*act, "destinationY", &p->destination[1]);
-        number_field(*act, "ratio", &p->ratio);
-        flag_field(*act, "out", &p->out);
-        flag_field(*act, "repeat", &p->repeat);
-        flag_field(*act, "linear", &p->linear);
-        flag_field(*act, "flip", &p->flip);
         return object_value(act);
     }));
 
