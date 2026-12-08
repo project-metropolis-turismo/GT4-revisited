@@ -24,9 +24,14 @@
 //   name = Pacific Heights sprint   ; optional (default: the course's name)
 //   course = msr_pacific_16         ; a course label, the disc's or a mod's
 //   laps = 3                        ; optional, 1 .. 99 (default 3)
+//   race = msr_financial_32, 4      ; optional, repeats: a further race of the event, its course and laps (default: the
+//                                   ; event's laps). An event of several races is a series, run one race after another
 //   goal = win                      ; optional: win (finish first; the default), lap (a lap under the time), average (the
-//                                   ; laps' average under it) or time (the race finished within it: the run ends there)
+//                                   ; laps' average under it) or time (the race finished within it: the run ends there);
+//                                   ; points (at least `points` over the races). Over several races: win is the most points,
+//                                   ; time the races' total within the time; lap and average are a single race's
 //   time = 1:13.00                  ; the goal's time (lap, average, time): m:ss.xx, or seconds
+//   points = 14                     ; the goal's points (points): a race gives 10, 6, 4, 3, 2 and 1 to its first six
 //   opponents = <car>:2, <car>:0    ; each opponent's car label and paint (its index, from 0), in grid order
 //   place = last                    ; optional: the player's start place, pole, last or 1 .. (default last)
 //
@@ -47,12 +52,19 @@ struct ModEventCar {
     int paint = 0;
 };
 
-struct ModEvent {
-    enum class Goal { Win, Lap, Average, Time };
-    std::string id, name, course;
+struct ModEventRace {
+    std::string course;
     int laps = 3;
+};
+
+struct ModEvent {
+    enum class Goal { Win, Lap, Average, Time, Points };
+    std::string id, name, course; // `course` and `laps`: its first race
+    int laps = 3;
+    std::vector<ModEventRace> more; // the races after the first (a series)
     Goal goal = Goal::Win;
     long long time_ms = 0; // the goal's time (Lap, Average, Time)
+    int points = 0;        // the goal's points (Points)
     std::vector<ModEventCar> opponents;
     int place = -1; // the player's start place: 0 the pole, -1 the back
 };
@@ -76,6 +88,15 @@ struct ModEventList {
     std::vector<ModCarChallenge> cars;
     std::vector<ModEventChapter> chapters;
 };
+
+// A series (an event of several races, or of the points goal): run race after race, won or lost once the rest cannot change it.
+inline int series_races(const ModEvent& e) { return 1 + int(e.more.size()); }
+bool is_series(const ModEvent& e);
+// The points of a race's place (0 the first): 10, 6, 4, 3, 2, 1, then none.
+int series_points(int place);
+// Where a series of the Win or Points goal stands: `points` by entry (0 the player), `left` races to go, `cars` in each race.
+enum class SeriesState { Open, Won, Lost };
+SeriesState series_state(const ModEvent& e, const std::vector<int>& points, int left, int cars);
 
 // A lap time as a list writes it, "m:ss.xx" or seconds ("25.3"), in ms; nullopt when it is not one.
 std::optional<long long> parse_lap_time(const std::string& text);

@@ -151,3 +151,37 @@ TEST(mod_events_goals) {
     CHECK(e[1].goal == db::ModEvent::Goal::Average && e[1].time_ms == 26000);
     CHECK(e[2].goal == db::ModEvent::Goal::Time && e[2].time_ms == 73000 && e[2].opponents.size() == 1);
 }
+
+TEST(mod_events_series) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[event]\ncourse = msr_a\nrace = msr_b, 4\nrace = msr_c\nlaps = 2\ngoal = points\npoints = 14\n"
+        "[event]\ncourse = msr_a\nrace = msr_b\ngoal = time\ntime = 4:33\n"
+        "[event]\ncourse = msr_a\nrace = msr_b\nrace = msr_c\nopponents = ka_01:0\n"
+        "[event]\ncourse = msr_a\nrace = msr_b\ngoal = lap\ntime = 30\n"
+        "[event]\ncourse = msr_a\ngoal = points\n"
+        "[event]\ncourse = msr_a\nrace = msr_b, 0\n",
+        "events/series.ini", &warnings);
+    CHECK(l);
+    if (!l) return;
+    CHECK(warnings.size() == 3); // (a lap goal over races, points without points, 0 laps)
+    CHECK(l->chapters.size() == 1 && l->chapters[0].events.size() == 3);
+    if (l->chapters[0].events.size() != 3) return;
+    const auto& e = l->chapters[0].events;
+    CHECK(e[0].goal == db::ModEvent::Goal::Points && e[0].points == 14 && e[0].laps == 2 && db::series_races(e[0]) == 3);
+    CHECK(e[0].more.size() == 2 && e[0].more[0].course == "msr_b" && e[0].more[0].laps == 4 && e[0].more[1].laps == 2);
+    CHECK(e[1].goal == db::ModEvent::Goal::Time && e[1].time_ms == 273000 && db::is_series(e[1]));
+    CHECK(e[2].goal == db::ModEvent::Goal::Win && db::series_races(e[2]) == 3);
+    // The points and the standings.
+    CHECK(db::series_points(0) == 10 && db::series_points(5) == 1 && db::series_points(6) == 0);
+    using S = db::SeriesState;
+    CHECK(db::series_state(e[0], {14, 20}, 1, 6) == S::Won);   // (the points reached)
+    CHECK(db::series_state(e[0], {3, 20}, 1, 6) == S::Lost);   // (13 at best)
+    CHECK(db::series_state(e[0], {4, 20}, 1, 6) == S::Open);
+    // The most points, one on one over three races: two wins decide it.
+    CHECK(db::series_state(e[2], {20, 12}, 1, 2) == S::Won);
+    CHECK(db::series_state(e[2], {16, 16}, 1, 2) == S::Open);
+    CHECK(db::series_state(e[2], {12, 20}, 1, 2) == S::Lost);
+    CHECK(db::series_state(e[2], {26, 22}, 0, 2) == S::Won);
+    CHECK(db::series_state(e[2], {22, 22}, 0, 2) == S::Lost); // (a tie is not a win)
+}

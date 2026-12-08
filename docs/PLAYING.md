@@ -274,8 +274,10 @@ id = training_01                ; optional: what the result is kept under (defau
 name = Opening sprint           ; optional (default: the course's name)
 course = msr_pacific_16         ; a course label, the disc's or a mod's
 laps = 3                        ; optional, 1 to 99 (default 3)
-goal = win                      ; optional: win (finish first), lap, average or time (below)
+race = msr_financial_32, 4      ; optional, repeats: a further race (a series), its course and laps (default: the event's)
+goal = win                      ; optional: win (finish first), lap, average, time or points (below)
 time = 1:13.00                  ; the time of a lap, average or time goal: m:ss.xx, or seconds
+points = 14                     ; the points of a points goal
 opponents = <car>:2, <car>:0    ; each opponent's car label and paint (counted from 0), in grid order
 place = last                    ; optional: the player's start place, pole, last or a number (default last)
 ```
@@ -288,6 +290,14 @@ player's car finishes first (goal `win`), has a lap under the time (`lap`), an a
 race's time over its laps) or finishes the race within it (`time`: the run ends when the time is up); *Won* then shows beside it, kept in `config.ini` `[quickrace_mod_events]`. An event whose
 course or opponent cars are missing is left out, with a line in the log saying why; opponents beyond the course's field
 are left at home.
+
+An event with `race =` lines is a **series**: its races are run one after another with the same cars and start places,
+and a page between them shows each race's result and the standings. Each race gives 10, 6, 4, 3, 2 and 1 points to its
+first six. A series is won with the most points (goal `win`; a tie is not a win), at least `points` points (`points`;
+also on an event of one race) or all its races finished within the time (`time`: each race ends when what is left of
+the time is up). `lap` and `average` are a single race's goals. The series ends as soon as the races left cannot change
+its outcome (two wins of a one-on-one over three races); Triangle on its page leaves it, not won, and only a won series
+is kept.
 
 A list with a `[garage]`: its *Garage* page lists the car challenges. A challenge is a free run on its course in its car,
 with as many laps as it takes: the first lap at or under the time ends the run at the line (the computer drives on, the

@@ -65,6 +65,31 @@ std::optional<long long> parse_lap_time(const std::string& text) {
     return ms > 0 ? std::optional<long long>(ms) : std::nullopt;
 }
 
+bool is_series(const ModEvent& e) { return !e.more.empty() || e.goal == ModEvent::Goal::Points; }
+
+int series_points(int place) {
+    static constexpr int kPoints[] = {10, 6, 4, 3, 2, 1};
+    return place >= 0 && place < 6 ? kPoints[place] : 0;
+}
+
+SeriesState series_state(const ModEvent& e, const std::vector<int>& points, int left, int cars) {
+    if (points.empty()) return SeriesState::Open;
+    const int mine = points[0], most = series_points(0), least = series_points(std::max(0, cars - 1));
+    left = std::max(0, left);
+    if (e.goal == ModEvent::Goal::Points) {
+        if (mine >= e.points) return SeriesState::Won;
+        return mine + most * left < e.points ? SeriesState::Lost : SeriesState::Open;
+    }
+    // The most points: ahead of every opponent even should the player take the least of each race left and they the most;
+    // lost once one is sure to stay level or ahead.
+    bool won = true;
+    for (size_t i = 1; i < points.size(); ++i) {
+        if (points[i] + least * left >= mine + most * left) return SeriesState::Lost;
+        if (mine + least * left <= points[i] + most * left) won = false;
+    }
+    return won ? SeriesState::Won : SeriesState::Open;
+}
+
 std::optional<ModEventList> parse_mod_events(std::string_view text, const std::string& file, std::vector<std::string>* warnings) {
     const auto warn = [&](int line, const std::string& m) {
         if (warnings) warnings->push_back(file + (line > 0 ? ":" + std::to_string(line) : std::string()) + ": " + m);
@@ -106,7 +131,12 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
         if (!event) return;
         Pending& p = *event;
         if (!p.bad && p.e.course.empty()) p.bad = true, p.why = "no course";
-        if (!p.bad && p.e.goal != ModEvent::Goal::Win && p.e.time_ms <= 0) p.bad = true, p.why = "a goal with no time";
+        if (!p.bad && p.e.goal != ModEvent::Goal::Win && p.e.goal != ModEvent::Goal::Points && p.e.time_ms <= 0) p.bad = true, p.why = "a goal with no time";
+        if (!p.bad && p.e.goal == ModEvent::Goal::Points && p.e.points <= 0) p.bad = true, p.why = "the points goal with no points";
+        if (!p.bad && !p.e.more.empty() && (p.e.goal == ModEvent::Goal::Lap || p.e.goal == ModEvent::Goal::Average))
+            p.bad = true, p.why = "a lap or average goal over several races";
+        for (ModEventRace& r : p.e.more)
+            if (r.laps <= 0) r.laps = p.e.laps; // (the event's laps, wherever they were given)
         if (p.bad) warn(p.line, "event left out: " + p.why);
         else {
             ModEventChapter& c = chapter();
@@ -213,7 +243,25 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 else if (g == "lap") e.goal = ModEvent::Goal::Lap;
                 else if (g == "average") e.goal = ModEvent::Goal::Average;
                 else if (g == "time") e.goal = ModEvent::Goal::Time;
-                else bad("the goal " + v + " is not one the game runs (win, lap, average, time)");
+                else if (g == "points") e.goal = ModEvent::Goal::Points;
+                else bad("the goal " + v + " is not one the game runs (win, lap, average, time, points)");
+            } else if (key == "points") {
+                const std::optional<int> k = number(v);
+                if (!k || *k < 1) bad("points = " + v + ": a number from 1");
+                else e.points = *k;
+            } else if (key == "race") {
+                const std::vector<std::string_view> parts = gt3r::split(v, ',');
+                ModEventRace r;
+                r.course = to_lower(trim(parts.empty() ? std::string_view() : parts[0]));
+                r.laps = 0;
+                if (!valid_label(r.course)) bad("race = " + v + ": the course is not a label");
+                else if (parts.size() > 2) bad("race = " + v + ": a course and its laps");
+                else if (parts.size() == 2) {
+                    const std::optional<int> laps = number(std::string(trim(parts[1])));
+                    if (!laps || *laps < 1 || *laps > 99) bad("race = " + v + ": laps 1 .. 99");
+                    else r.laps = *laps;
+                }
+                e.more.push_back(std::move(r));
             } else if (key == "time") {
                 if (const std::optional<long long> ms = parse_lap_time(v)) e.time_ms = *ms;
                 else bad("time = " + v + ": m:ss.xx or seconds");
