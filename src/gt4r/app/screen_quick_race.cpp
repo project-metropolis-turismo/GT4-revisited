@@ -180,7 +180,8 @@ struct CustomRace {
 
 class QuickRaceScreen : public Screen {
 public:
-    explicit QuickRaceScreen(App& app) : app_(app) {
+    // `only_list`: a mod events list's file (a front page's): its garage and chapters alone, under the list's title.
+    explicit QuickRaceScreen(App& app, std::string only_list = {}) : app_(app) {
         db::SpecDb* sdb = app.db();
         if (!sdb || !app.vfs()) throw FormatError("This disc's events are not read yet.");
         prologue_ = sdb->prologue();
@@ -204,6 +205,8 @@ public:
         if (!cars_->find(custom_.car.label)) custom_.car = car_;
         read_saved();
         pages_.push_back({Page::Top});
+        for (const ModList& l : mod_lists_)
+            if (!only_list.empty() && l.file == only_list) only_group_ = "Mods' events: " + l.title, only_title_ = l.title;
         script_from_env();
     }
 
@@ -255,7 +258,7 @@ public:
             page_header(app, ui, "QUICK RACE", "Save the custom race");
             return keys_.draw(ui, typed_text_);
         }
-        page_header(app, ui, "QUICK RACE", title(p));
+        page_header(app, ui, only_title_.empty() ? std::string("QUICK RACE") : only_title_, title(p));
         p.rows.render(ui, {20, 28, 410, 17 * 18 + 1});
         float y = 34;
         const auto line = [&](const std::string& t, Color c = colors::kText) {
@@ -587,6 +590,20 @@ private:
     void build(Page& p) {
         PageRows& r = p.rows;
         r.rows.clear();
+        if (p.kind == Page::Top && !only_group_.empty()) { // (a front page's list: its garage and chapters alone)
+            for (size_t i = 0; i < categories_.size(); ++i)
+                if (categories_[i].group == only_group_)
+                    r.action(categories_[i].title, std::to_string(categories_[i].events.size()), "list its events", [this, i] {
+                        go_ = [this, i] {
+                            Page n{Page::List, i, {}};
+                            const std::vector<size_t>& list = categories_[i].events;
+                            for (size_t k = 0; k < list.size(); ++k)
+                                if (int(list[k]) == event_) n.rows.selected = int(k), n.rows.scroll.first = std::max(0, int(k) - 8);
+                            pages_.push_back(std::move(n));
+                        };
+                    });
+            return;
+        }
         if (p.kind == Page::Top) {
             if (!prologue_) r.heading("Custom race");
             if (!prologue_) r.action("Custom race", custom_.name.empty() ? course_name(custom_.course) : custom_.name, "set it up", [this] {
@@ -1473,6 +1490,7 @@ private:
         std::vector<db::ModEventChapter> chapters;
     };
     std::vector<ModList> mod_lists_;
+    std::string only_group_, only_title_; // a front page's list: its categories' group, its title
     int challenge_paint_ = -1, replace_ = 0, garage_pick_ = 0; // a car challenge's page's choices; a garage list's event's car
     int aids_ = 0;          // a mod event's or car challenge's driving aids: 0 none, 1 the TCS, 2 the TCS and ASM ([quickrace] aids)
     bool mod_aids_ = false; // start_grid for a mod event (its aids_)
@@ -1499,5 +1517,6 @@ private:
 } // namespace
 
 std::unique_ptr<Screen> make_quick_race_screen(App& app) { return std::make_unique<QuickRaceScreen>(app); }
+std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list) { return std::make_unique<QuickRaceScreen>(app, list); }
 
 } // namespace gt4r

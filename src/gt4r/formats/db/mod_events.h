@@ -5,6 +5,11 @@
 //
 //   [events]
 //   title = Street Racing           ; the list's name in Quick race
+//   title_menu = yes                ; optional: an entry of that name on the game's title menu, under Gran Turismo Mode,
+//                                   ; which opens the list's front page (default no)
+//   front_picture = front/title.png ; optional: the front page's picture, a PNG in the mod's files (640 x 480 or so)
+//   front_music = front/menu.wav    ; optional: its music, a WAV, FLAC, Ogg or MP3 in the mod's files, looping at its own
+//                                   ; loop points
 //
 //   [garage]                        ; optional: the player races the list's events in the cars of its garage
 //   slots = 3                       ; how many cars it holds
@@ -84,6 +89,8 @@ struct ModEventChapter {
 struct ModEventList {
     std::string file;  // its path (events/<name>.ini)
     std::string title;
+    bool title_menu = false;          // an entry on the title menu
+    std::string front_picture, front_music; // the front page's, paths in the mod's files ("": none)
     int garage_slots = 0; // 0: no garage (the player picks any car)
     std::vector<ModCarChallenge> cars;
     std::vector<ModEventChapter> chapters;

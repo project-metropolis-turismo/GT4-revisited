@@ -185,6 +185,14 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
         switch (block) {
         case Block::List:
             if (key == "title") out.title = v;
+            else if (key == "title_menu") {
+                const std::string b = to_lower(v);
+                if (b == "yes" || b == "1" || b == "true") out.title_menu = true;
+                else if (b == "no" || b == "0" || b == "false") out.title_menu = false;
+                else warn(n, "title_menu = " + v + ": yes or no");
+            } else if (key == "front_picture") out.front_picture = v;
+            else if (key == "front_music") out.front_music = v;
+            else warn(n, key + " is not read");
             break;
         case Block::Garage:
             if (key == "slots") {

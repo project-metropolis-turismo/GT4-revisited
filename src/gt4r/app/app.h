@@ -427,6 +427,11 @@ std::unique_ptr<Screen> make_setup_screen();
 std::unique_ptr<Screen> make_hub_screen(bool developer = false); // developer: its Developer tools
 // Quick race (screen_quick_race.cpp): any event of the game with any car, nothing saved. Throws FormatError without the disc's lists.
 std::unique_ptr<Screen> make_quick_race_screen(App& app);
+// Quick race with one mod events list alone (its file, events/<name>.ini): a front page's (app/screen_mod_front.cpp).
+std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list);
+// A mod events list's front page (title_menu = yes): its picture and music, then the list (make_mod_list_screen). `on_leave`
+// runs as it closes (the title's music back).
+std::unique_ptr<Screen> make_mod_front_screen(App& app, const std::string& list, std::function<void()> on_leave);
 // --sweep: the races of a list run one after another in this window, a picture of each
 // (screen_sweep.cpp).
 std::unique_ptr<Screen> make_sweep_screen(const std::string& list, const std::string& out);

@@ -26,6 +26,8 @@
 #include "gt4r/app/menu_slides.h"
 #include "gt4r/app/online.h"
 #include "gt4r/app/options_tiles.h"
+#include "gt4r/app/title_entry.h"
+#include "gt4r/formats/db/mod_events.h"
 #include "gt4r/app/photo_faces.h"
 #include "gt4r/app/presence.h"
 #include "gt4r/net/lobby.h"
@@ -484,6 +486,19 @@ private:
                 advertise_->step(float(n) / 60.0f);
                 return;
             }
+            // A mod's entry on the title chosen: the title darkens out, then the list's front page.
+            if (title_fade_ >= 0) {
+                title_fade_ = float(double(SDL_GetTicksNS() - title_fade_at_) / 1e9) / kTitleFade;
+                if (title_fade_ < 1) return;
+                title_fade_ = -1;
+                audio::AppSound* sound = app.sound();
+                const std::string group = sound ? sound->menu().music_group() : std::string();
+                if (sound) sound->menu().stop_music();
+                cover(app, make_mod_front_screen(app, title_entry_.list(), [&app, group] {
+                          if (audio::AppSound* s = app.sound(); s && !group.empty()) s->menu().fade_in_music(group, kTitleFade);
+                      }));
+                return;
+            }
             // The chosen race's course is begun a frame after the page it was chosen on is left: that frame reads the next page's pictures.
             if (!race_) app.course_ahead().want(app.vfs(), app.gpu(), menu::chosen_course(*runtime_));
             // (The loading page takes no keys.)
@@ -492,6 +507,7 @@ private:
             if (player_ && keys_on && m.pressed(PadButton::Select) && select_is_ours()) return use_button(app);
             // The Options' tiles as ours (app/options_tiles.h), before the keys reach the page.
             if (player_) options_tiles_.tidy(*runtime_);
+            if (player_) find_title_entry(app), title_entry_.tidy(*runtime_);
             // A button configuration or the Screen page: its table is hidden (hide_key_table); Cross is the button in its place,
             // Triangle (and Square) the page's Cancel, back to the Options; nothing else reaches the page.
             const bool key_page = player_ && table_hidden();
@@ -520,6 +536,11 @@ private:
             if (keys_on && !key_page && live_drawer_) menu_pointer_frame(app, *runtime_, boxes_, drag_, page_x_, page_scale_);
             // The Options' Screen and Settings: the game's own question over the Options in place of their pages, OK ours.
             if (player_ && keys_on) options_tiles_.take_accept(*runtime_);
+            if (player_ && keys_on && title_entry_.take_accept(*runtime_)) {
+                if (audio::AppSound* sound = app.sound()) sound->menu().play("ok"), sound->menu().fade_out_music(kTitleFade);
+                title_fade_ = 0, title_fade_at_ = SDL_GetTicksNS();
+                return;
+            }
             if (const OptionsTiles::Tile tile = options_tiles_.take_wanted(); tile == OptionsTiles::Tile::Screen) return app.push(make_settings_screen(app, kDisplayPage));
             else if (tile == OptionsTiles::Tile::Controller) return cover(app, make_controls_screen(app, 0, true, ControlsSection::Top, running_game_options(runtime_->game())));
             // The menus run at the program's 60 pictures a second, whatever the display's rate.
@@ -672,7 +693,7 @@ private:
         const float scale = float(Ui::kHeight) / 480.0f, x = (ui.width() - 640 * scale) / 2;
         ui.fill(0, 0, ui.width(), Ui::kHeight, {0, 0, 0});
         if (player_ && table_hidden()) hide_key_table(); // (from the page's first picture)
-        if (player_) options_tiles_.tidy(*runtime_);
+        if (player_) options_tiles_.tidy(*runtime_), title_entry_.tidy(*runtime_);
         const Uint64 t0 = SDL_GetTicksNS();
         if (advertise_ && advertise_->active()) return advertise_->draw(x, scale);
         if (live_drawer_) {
@@ -762,6 +783,7 @@ private:
                 }
             }
             if (const float cover = runtime_->fade_cover(); cover > 0) ui.fill(x, 0, 640 * scale, 480 * scale, Color{0, 0, 0, u8(std::clamp(cover, 0.0f, 1.0f) * 255.0f)});
+            if (title_fade_ >= 0) ui.fill(0, 0, ui.width(), Ui::kHeight, Color{0, 0, 0, u8(std::clamp(title_fade_, 0.0f, 1.0f) * 255.0f)});
             if (loading_) loading_->draw(x, scale);
         }
         // What the scripts did, beside the page (the game itself: only what stopped them).
@@ -1125,6 +1147,30 @@ private:
     int project_sel_ = 0, page_sel_ = 0, state_ = 0;
     bool player_ = false; // the game itself
     OptionsTiles options_tiles_; // the Options' Screen and Settings tiles
+    // A mod's entry on the title (app/title_entry.h): the first mod events list asking for one, read once; the title's
+    // darkening once chosen (0 .. 1, -1 none).
+    static constexpr float kTitleFade = 0.5f;
+    TitleEntry title_entry_;
+    bool title_entry_read_ = false;
+    float title_fade_ = -1;
+    Uint64 title_fade_at_ = 0;
+    void find_title_entry(App& app) {
+        if (title_entry_read_ || !app.vfs()) return;
+        title_entry_read_ = true;
+        gt3r::Vfs* vfs = app.vfs();
+        const std::vector<db::ModEventList> lists = db::read_mod_events(
+            [vfs](const std::string& dir) { return vfs->list_dir(dir); },
+            [vfs](const std::string& path) -> std::optional<std::string> {
+                const std::optional<Bytes> b = vfs->read(path);
+                if (!b) return std::nullopt;
+                return std::string(b->begin(), b->end());
+            });
+        for (const db::ModEventList& l : lists)
+            if (l.title_menu && !title_entry_.on()) {
+                title_entry_.set(l.title, l.file);
+                LOG_INFO("Menus: the title's entry %s (%s)", l.title.c_str(), l.file.c_str());
+            }
+    }
     bool full_ = false, start_run_ = false, start_boot_ = false;
     std::string start_photo_, start_car_;
     std::unique_ptr<PhotoFaces> photos_; // a photo's preview (Photo Lab)
