@@ -641,35 +641,50 @@ void step_transition(const Value& transition, bool may_come_in, bool shown) {
     if (const auto t = transition.as<Transition>()) t->step(may_come_in, shown);
 }
 
+// MFadeActor(widget, source, destination), as the script makes one.
+static std::shared_ptr<FadeActor> make_fade_actor(const std::shared_ptr<LiveWidget>& w, float source, float destination) {
+    auto act = std::make_shared<FadeActor>("MFadeActor");
+    act->widget = w;
+    act->source = source, act->destination = destination;
+    // As the program's constructor leaves it: at the destination, coming in.
+    act->out = true, act->warp(), act->out = false;
+    FadeActor* p = act.get();
+    common_methods(act);
+    act->method("warp", [p](Vm&, const Value&, Args) {
+        p->warp();
+        return Value{};
+    });
+    number_field(*act, "slope", &p->slope);
+    act->property("velocity", [p] { return Value::number(p->velocity); }, [p](const Value& v) { p->velocity = std::fabs(v.as_float()); });
+    act->property("period", [p] { return Value::number(std::fabs(p->destination - p->source) / std::max(p->velocity * 60.0f, 1e-6f)); },
+                  [p](const Value& v) {
+                      const float seconds = v.as_float() <= 0 ? 1.0f : v.as_float();
+                      p->velocity = std::fabs(p->destination - p->source) / (seconds * 60.0f);
+                  });
+    act->property("over", [p] { return Value::number(p->src_over); }, [p](const Value& v) { p->src_over = p->dest_over = v.as_float(); });
+    number_field(*act, "src_over", &p->src_over);
+    number_field(*act, "dest_over", &p->dest_over);
+    act->property("out", [p] { return Value::integer(p->out); }, [p](const Value& v) { p->out = v.truthy(), p->done = false; });
+    flag_field(*act, "repeat", &p->repeat);
+    return act;
+}
+
+void copy_actors(const LiveWidget& from, LiveWidget& to) {
+    if (const auto* f = dynamic_cast<const FadeActor*>(from.actor.get()); f && !to.actor) {
+        const std::shared_ptr<FadeActor> a = make_fade_actor(to.self(), f->source, f->destination);
+        a->now = f->now, a->velocity = f->velocity, a->slope = f->slope, a->src_over = f->src_over, a->dest_over = f->dest_over;
+        a->out = f->out, a->repeat = f->repeat, a->done = f->done;
+        attach_actor(to, object_value(a));
+    }
+    for (size_t i = 0; i < from.children.size() && i < to.children.size(); ++i) copy_actors(*from.children[i], *to.children[i]);
+}
+
 void install_actor_natives(Runtime& rt, script::Module& menu) {
     Runtime* r = &rt;
     auto widget_of = [](Args a) { return a.empty() ? nullptr : a[0].as<LiveWidget>(); };
 
     menu.define("MFadeActor", Vm::native("MFadeActor", [widget_of](Vm&, const Value&, Args a) {
-        auto act = std::make_shared<FadeActor>("MFadeActor");
-        act->widget = widget_of(a);
-        act->source = arg_number(a, 1, 1), act->destination = arg_number(a, 2, 0);
-        // As the program's constructor leaves it: at the destination, coming in.
-        act->out = true, act->warp(), act->out = false;
-        FadeActor* p = act.get();
-        common_methods(act);
-        act->method("warp", [p](Vm&, const Value&, Args) {
-            p->warp();
-            return Value{};
-        });
-        number_field(*act, "slope", &p->slope);
-        act->property("velocity", [p] { return Value::number(p->velocity); }, [p](const Value& v) { p->velocity = std::fabs(v.as_float()); });
-        act->property("period", [p] { return Value::number(std::fabs(p->destination - p->source) / std::max(p->velocity * 60.0f, 1e-6f)); },
-                      [p](const Value& v) {
-                          const float seconds = v.as_float() <= 0 ? 1.0f : v.as_float();
-                          p->velocity = std::fabs(p->destination - p->source) / (seconds * 60.0f);
-                      });
-        act->property("over", [p] { return Value::number(p->src_over); }, [p](const Value& v) { p->src_over = p->dest_over = v.as_float(); });
-        number_field(*act, "src_over", &p->src_over);
-        number_field(*act, "dest_over", &p->dest_over);
-        act->property("out", [p] { return Value::integer(p->out); }, [p](const Value& v) { p->out = v.truthy(), p->done = false; });
-        flag_field(*act, "repeat", &p->repeat);
-        return object_value(act);
+        return object_value(make_fade_actor(widget_of(a), arg_number(a, 1, 1), arg_number(a, 2, 0)));
     }));
 
     menu.define("MMoveActor", Vm::native("MMoveActor", [widget_of](Vm&, const Value&, Args a) {

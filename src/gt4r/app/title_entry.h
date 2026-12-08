@@ -2,7 +2,7 @@
 // Ours: a mod's entry on the title menu (the project arcade's TopRoot): a mod events list with `title_menu = yes`
 // (formats/db/mod_events.h) adds a line of its title under Gran Turismo Mode, which opens the list's front page
 // (app/screen_mod_front.cpp). The line is a copy of Gran Turismo Mode's (its label's font, its place in the list, how it
-// dims and lights with the focus), its text the list's title; Accept on it is taken before the page's script hears it.
+// dims and lights with the focus: its actors copied too), its text the list's title; Accept on it is taken before the page's script hears it.
 // Used by the menus (app/screen_menu_viewer.cpp) before the keys reach the page and before it is drawn.
 
 #include "gt4r/menu/runtime.h"
@@ -33,6 +33,7 @@ public:
         line->rename(kName);
         if (const std::shared_ptr<menu::LiveWidget> label = line->child("label")) label->set_property("text", script::Value::string(label_));
         box->append(line, next.get());
+        menu::copy_actors(*model, *line); // (the rows' fades: the page's script moves them on the focus)
         // The rows the keys pass over keep their own rows (the entry's is not one of them).
         int row = 0;
         for (size_t i = 0; i < box->children.size(); ++i)
