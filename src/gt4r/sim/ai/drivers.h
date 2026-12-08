@@ -138,6 +138,8 @@ public:
     virtual bool wear_on() const { return false; }
     // SCPS-17001 v1.05's program: its own rules where they differ from v1.01's.
     virtual bool japan() const { return false; }
+    // SCCS-60002 v1.00's program.
+    virtual bool simplified_chinese() const { return false; }
     // The wear phase's and the pits' marks of a car (false: not known, the field keeps what the pit stops give it): on the pit
     // lane (F +0x4B1 bit 4) and a tire not scrubbed in, worn out or gone (F +0x5C2, 0x353218).
     virtual bool marks(size_t, bool& lane, bool& tire_out) const {
@@ -168,6 +170,7 @@ public:
     }
     bool wear_on() const override { return s_->wear_rules().tread_on != 0 || s_->wear_rules().second_on != 0; }
     bool japan() const override { return s_->japan(); }
+    bool simplified_chinese() const override { return s_->simplified_chinese(); }
     bool finished(size_t i) const override { return s_->gt4_record(i).phases.finished != 0; }
     // The collision step's front and rear flags of the car's body (+0x434 / +0x438) as the last step left them.
     bool hits(size_t i, bool& front, bool& rear) const override {
@@ -387,6 +390,12 @@ public:
     // For checks of a steering mode this program does not use: T[2] set (the PD steering at 2 or more).
     void set_steer_mode(u8 mode) { tables_.tuning.steer_mode = mode; }
     Probe probe_get(size_t car) const;
+    // The car's driver in its record as the program lays it out (the driver object at car +0x14: a best lap's recorder keeps it
+    // with the car, 0x35AB08). store_plan writes the plan's bytes over `record` (0x10A0 bytes). load_plan takes them (0x35ABA8)
+    // once the car stands at the record's place (Session::load_moment); a record without a plan (its next speed 0) has the
+    // driver plan from that place on line 7.
+    void store_plan(size_t car, std::span<u8> record) const;
+    void load_plan(size_t car, std::span<const u8> record);
     // 0x4674F0: the speed of line point i of the car's line.
     gt3r::ee::F probe_corner_speed(size_t car, int i);
     // 0x463EA8: the point bookkeeping and the braking; the throttle multiplier (the state changes as the routine's).

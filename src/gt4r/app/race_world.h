@@ -63,8 +63,8 @@ struct WorldEntry {
     std::optional<sim::Equipment> equipment; // the car's parts and settings (a garage car's); none: as sold
     std::optional<std::array<u8, 0x20>> condition; // a garage car's condition block (sim::Entry::condition)
     std::string wing; // a fitted wing's label (a WING row); empty: the equipment's (record +0x100), else none
-    std::string wheel; // a fitted wheel's label (a WHEEL row); empty: the equipment's (record +0xF0), else the car's own
-    int start_kind = 0; // a rolling start's kind (RaceFlow's; 0: 2 behind the line, 1 past it); 6 a pit start on its grid place
+    std::string wheel; // a fitted wheel's label (a WHEEL row); empty: the equipment's (record +0xF0), else a mod car's `[model] wheel`, else the car's own
+    int start_kind = 0; // a rolling start's kind (RaceFlow's; 0: 2 behind the line, 1 past it); 6 a pit start in its box
     float start_distance = std::numeric_limits<float>::quiet_NaN(); // a rolling start's place (sim::Entry::start_distance)
     std::optional<course::Runway::Place> place; // the car's own start place (a license test's road section: sim::Entry::place)
     bool remote = false; // another player's car of an online race: posed from its owner's states (net/net_race.h), its driver plans only
@@ -129,10 +129,20 @@ public:
 
     // The cars back on their start places, at rest; the course's animations from their start. A record playing back ends.
     void restart();
-    // A run begins: the color animations of the course's sets, its billboards and its road reflection from their start, the
-    // start signal's timed to a start's hold of `countdown_seconds` (0: none); a race step (step() steps them itself) or a
-    // replayed one moves them on by `seconds`.
-    void begin_colors(float countdown_seconds);
+    // A run (or its replay) begins: the course's animated models (flags, people) and the color animations of its sets, its
+    // billboards and its road reflection from their start, the start signal's timed to a start's hold of `countdown_seconds`
+    // (0: none). A race step moves them on itself, a replayed state by animate_on.
+    void begin_animations(float countdown_seconds);
+    // Where the course's animations and every color animation are, to be put back; `steps` race steps of them on from
+    // there (a replay of states: one a picture; ours: the free photo mode's pictures, each at its own time while the shutter
+    // is open).
+    struct Animations {
+        race::CourseScene::AnimationState course;
+        std::vector<gt3r::ClutPlayer> billboards, wet;
+    };
+    Animations animations() const;
+    void set_animations(const Animations& a);
+    void animate_on(int steps, std::span<const race::CarState> cars);
     void animate_colors(float seconds);
     // The entries' cars as a demonstration's file enters them (each its equipment, grid place, gearbox and
     // aids; sim/ai/demo_driver.h), or back as set up (empty); the world starts again.
@@ -343,6 +353,8 @@ public:
     }
     // The player's car put at the moment a free run's recording starts at (its record, formats/replay.md).
     bool resume(const replay::RecorderState& state);
+    // Its record now as such a recording keeps it (0x10A0 bytes: the car's and its driver's plan). Empty without a session.
+    Bytes car_record() const;
     // The player's car by a recording: its pit choices by its records alone (after the restart); the choice made in the last step
     // for a B-spec car whose wait ran out.
     void pits_by_record() {
@@ -360,6 +372,10 @@ public:
     void license_result(bool passed);
     bool license_camera(race::ViewPose& out, bool before = false) const;
     float license_brightness() const;
+    // The scene's state (race::LicenseScene::state; -1 without the scene) and its result (0 none yet, 1 passed, 2 slower than every
+    // target).
+    int license_state() const;
+    int license_outcome() const;
     void stop_refuel(size_t car) {
         const LogScope log(*this, race::LogOp::StopRefuel, {s32(car)});
         if (pits_ && car < car_visuals_.size()) pits_->choose(car, 0xFF, 0xFF, 0, 2);
@@ -380,10 +396,13 @@ public:
     // The race's sound (null without sound): its events (the count, the finish, a pause).
     audio::RaceSound* sound();
 
+    void set_driving_line(bool on) { course_->set_driving_line(on); } // (a license test's)
+    bool has_driving_line() const { return course_->has_driving_line(); }
+    void load_driving_line(ByteSpan set, const std::string& name); // (a Gran Turismo 4 test's own)
     void set_cars_hidden(bool on) { cars_hidden_ = on; } // (a lesson's guide film: the course alone)
-    // The best lap's ghost (screen_race.cpp): the player's car once more, drawn see-through at a state of its own, no shadow,
-    // no driver, no sound; none: not drawn.
-    void set_ghost(const std::optional<race::CarState>& state, float alpha) { ghost_state_ = state, ghost_alpha_ = alpha; }
+    // The best lap's ghost (screen_race.cpp): the player's car once more, drawn see-through with its shadow at a state of its own,
+    // no driver, no sound; none: not drawn. `share`: of the pixels, where half of their samples cannot be drawn.
+    void set_ghost(const std::optional<race::CarState>& state, float share) { ghost_state_ = state, ghost_share_ = share; }
     // One frame: `cars` as seen from `pose`; `focus`: the car the view is about (its surroundings
     // make the cars' reflection picture); `hidden`: a car whose body is not drawn (the in-car
     // view's own), -1 for none. `half`: one of the two views of a split screen (0 and 1: the several-view draw
@@ -438,8 +457,21 @@ public:
         // finders keep the race's.
         bool photo_map = true;
         const gt3r::render::ScreenBatch* vignette = nullptr;
+        // The free photo mode's (app/race_free_photo.h): the projection times `after` (its lens point's shear, race::photo_lens),
+        // moved by (`jitter_x`, `jitter_y`) of a pixel, the picture added to or shown from the view's running mean
+        // (DrawOptions::accumulate), and every car at its nearest detail.
+        gt3r::render::Mat4 after = gt3r::render::Mat4::identity();
+        float jitter_x = 0, jitter_y = 0;
+        gt3r::render::DrawOptions::Accumulate accumulate = gt3r::render::DrawOptions::Accumulate::Off;
+        bool full_detail = false;
     };
     void set_lens(std::optional<Lens> lens) { lens_ = std::move(lens); }
+    // The main view's running mean of pictures (the free photo mode's): how many it holds, a new one, its target freed, and the
+    // last picture read back (View3D::read_picture).
+    int accumulated() const;
+    void reset_accumulation();
+    void release_accumulation();
+    bool read_picture(std::vector<u32>& rgba, int& w, int& h);
     // A car stood still on the road at (x, z) of the course, `heading` in radians (Session::place_standing: the photo mode's 0x3C75F0).
     void stand_car(size_t car, float x, float z, float heading);
 
@@ -608,7 +640,7 @@ private:
     bool bspec_driven_ = false;               // a B-spec driver drove the player's car (its record set)
     bool computer_player_ = false, cars_hidden_ = false;
     std::optional<race::CarState> ghost_state_; // set_ghost
-    float ghost_alpha_ = 0.5f;
+    float ghost_share_ = 0.5f;
     std::vector<bool> ended_; // the cars whose run is over (finish_car)
     float player_ps_ = 0;
     std::unique_ptr<race::StartCourse> start_course_;

@@ -136,6 +136,20 @@ TEST(race_flow_crossing_time) {
     CHECK(started && rolling.steps_since_start() >= 0);
 }
 
+TEST(race_flow_mission_line_moments) {
+    // A mission with other cars keeps no lap times, but each lap's crossing of the line is still timed (its gaps' moments).
+    Field f({4.0f, 5.0f}, 2);
+    race::FlowSetup s;
+    s.start = race::StartType::None, s.laps = 2, s.lap_length = kLap, s.test_kind = 3, s.mission = true;
+    race::RaceFlow flow(s, f.cars);
+    for (int i = 0; i < 300 && flow.car(0).laps_done < 1; ++i) f.step(), flow.step(f.cars);
+    CHECK(flow.car(0).laps_done == 1 && flow.car(1).laps_done == 1);
+    CHECK(flow.car(0).last_lap_ms < 0 && flow.car(0).best_lap_ms < 0);
+    // 1002 m at 4 m a step and at 5 m: 250.5 and 200.4 steps.
+    CHECK(flow.car(0).line_ms == race::clock_ms(250 * race::kClockPerStep + race::kClockPerStep / 2));
+    CHECK(flow.car(1).line_ms == race::clock_ms(200 * race::kClockPerStep + race::kClockPerStep * 2 / 5));
+}
+
 TEST(race_flow_rolling_clock) {
     // A rolling start: the clock stands until the first car takes the line, then runs; the player's own
     // crossing is his start signal, later; his first lap is timed from the clock's start.
@@ -262,6 +276,19 @@ TEST(race_start_motion_disc) {
                 cam.step(), ++steps;
             }
             CHECK(steps == 540 && std::abs(clips[0] - 420) <= 1 && clips[1] == 60 && std::abs(clips[2] - 60) <= 1);
+            // The replay's: every clip, the long one too, at the followed car, wherever start place 0 is.
+            race::StartCamera at_car, away;
+            course::Runway::Place far;
+            far.pos = {300, 0, -200}, far.heading = 1.0f;
+            at_car.begin(&replay, true, 600, grid, car), away.begin(&replay, true, 600, far, car);
+            steps = 0;
+            race::ViewPose p1, p2;
+            while (at_car.active()) {
+                CHECK(at_car.pose(p1) && away.pose(p2));
+                CHECK(std::fabs(p1.eye.x - p2.eye.x) < 1e-3f && std::fabs(p1.eye.y - p2.eye.y) < 1e-3f && std::fabs(p1.eye.z - p2.eye.z) < 1e-3f);
+                at_car.step(), away.step(), ++steps;
+            }
+            CHECK(steps == 660);
         }
     }
     if (!courses) SKIP("no Gran Turismo 4 disc");
@@ -406,6 +433,42 @@ TEST(strobe_pause_movie_taps_disc) {
         CHECK(p.point(ex, ey, true)); // on the focused row: chosen
         for (int i = 0; i < 20 && exit.empty(); ++i) p.advance(1.0f / 30);
         CHECK(exit == "exit");
+    }
+    if (!movies) SKIP("no Gran Turismo 4 disc");
+}
+
+// The pause rows' words: their fields' whole boxes in whole units, no margin inside (the program's 0x479CA0), the box's
+// top 10.9 above the row's center (strobe.md "A row": y -10.9 .. 12.7), its middle across on the row's.
+TEST(strobe_pause_row_text_boxes_disc) {
+    if (test::reference_discs().empty()) SKIP("set GT4R_DISC");
+    size_t movies = 0;
+    for (const auto& disc : test::reference_discs()) {
+        const gt3r::Volume::Entry* e = disc->volume().find("menu/common/pause.strb");
+        if (!e) continue;
+        ++movies;
+        auto movie = std::make_shared<const race::StrobeMovie>(race::StrobeMovie::parse(disc->volume().read(*e)));
+        auto host = [&](const std::string& name, const std::vector<race::StrobePlayer::Value>&) {
+            std::string n = name;
+            for (char& c : n) c = char(std::toupper(static_cast<unsigned char>(c)));
+            return n == "SCREENSETTINGENABLE" ? race::StrobePlayer::Value::number(1) : race::StrobePlayer::Value{};
+        };
+        race::StrobePlayer p(movie, host);
+        p.advance(20.0f / 30);
+        float row[4];
+        CHECK(p.button_box("DEFAULT", row));
+        const float cx = (row[0] + row[2]) / 2, cy = (row[1] + row[3]) / 2;
+        size_t rows = 0;
+        for (const race::StrobePlayer::Draw& d : p.draw_list()) {
+            if (!d.text) continue;
+            const std::array<float, 4> b = race::text_field_box(d);
+            for (float v : b) CHECK(v == std::trunc(v));
+            if (std::fabs(b[1] + 10.9f - cy) > 1.5f) continue; // (the CONTINUE row's)
+            ++rows;
+            CHECK(b[1] == std::trunc(cy - 10.9f));
+            CHECK(std::fabs(b[0] + b[2] / 2 - cx) <= 1);
+            CHECK(std::fabs(b[3] - 23) <= 1); // (-10.9 .. 12.7)
+        }
+        CHECK(rows >= 1);
     }
     if (!movies) SKIP("no Gran Turismo 4 disc");
 }

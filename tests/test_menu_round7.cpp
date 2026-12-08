@@ -121,9 +121,16 @@ TEST(disc_menu_event_asks_for_license) {
         std::snprintf(label, sizeof label, "l0b%04d", i);
         const int unit = d.race_unit(label);
         CHECK(unit >= 0);
-        if (unit >= 0) g.race_units[size_t(unit)] = 1 | 11 << 4 | 11 << 8; // a bronze
+        if (unit >= 0) g.race_units[size_t(unit)] = 1 | 12 << 4 | 12 << 8; // "red": passed, as a transferred license gives
     }
     CHECK(aspec(event) == 1);
+    const int first = d.race_unit("l0b0001");
+    if (first >= 0) {
+        g.race_units[size_t(first)] = 1 | 13 << 4 | 13 << 8; // one test failed
+        CHECK(aspec(event) == 0);
+        g.race_units[size_t(first)] = 1 | 11 << 4 | 11 << 8; // a bronze
+        CHECK(aspec(event) == 1);
+    }
     if (!free.empty()) CHECK(aspec(free) == 1);
 }
 

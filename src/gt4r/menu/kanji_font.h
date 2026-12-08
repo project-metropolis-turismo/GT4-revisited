@@ -10,6 +10,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -49,18 +50,24 @@ struct KanjiFont {
 
 // The double-byte font a language's menus load, the first of these the disc has: Gran Turismo
 // 4 picks `jp_menu.kf`, `kr_menu.kf` or `tw_menu.kf` by its region and none for the US and
-// Europe (0x108D80); Prologue `unicode.kf` for Japanese, `big5.kf` for Chinese (0x4439D8).
+// Europe (0x108D80), the Simplified Chinese program `cn_menu.kf` (0x108DD8 in SCCS-60002); Prologue `unicode.kf` for Japanese, `big5.kf` for Chinese (0x4439D8).
 // `language` is a project's language folder ("JP", "TW", "US").
 std::vector<std::string> kanji_font_paths(std::string_view language);
 // The double-byte font a Gran Turismo 4 program's race display loads by its region (0x108D80, its race choice):
-// "font/jp_race.kf", "font/kr_race.kf", "font/tw_race.kf"; empty for "us" and "uk".
+// "font/jp_race.kf", "font/kr_race.kf", "font/tw_race.kf", "font/cn_race.kf"; empty for "us" and "uk".
 std::string race_kanji_font_path(std::string_view region);
 // The system font file a Gran Turismo 4 program loads by its region (0x108CB8): "font/kr_system.fnt" for "kr",
-// "font/tw_system.fnt" for "tw", "font/system.fnt" for any other (Japan's too).
-std::string system_font_path(std::string_view region);
+// "font/tw_system.fnt" for "tw", "font/cn_system.fnt" for "cn", "font/system.fnt" for any other (Japan's too). Every
+// Prologue has "font/system.fnt" alone.
+std::string system_font_path(std::string_view region, bool prologue = false);
 
 // A cell's pixels in a palette: RGBA8 in memory order, row by row (cell_width x cell_height).
 std::vector<u32> cell_rgba(const KanjiFont& font, const KanjiFace& face, int cell, size_t palette);
+
+// A code point's coverage, 0..255, row by row (cell_width x cell_height): its pixels' values, 1..14 (15 is the outline's), which
+// the palettes draw heavier. nullopt when the face has no cell for it; the ideographic space is a blank, the half-width middle
+// dot (U+FF65) the full-width one where the face has no own.
+std::optional<std::vector<u8>> letter_coverage(const KanjiFace& face, u32 code);
 
 // A picture: RGBA8 in memory order, row by row.
 struct KanjiPicture {

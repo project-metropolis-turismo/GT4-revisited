@@ -1,5 +1,7 @@
 #include "gt4r/app/app.h"
 #include "gt4r/app/app_identity.h"
+#include "gt4r/app/disc_letters.h"
+#include "gt4r/app/launcher.h"
 #include "gt4r/app/online.h"
 #include "gt4r/app/presence.h"
 #include "gt4r/app/updates.h"
@@ -10,6 +12,7 @@
 #include "gt4r/sim/telemetry.h"
 
 #include "app/button_prompts.h"
+#include "app/online_lobby.h"
 #include "base/file.h"
 #include "base/log.h"
 #include "base/log_file.h"
@@ -121,10 +124,11 @@ void keep_pace_in_background() {
 
 double App::resident_mb() { return double(resident_bytes()) / (1024.0 * 1024.0); }
 
+bool started_by_launcher() { return launcher_flag(SDL_getenv("RECOMPLAUNCHER")); }
+
 std::string user_data_dir() {
-    std::string dir;
-    if (const char* d = SDL_getenv("GT4R_DATA_DIR"); d && *d) {
-        dir = d;
+    std::string dir = named_data_dir(SDL_getenv("GT4R_DATA_DIR"), SDL_getenv("RECOMPLAUNCHER_DATA"));
+    if (!dir.empty()) {
 #if defined(_WIN32)
         if (dir.back() != '/' && dir.back() != '\\') dir += '\\'; // (the system's own separator, as SDL_GetPrefPath ends)
 #else
@@ -295,6 +299,7 @@ bool App::init(int argc, char** argv) {
     layout_ui(false);
     reset_dynamic_scale();
     apply_frame_limit();
+    log_display();
 
     input::register_extra_controls(); // (Nitrous: its default goes into the layouts the bindings are made from)
     input::register_original_race_copy();
@@ -319,10 +324,13 @@ bool App::init(int argc, char** argv) {
     dialog_mutex_ = SDL_CreateMutex();
 
     std::string disc_path;
+    gt3r::LaunchSession online;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         const bool has_value = i + 1 < argc;
-        if (a == "--browse" && has_value) browse_ = argv[++i];
+        if (a == "--host") online = {gt3r::LaunchSession::Kind::Host, {}, {}};
+        else if (a == "--join" && has_value) online = {gt3r::LaunchSession::Kind::Join, argv[++i], {}};
+        else if (a == "--browse" && has_value) browse_ = argv[++i];
         else if (a == "--shot" && has_value) shot_path_ = argv[++i];
         else if (a == "--screen" && has_value) start_ = argv[++i];
         else if (a == "--shot-frame" && has_value) shot_frame_ = std::atoi(argv[++i]);
@@ -362,10 +370,27 @@ bool App::init(int argc, char** argv) {
         else if (start_ == "race") push(make_race_screen(*this));
         else if (start_ == "online") push(make_online_script_screen(*this));
         else if (start_ == "controls") push(make_controls_screen(*this));
+        // --host / --join <code>: the home screen's Online battle, the session opened on the lobby's first page
+        // (app/online_lobby.h in the engine).
+        else if (start_.empty() && online.kind != gt3r::LaunchSession::Kind::None) {
+            gt3r::request_launch_session(online);
+            push(make_online_game_screen(*this));
+        }
         else if (start_ == "saveeditor") push(make_save_editor(*this));
         else if (start_ == "database") push(make_database_screen(*this));
         else if (start_ == "settings") push(make_settings_screen(*this));
         else if (start_ == "quickrace") push(make_quick_race_screen(*this));
+        else if (start_ == "cameraeditor") { // the camera editor: a new camera, or GT4R_CAMERA_EDITOR=<id>'s
+            std::vector<gt3r::race::CustomCamera> cams = gt3r::race::load_custom_cameras(config_);
+            const char* id = SDL_getenv("GT4R_CAMERA_EDITOR");
+            if (const gt3r::race::CustomCamera* saved = id ? gt3r::race::find_custom_camera(cams, std::atoi(id)) : nullptr) {
+                push(make_camera_editor_screen(*this, *saved, false));
+            } else {
+                gt3r::race::CustomCamera c;
+                c.id = gt3r::race::new_custom_camera_id(cams), c.name = gt3r::race::new_custom_camera_name(cams);
+                push(make_camera_editor_screen(*this, std::move(c), true));
+            }
+        }
         else if (start_ == "cars" || start_ == "courses") { // (Developer tools' first items: Cars, Courses)
             push(make_hub_screen(true));
             const std::vector<std::string> to = start_ == "cars" ? std::vector<std::string>{"cross"} : std::vector<std::string>{"down", "cross"};
@@ -410,13 +435,17 @@ std::string App::open_disc(const std::string& path) {
     }
     if (audio_) audio_->stop_music(); // (it streams from the disc being closed)
     forget_disc_music();
+    course_ahead_.forget();
     sound_.reset();
+    gt3r::ui_font::set_borrowed_font({});
     vfs_.reset();
     db_.reset(), db_tried_ = false;
     disc_ = std::move(disc);
     disc_->prepare_program(); // (on a thread: the menus and the races read its tables)
     vfs_ = std::make_unique<gt3r::Vfs>(&disc_->volume());
+    vfs_->set_wheel_dirs({"wheel/lod/", "wheel/menu/"}); // (mod wheels' rims served where the disc keeps its: formats/db/mod_wheels.h)
     vfs_->scan_mods(mods_dir(), &config_);
+    gt3r::ui_font::set_borrowed_font(disc_letters(*vfs_, disc_->info().language));
     use_texture_packs();
     // Remembered as an absolute path, so a launch from another folder finds it.
     std::string saved = path;
@@ -450,7 +479,7 @@ db::SpecDb* App::db() {
                                                [vfs](const std::string& dir) { return vfs->list_dir(dir); });
             if (disc_ && disc_->info().game == Game::GT4) try { // (a mod car's maker by its name: the program's makers)
                     const std::shared_ptr<const gt3r::CoreImage> image = disc_->program_image();
-                    const menu::ProgramTables names = menu::ProgramTables::find(image->program, image->load_address);
+                    const menu::ProgramTables names = menu::ProgramTables::of(image);
                     db_->set_names(names.makers, names.tuners, names.countries); // (the mods' makers numbered after them)
                 } catch (const std::exception& e) {
                     LOG_WARN("Car makers: %s", e.what());
@@ -683,13 +712,14 @@ SDL_AppResult App::iterate() {
         config_.set("music", "race_song", last);
         save_config();
     }
-    discord_status().frame(*this);
+    discord_status().frame(*this, screens_.empty() ? nullptr : screens_.back().get());
     updates().frame(*this, !screens_.empty() && screens_.back()->update_prompts());
     const bool modal = updates().modal(); // the update dialog takes the menu input
     if (touch_ui_) { // (player 1's pad from the on-screen controls, under what a script presses)
         const Screen* top = screens_.empty() ? nullptr : screens_.back().get();
         if (const bool row = top && !modal && top->touch_top_row(); row != touch_top_row_) place_touch_top(row);
         touch_.controls().set_extra_button(!modal && top && top->touch_nitrous() ? int(input::kNitrousControl) : -1, "NOS");
+        touch_.controls().set_switches(!modal && top ? top->touch_switches() : gt3r::TouchSwitches{});
         touch_.update(dt, modal || !top ? gt3r::TouchLayout::None : top->touch_layout(), !modal && top && top->touch_fades(), *input_);
     }
     gt3r::PadState scripted = scripted_keys();
@@ -718,7 +748,11 @@ SDL_AppResult App::iterate() {
                 if (drive.held & (1u << b)) ov.buttons |= u16(1u << b), ov.pressure[b] = 255;
             ov.connected = ov.buttons != 0 || drive.steer != 0 || drive.sticks[0] != 0 || drive.sticks[1] != 0 || drive.sticks[2] != 0 || drive.sticks[3] != 0;
             if (player == 0) menu_pad_ = ov;
-            if (player == 0 && !ov.connected && touch_ui_) ov = touch_.controls().pad(); // (the on-screen controls when no script plays)
+            if (player == 0) touch_camera_ = false;
+            if (player == 0 && !ov.connected && touch_ui_) { // (the on-screen controls when no script plays)
+                ov = touch_.controls().pad();
+                touch_camera_ = input::take_touch_camera(touch_.controls(), ov);
+            }
             input_->set_overlay(player, ov);
         }
         for (unsigned b = 0; b < 16; ++b)
@@ -989,12 +1023,14 @@ void App::shutdown() {
     recorder_.reset(); // (the video and its sound closed)
     screens_.clear(); // (screens stop their streams before the audio and the disc go)
     pending_.clear();
+    course_ahead_.forget();
     music_.library().cancel(); // (a scan's and the measuring's threads)
     forget_disc_music();
     sound_.reset();
     audio_.reset();
     db_.reset();
     gt3r::texture_pack::set_pack(nullptr);
+    gt3r::ui_font::set_borrowed_font({});
     vfs_.reset();
     disc_.reset();
     gamma_pass_.reset();

@@ -193,6 +193,8 @@ public:
     u8 course_kind() const { return course_kind_; }
     // SCPS-17001 v1.05's program: its own rules where they differ from v1.01's.
     bool japan() const { return japan_; }
+    // SCCS-60002 v1.00's: cars that are not near each other let go of each other (rules::proximity).
+    bool simplified_chinese() const { return simplified_chinese_; }
     bool gt4_rules() const { return gt4_rules_; }
     // Whether the session runs Gran Turismo 4 Prologue's own step (its program recognized; rules_prologue.h).
     bool prologue_rules() const { return prologue_.has_value(); }
@@ -443,6 +445,7 @@ private:
     bool holding_ = false;            // (hold_once's step)
     bool gt4_ready_ = false, gt4_rules_ = false;
     bool japan_ = false; // SCPS-17001 v1.05's program: its own rules where they differ (docs/specs/physics.md "Japan's rules")
+    bool simplified_chinese_ = false; // SCCS-60002 v1.00's (docs/specs/physics.md "The Simplified Chinese release's rules")
     // Prologue's program: its own step (rules_prologue.h) in place of the engine's routines it does not share.
     std::optional<prologue::Tables> prologue_;
     std::vector<prologue::CarPart> prologue_cars_;

@@ -224,6 +224,8 @@ public:
             return;
         }
         Page& p = pages_.back();
+        if (p.kind == Page::Setup) build_ahead(app);
+        if (p.kind == Page::Custom) app.course_ahead().want(app.vfs(), app.gpu(), custom_.course);
         build(p);
         p.rows.update(app);
         if (go_) {
@@ -233,7 +235,7 @@ public:
         }
         if (app.menu().pressed(PadButton::Triangle)) {
             if (pages_.size() > 1) pages_.pop_back();
-            else app.pop();
+            else app.course_ahead().drop(), app.pop();
         }
     }
 
@@ -313,14 +315,14 @@ private:
         script::Vm& vm = probe_->vm();
         std::map<std::string, std::string> names;
         for (const db::CourseEntry& c : app.db()->courses())
-            if (!c.name.empty() && latin_text(c.name)) names[c.label] = c.name;
+            if (!c.name.empty() && can_show(c.name)) names[c.label] = c.name;
         Category cat{"Single Race", "Arcade", {}};
         if (const std::vector<Value>* crs = vm.attribute(vm.lookup("main::prologue::ArcadeCourseList"), "crs_list").items())
             for (const Value& c : *crs) {
                 QuickEvent q;
                 q.kind = Kind::Arcade, q.course = vm.attribute(c, "code").to_string();
                 if (q.course.empty() || !app.vfs()->exists("crs/" + q.course)) continue;
-                std::string name = names.count(q.course) ? names[q.course] : q.course; // (the label, where the disc's name is not Latin)
+                std::string name = names.count(q.course) ? names[q.course] : q.course; // (the label, where the disc's name cannot be shown)
                 if (!name.empty()) name[0] = char(std::toupper(static_cast<unsigned char>(name[0])));
                 q.id = "arcade:" + q.course, q.name = q.course_name = name;
                 q.grid = std::max(1, int(vm.attribute(c, "max_entry").as_float()));
@@ -342,11 +344,11 @@ private:
         const db::RaceEvents rows(*app.db(), read);
         const std::string region = app.disc() ? app.disc()->info().region : std::string("us");
         std::map<std::string, std::string> course_names;
-        // (names the app's pages cannot show, the Japanese disc's, are made of the database's American names or the labels)
+        // (names the app's pages cannot show are made of the database's American names or the labels)
         for (const menu::SaveEditor::Course& c : editor.courses())
-            if (latin_text(c.name)) course_names[c.label] = c.name;
+            if (can_show(c.name)) course_names[c.label] = c.name;
         for (const db::CourseEntry& c : app.db()->courses())
-            if (!course_names.count(c.label) && !c.name.empty() && latin_text(c.name)) course_names[c.label] = c.name;
+            if (!course_names.count(c.label) && !c.name.empty() && can_show(c.name)) course_names[c.label] = c.name;
         const auto course_name = [&](const std::string& label) {
             const auto it = course_names.find(label);
             return it != course_names.end() ? it->second : label;
@@ -359,16 +361,16 @@ private:
         const auto add = [&](Category& cat, QuickEvent q) {
             if (const std::optional<db::RaceEvent> e = row(q.race)) {
                 q.course = e->course, q.laps = e->laps, q.grid = e->grid;
-                if (q.course_name.empty() || !latin_text(q.course_name)) q.course_name = course_name(e->course);
+                if (q.course_name.empty() || !can_show(q.course_name)) q.course_name = course_name(e->course);
             }
-            if (!latin_text(q.name)) q.name = cat.title + " " + std::to_string(cat.events.size() + 1) + ": " + q.course_name;
+            if (!can_show(q.name)) q.name = cat.title + " " + std::to_string(cat.events.size() + 1) + ": " + q.course_name;
             if (q.course.empty() || !app.vfs()->exists("crs/" + q.course)) return; // (an event without a course of the disc's)
             cat.events.push_back(events_.size());
             events_.push_back(std::move(q));
         };
         // Gran Turismo mode's event lists, each race of an event.
         for (const menu::SaveEditor::EventList& l : editor.events()) {
-            Category cat{latin_text(l.title) ? l.title : "Events " + std::to_string(categories_.size() + 1), "Gran Turismo mode", {}};
+            Category cat{can_show(l.title) ? l.title : "Events " + std::to_string(categories_.size() + 1), "Gran Turismo mode", {}};
             for (const menu::SaveEditor::Event& e : l.events)
                 for (size_t r = 0; r < e.races.size(); ++r) {
                     QuickEvent q;
@@ -381,7 +383,7 @@ private:
         // The license tests.
         for (const menu::SaveEditor::License& l : editor.licenses()) {
             std::string license = l.name;
-            if (!latin_text(license)) { // ("l0b" .. : the license's letters)
+            if (!can_show(license)) { // ("l0b" .. : the license's letters)
                 license = l.category.size() > 2 ? l.category.substr(2) : l.category;
                 for (char& ch : license) ch = char(std::toupper(static_cast<unsigned char>(ch)));
                 license += " License";
@@ -946,6 +948,7 @@ private:
     // A race of the custom race's kind: `custom`'s course, laps, cars and the player's place; `on_result` given each run's result.
     void start_grid(App& app, CustomRace custom, std::function<void(const menu::RaceResult&)> on_result, s64 time_limit_ms = 0) {
         if (custom.course.empty() || !cars_->find(custom.car.label)) return;
+        app.course_ahead().want(app.vfs(), app.gpu(), custom.course);
         try {
             std::unique_ptr<menu::Runtime> rt = new_menus(app);
             rt->start_project("arcade");
@@ -1100,13 +1103,24 @@ private:
         if (level == 1) race += "_h";
         if (level == 2) race += "_p";
         q.race = race, q.course = e.course, q.max_entry = e.grid, q.paint = car_.paint;
-        q.car = dirt ? vm.lookup("main::prologue::DIRT_PREFIX").to_string() + car_.label : car_.label;
+        const std::string car = dirt ? vm.lookup("main::prologue::DIRT_PREFIX").to_string() + car_.label : car_.label;
+        vm.member(vm.lookup("main::game"), "car_code")->set(vm, Value::string(car)); // (the dirt version's row kept beside its car)
         rt.game().options["difficulty"] = s32(level);
         if (laps_ > 0) q.laps = laps_;
     }
 
+    // The event's course read and built while the rest goes on; not a license test's or a mission's, which has its road section's
+    // own cones.
+    void build_ahead(App& app) {
+        if (event_ < 0) return;
+        const QuickEvent& e = events_[size_t(event_)];
+        if (e.kind == Kind::Mission || (e.kind == Kind::License && !free_run_)) return;
+        app.course_ahead().want(app.vfs(), app.gpu(), e.course);
+    }
+
     void start(App& app) {
         if (event_ < 0) return;
+        build_ahead(app);
         const QuickEvent& e = events_[size_t(event_)];
         if (e.kind == Kind::ModEvent) return start_mod_event(app, e);
         try {

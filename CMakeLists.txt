@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(GT4Revisited VERSION 0.1.4 LANGUAGES C CXX)
+project(GT4Revisited VERSION 0.2.0 LANGUAGES C CXX)
 
 # GT4 Revisited: a reimplementation of the Gran Turismo 4 engine on GT3 Revisited's engine.
 # No game data is part of this project; everything is read at runtime from the user's own
@@ -34,6 +34,8 @@ endif()
 
 # SDL3, zlib and libchdr, found or fetched the way GT3 Revisited does (iOS: always SDL built from source).
 include(${GT3R_DIR}/cmake/Dependencies.cmake)
+# Speex's decoder (before the warning flags below: its own sources build without them).
+include(cmake/Speex.cmake)
 
 if(MSVC)
   # /MP: Visual Studio's MSBuild compiles a project's files one at a time without it (CI's Windows build
@@ -123,7 +125,8 @@ add_library(gt4r_app_icon STATIC ${GT4R_APP_ICON_SRC})
 # game-independent part), and the online lobby without a game (its side is app/screen_online.cpp).
 set(GT3R_UI_SOURCES ${GT3R_DIR}/src/app/ui.cpp ${GT3R_DIR}/src/app/ui_font.cpp ${GT3R_DIR}/src/app/button_prompts.cpp ${GT3R_DIR}/src/app/text_keyboard.cpp
     ${GT3R_DIR}/src/app/screen_touch_overlay.cpp # (and the on-screen controls of phones and tablets)
-    ${GT3R_DIR}/src/app/menu_widgets.cpp ${GT3R_DIR}/src/app/online_lobby.cpp)
+    ${GT3R_DIR}/src/app/menu_widgets.cpp ${GT3R_DIR}/src/app/online_lobby.cpp
+    ${GT3R_DIR}/src/app/camera_editor.cpp) # (and the camera editor, Settings -> Cameras)
 
 # ---------------------------------------------------------------------------
 # GT4 Revisited: everything under src/gt4r except the executable (src/gt4r/app).
@@ -142,7 +145,7 @@ file(GLOB_RECURSE GT4R_ENGINE_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/
 list(FILTER GT4R_ENGINE_SOURCES EXCLUDE REGEX "/src/gt4r/app/")
 add_library(gt4r_engine STATIC ${GT4R_ENGINE_SOURCES})
 target_include_directories(gt4r_engine PUBLIC src)
-target_link_libraries(gt4r_engine PUBLIC gt3r_engine)
+target_link_libraries(gt4r_engine PUBLIC gt3r_engine PRIVATE speexdec)
 if(IOS)
   set_target_properties(gt4r_engine PROPERTIES STATIC_LIBRARY_OPTIONS ${GT3R_LIBTOOL_QUIET})
 endif()

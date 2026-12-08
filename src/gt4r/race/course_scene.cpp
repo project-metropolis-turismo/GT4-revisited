@@ -7,9 +7,11 @@
 #include "base/log.h"
 #include "formats/model/coplanar_overlays.h"
 #include "gt4r/formats/model/mdls.h"
+#include "render/deferred_uploads.h"
 
 #include <algorithm>
 #include <cstring>
+#include <system_error>
 
 namespace gt4r::race {
 
@@ -31,7 +33,11 @@ float rd_float(ByteSpan d, size_t o) {
 
 std::unique_ptr<render::GpuModel> CourseScene::build(render::GpuContext& ctx, int slot, const std::string& label, bool keep,
                                                      bool sheen, scene::Model* out, AnimatedSet* animated, bool cluts) {
-    const ByteSpan s = file_.section(data_, slot);
+    return build_set(ctx, file_.section(data_, slot), label, keep, sheen, out, animated, cluts);
+}
+
+std::unique_ptr<render::GpuModel> CourseScene::build_set(render::GpuContext& ctx, ByteSpan s, const std::string& label, bool keep,
+                                                         bool sheen, scene::Model* out, AnimatedSet* animated, bool cluts) {
     const bool gtm1 = gt3r::has_magic(s, "GTM1"); // (Prologue's courses in Gran Turismo 3's table)
     if (!mdls::is_mdls(s) && !gtm1) return nullptr;
     // Scenery as the shared engine decodes its own: the programs' render state kept, cut-out
@@ -76,6 +82,7 @@ std::unique_ptr<render::GpuModel> CourseScene::build(render::GpuContext& ctx, in
             LOG_WARN("Course %s: its animated models stay still (%s)", label.c_str(), e.what());
             animated->models = {};
         }
+        if (render::DeferredUploads* d = render::DeferredUploads::current()) d->add([animated] { animated->models.restart(); });
         const std::vector<u32> moving = animated->models.models();
         std::erase_if(m.meshes, [&](const scene::Mesh& mesh) { return mesh.node >= 0 && std::binary_search(moving.begin(), moving.end(), u32(mesh.node)); });
         if (!animated->models.empty()) {
@@ -131,7 +138,11 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
     scene::Model backdrop;
     backdrop_ = build(ctx, course::kSlotFar, name + "/backdrop", true, true, &backdrop, nullptr, true);
     occluder_.add(backdrop);
-    occluder_.build();
+    try {
+        occluder_job_ = std::async(std::launch::async, [this] { occluder_.build(); });
+    } catch (const std::system_error&) {
+        occluder_.build(); // (no thread to be had)
+    }
 
     scene::Model sky;
     sky_ = build(ctx, course::kSlotSky, name + "/sky", false, false, &sky, &animated_sky_, true);
@@ -152,6 +163,7 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
         mean_rows(sky_rgb_, false);
     }
     mirror_sky_ = build(ctx, course::kSlotMirrorSky, name + "/mirror_sky", false, false);
+    if (road_.gtrw) line_ = build(ctx, course::kSlotCourseLine, name + "/line", false, false), line_in_mirror_ = true; // (Gran Turismo 4 does not draw the slot)
     after_ = build(ctx, course::kSlotAfter, name + "/after", false, false);
     // The cones and boards: their kinds' shapes, drawn where the road file puts them.
     try {
@@ -249,12 +261,22 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
 
 CourseScene::~CourseScene() = default;
 
+void CourseScene::load_driving_line(render::GpuContext& ctx, ByteSpan set, const std::string& name) {
+    line_ = build_set(ctx, set, name, false, false), line_in_mirror_ = false;
+}
+
 ByteSpan CourseScene::section(int slot) const { return file_.section(data_, slot); }
 
 void CourseScene::restart_animations() { animated_.models.restart(), animated_sky_.models.restart(); }
 void CourseScene::animate(float seconds, std::span<const CarState> cars) { animated_.models.tick(seconds, cars), animated_sky_.models.tick(seconds, cars); }
 void CourseScene::restart_colors(float countdown) { clut_animations_.restart(countdown); }
 void CourseScene::animate_colors(float seconds) { clut_animations_.animate(seconds); }
+CourseScene::AnimationState CourseScene::animation_state() const {
+    return {animated_.models.saved(), animated_sky_.models.saved(), clut_animations_.state()};
+}
+void CourseScene::set_animation_state(const AnimationState& s) {
+    animated_.models.restore(s.scenery), animated_sky_.models.restore(s.sky), clut_animations_.set_state(s.colors);
+}
 void CourseScene::upload_animations(std::span<const CarState> cars) {
     clut_animations_.upload();
     if (animated_.gpu) {
@@ -332,6 +354,13 @@ void CourseScene::add_items(std::vector<render::DrawItem>& items, const render::
             it.in_order_join = true;
             items.push_back(it);
         }
+    }
+    if (line_ && line_shown_ && (!mirror || line_in_mirror_)) {
+        render::DrawItem it{line_.get(), {}, 0};
+        it.in_order = true;
+        it.lights = lights;
+        it.guard_band = true;
+        items.push_back(it);
     }
     // The cones and boards near the camera (lit by the course's lights, 🔎 scene light 0 in the
     // program), each kind's shape at its place and turn.

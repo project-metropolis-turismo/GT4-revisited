@@ -8,9 +8,12 @@
 #include "formats/model/car_model.h"
 
 #include <array>
+#include "race/car_lamp_list.h"
+
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace gt4r::db {
 class SpecDb;
@@ -24,9 +27,14 @@ struct ModCarBody {
     std::string glb_path;
     std::optional<std::array<float, 3>> paint;    // its paint materials' color (0..1): the paint chosen of [paints]
     float lower = 0;                              // m: [model] lower_mm
+    gt3r::race::ModLamps lamps; // [lamps]: the body of its own's lamp glows (race/car_lamp_list.h)
     // What tells two bodies apart (the race keeps one model of each).
     std::string key() const;
 };
+
+// A mod car's default rim ([model] wheel), unless a menu, entry or saved equipment fits another.
+// Empty for a disc car or a mod with no default: the body car's own rims.
+std::string mod_car_wheel(db::SpecDb& db, const std::string& label, const std::string& fitted = {});
 
 // A mod car's body for the menus' model (`menu`) or a race's at a time of day (0 day, 1 evening, 2 night), in paint `paint`
 // (the menus' number); none for a disc car or a mod car drawn as its body car is. Reads the .glb.

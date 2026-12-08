@@ -101,16 +101,18 @@ std::vector<std::string> kanji_font_paths(std::string_view language) {
     if (language == "JP") return {"font/jp_menu.kf", "font/unicode.kf"};
     if (language == "TW") return {"font/tw_menu.kf", "font/big5.kf"};
     if (language == "KR") return {"font/kr_menu.kf"};
+    if (language == "CN") return {"font/cn_menu.kf"};
     return {};
 }
 
 std::string race_kanji_font_path(std::string_view region) {
-    if (region == "jp" || region == "kr" || region == "tw") return "font/" + std::string(region) + "_race.kf";
+    if (region == "jp" || region == "kr" || region == "tw" || region == "cn") return "font/" + std::string(region) + "_race.kf";
     return {};
 }
 
-std::string system_font_path(std::string_view region) {
-    if (region == "kr" || region == "tw") return "font/" + std::string(region) + "_system.fnt";
+std::string system_font_path(std::string_view region, bool prologue) {
+    if (prologue) return "font/system.fnt";
+    if (region == "kr" || region == "tw" || region == "cn") return "font/" + std::string(region) + "_system.fnt";
     return "font/system.fnt";
 }
 
@@ -120,6 +122,18 @@ std::vector<u32> cell_rgba(const KanjiFont& font, const KanjiFace& face, int cel
     const std::array<u32, 16>& colors = font.palettes[palette];
     for (int y = 0; y < face.cell_height; ++y)
         for (int x = 0; x < face.cell_width; ++x) out[size_t(y) * size_t(face.cell_width) + size_t(x)] = colors[face.pixel(cell, x, y)];
+    return out;
+}
+
+std::optional<std::vector<u8>> letter_coverage(const KanjiFace& face, u32 code) {
+    int cell = face.cell(code);
+    if (cell < 0 && code == 0xFF65) cell = face.cell(0x30FB);
+    if (cell < 0 && code != 0x3000) return std::nullopt;
+    std::vector<u8> out(size_t(face.cell_width) * size_t(face.cell_height), 0);
+    for (size_t i = 0; cell >= 0 && i < out.size(); ++i) {
+        const u8 v = face.pixel(cell, int(i % size_t(face.cell_width)), int(i / size_t(face.cell_width)));
+        out[i] = v < 15 ? u8(v * 255 / 14) : u8(0);
+    }
     return out;
 }
 

@@ -25,7 +25,7 @@ Gran Turismo 3's table of section offsets
 | 21 / 22 | `MDLS` | Sky dome / distant backdrop |
 | 23 / 24 | `MDLS` | The reflection picture's sky / the mirror's sky |
 | 26 | `Tex1` | Tire smoke and dust: one 128x64 T8 picture (0x2480 bytes on every course) |
-| 27 | `MDLS` | The driving line of the license tests (9 courses) |
+| 27 | `MDLS` | A driving line, not drawn (9 courses): Prologue's lessons draw theirs from it ([prologue.md](prologue.md)), Gran Turismo 4's tests have `crs/bestline/` |
 | 29 | `GTFX` | Lamp glows |
 | 30 | `BLBd` | Billboards |
 | 32 | `Env0` | Environment: far clip, fog, lights, sun |
@@ -278,7 +278,7 @@ screens) that differs where noted.
    lists the set has; T is 0 everywhere, so list 0) and forces the last list with two players;
    the mirror forces list 1.
 5. A model set the course object loads apart from the course file, when its switch is on
-   (🔎 the driving line of `crs/bestline/`, below).
+   (the driving line of `crs/bestline/`, below).
 6. **Road reflection** (below), in the one-view draw.
 7. The frame is multiplied by +0x3C.
 8. The cones and boards (`GDGT`) lit by scene light 0 and the pit crews (🔎 both named from
@@ -480,6 +480,14 @@ tick's step) each tick, and `deltaT` (cell 1), the step in seconds as an f32 (1 
 the race is paused). The race sets both to 0 at the start. (A car model's host variables are
 `brake`, `dirtiness`, `engineRPM`, `pedalLeft`, `pedalRight`, `steering`, `steering_rot`,
 `taillamp`, `time`, `timezone` and `wing`.)
+
+**When they run.** The tick (0x397568: the clock, then the tick scripts of the sets) is called once a race step by the course's
+own (0x394D80, from `RaceBase::vf75` 0x389B08), which steps the color animations (below) right after it. Nothing there asks
+about the start's hold, so **the flags wave and the people move through the countdown**, as the start signal's lights do. Behind
+the race's menus the race's word +0xD48 is 1 (`fn_001119A0`) and both are left out: the scenery stands still there.
+Ours: `RaceWorld::step` in every step, and `animate_on` a step a picture in a replay that plays stored states (the split
+battle's); a replay that runs the race again has them in its steps. A car that stands counts as never level with a person
+(the callback's id 1).
 
 **Named registers** of the courses, by what the draw programs do with them: `tw` / `builtin_tw`
 (f32 0..1, the morph weight between two key shapes: draw command 0x4C), `br` / `builtin_br`
@@ -822,6 +830,15 @@ Line roles and counts: [specs/ai.md](../specs/ai.md) §2.1. Every course has lin
 
 ## The license tests' lines: `crs/bestline/`
 
-128 model sets (`MDLS`), one per license test, named as the test's event (`jpl0a0001` ..; the
-regions jp, kr, uk, us x the lessons l0a, l0b x 16): the driving line drawn on the road in the
+Model sets (`MDLS`), one per test of the B and A licenses, named as the test's event (`usl0b0001` ..: the
+US disc's 128 are the regions jp, kr, uk, us x l0a, l0b x 16; the Japanese and Traditional Chinese discs have jp
+alone, the Chinese one cn too): the driving line drawn on the road in the
 license tests (the race view's step 5 above). Not used by the drivers.
+
+The license race loads its test's (0x3BCAE0, into the course object's +0x18) and the race view draws all its models after the
+scenery while the course object's +0xB4 is on (RacePS2Base::vf110, 0x3403B8); the mirror has its own scenery draw and no line.
+Every start of the race, a replay's too, sets the switch to the race information's +0xF0 (RaceLicense::vf38 0x3BC208 →
+0x33CE70): 1 in a demonstration watched from the test's page (0x11D270) and in a recording played from the title (0x10BBB0), else
+0, the run behind the page (0x11D1B8) included. The best line's button (R3) turns it over in the race's step (0x33C5B0). Ours:
+`CourseScene::load_driving_line`, the race screen's `start_driving_line` (a saved test's run played in the Replay Theater starts
+without it); the button does nothing in a replay of the run just driven.

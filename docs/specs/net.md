@@ -379,7 +379,9 @@ started (the adaptor there on a disc with online races, `Runtime::network_adapto
 the `network` project; the app answers it with its lobby (`app/screen_online_lobby.cpp`), and when the lobby closes the
 menus open Arcade's own pages. The home screen's *Online battle* asks for the same project at once
 (`menu::ask_for_lan_battle`: the boot project's onLoad for a new game's open cars, then the saved game) and goes back to the
-home screen after.
+home screen after. `gt4r --host` and `gt4r --join <code>` take that way at launch, and the lobby opens the session from its
+first page (the engine's `LaunchSession`): Create session, or Host (IP) when no relay server is set, with the code printed
+on standard output and in the log (`Session code: ABCD-EFGH`) once the relay gives it; or Join with a code.
 
 The lobby is the shared engine's (`engine/gt3r/src/app/online_lobby.*`: the start page, the grid, RACE RULES, YOUR CAR,
 SESSION) with this game's side on our lobby records (`net/lobby.*`): each player's record is one block (at most 1 KB) in
@@ -393,11 +395,17 @@ block carries the car's service after the record ("Service" above). Nothing is a
 - **The host's settings** in its record: the course (every course of the disc's lists that has a course file, Quick race's
   Arcade list, whatever the saved game has open), the laps, the round trip above which two cars do not touch, tire wear, the
   boost for the cars behind (`net::RaceRules`), and which cars may race (`net::LobbyLimits`: a power limit, the car's as it
-  races; garage cars or cars as sold; every car or each player's favorites).
+  races; garage cars or cars as sold; every car or each player's favorites; the tire kinds allowed, both axles' kinds as
+  the car races on a paved course, a mask of the kinds 0 .. 12 named by the race's words `Tire_00` .. `Tire_12`). The tire
+  rule follows the rest of the host's record (`u8 'T'`, u16 the mask), only when it is not every kind: a reader that knows
+  none stops before it (the car's own reader takes a byte past the car only when it is `'P'`).
 - **Each player's car**: a disc car from the app's car picker (`app/car_picker.h`; with the favorites rule, the player's
   favorites alone) in a paint of the car's, or a garage car of the saved game with its parts, settings and condition
-  (`menu::garage_choices`); its gearbox and aids, and the game's steering aids (`menu::driving_aids`). Its own tires; on a
-  dirt or snow course every car's of that kind ("The tires" above).
+  (`menu::garage_choices`); its gearbox and aids, and the game's steering aids (`menu::driving_aids`). An arcade car's
+  tires: its own, or a kind of which it has a part on either axle that the host allows (`CarBuilder::tire_choices`; the
+  entry's chosen kind, "The tires" above); a garage car keeps the tires it has. A player not ready whose tires the host's
+  rule stops allowing is put on the allowed kind the car has nearest its own (the softer of two as near). On a dirt or snow course every car's of that
+  kind ("The tires" above).
 - **The start page**: create a session or join with a code through the relay server (its name offered to confirm the
   first time; nothing is sent to it before), host or join by address on the local network, the lobbies found there. The name
   is the app's own setting (`config.ini` [online] name, at most 16 bytes; `net::online_name`), apart from the Gran Turismo
@@ -407,12 +415,26 @@ block carries the car's service after the record ("Service" above). Nothing is a
 
 ### The session's identity
 
-The disc's id is `gt4` for a release as it shipped (US SCUS-97328, Europe SCES-51719 and Japan SCPS-17001 alike),
-`gt4:<the files' digest>` for any other Gran Turismo 4 disc (`net/identity.*`); the releases race each other (every machine
-steps 60 times a second and runs its own car by its own release's rules), and their differences are met car by car
-(below: a car one disc lacks, or whose parameter block differs, such as a car Europe's inertia floor changes, is named
-with the reason and does not race); Prologue has none and no Multi-LAN Race. Two ids that differ never meet: the host refuses, and the refusal
-calls our disc "another game", whichever side hosts. Through a relay server a player joins only a host of the same x.y
+The disc's id is its release's region group for a release as it shipped, `gt4:<the files' digest>` for any other
+Gran Turismo 4 disc (a modified copy, an untested release; `net/identity.*`); Prologue has none and no Multi-LAN Race.
+The releases of one group build every car they share alike (`gt4tool car-digests <disc> all`), those of two groups do
+not, and a remote car's prediction runs on the receiver's own build of it:
+
+| Group | Releases | Name in a refusal |
+|---|---|---|
+| `gt4` | US SCUS-97328 v1.01 and v2.00, Korea SCKA-30001 | "another game" |
+| `gt4-eu` | Europe SCES-51719 | "another game (Europe)" |
+| `gt4-jp` | Japan SCPS-17001 | "another game (Japan)" |
+| `gt4-cn` | Simplified Chinese SCCS-60002 | "another game (China)" |
+| `gt4-tw` | Traditional Chinese SCAJ-30007 | "another game (Asia)" |
+
+US v1.01 and Korea build their 671 shared cars alike; US and Europe differ in 520 of 666 (Europe's converter scale
+bytes: +0x124 and +0x128 of the parameter block are half), US and Japan in 628 of 629 (Japan's tables). ❓ The two
+Chinese releases have not been compared with the others. Within a group a car one disc lacks, or whose parameter block
+differs, is still named with the reason and does not race (below). Two ids that differ never meet: the host refuses,
+and the refusal names our disc by the names above, whichever side hosts; between two of our discs the player reads both
+("The host's disc is the European release, this one the US or Korean release: only discs of one region race each
+other."). Through a relay server a player joins only a host of the same x.y
 of this game (the version in our game tag, below: 0.1.0 and 0.1.4 meet, 0.1.x and 0.2.x do not): an older player of a host on
 the relay's latest release line is told this copy must be updated, otherwise the page says both versions and which side
 must update ("The host has version 0.2.0 (you have 0.1.0): update to join."; test `updates_relay_joins_our_own_line`). A
@@ -477,7 +499,10 @@ game** it announces:
 - **When**: at startup when Settings > Disc & saves > *Check for updates* is *At startup* (the default) **and a server is
   set** (`[online] server`: `gt3r.gameversions.com` while absent, none when empty), and on *Check now*, which
   asks the chosen server or else `gt3r.gameversions.com`. Scripted runs use only the kept answer unless
-  `GT4R_UPDATE_CHECK=1`.
+  `GT4R_UPDATE_CHECK=1`. A game started by a launcher that installs its releases (`RECOMPLAUNCHER=1`: `started_by_launcher`)
+  checks the same way and tells only *Update required to play online* (the dialog with OK alone, the home screen's notice);
+  a newer release that online play does not need shows nothing, and Settings names the setting *Online version check* and
+  has no *Download update*.
 - **Kept** in `config.ini` `[online]`: `update_latest`, `update_min_online`, `update_url`, `update_checked`,
   `update_dismissed`.
 - **Builds that are not releases** carry a suffix (`GT4R_VERSION_SUFFIX`: `0.1.3-nightly.20261201`, `-dev`). Every
@@ -507,6 +532,22 @@ Photo Lab, Multi-LAN Race), a race by its kind and course, then the car, the lap
 application's `logo` art asset (the app's icon). The clock is the session's. Scripted runs leave Discord alone unless
 `GT4R_DISCORD=1`.
 
+*Show the join code* (`[discord] join_code`, off by default): in an online battle through a relay server, the second line
+also shows the session code as the lobby writes it ("Hosting · Code ABCD-2345"), for the host and for every player, so
+friends can join with it. Direct and LAN sessions have no code and show none.
+
+Joining from Discord: in an online battle through a relay server the status carries the session as a public party (its id
+from the session code; anyone with the code can join, so there is nothing to ask) with a join secret (the engine's
+`net::join_secret`: the code and the relay server). The profile has Discord's Join button, and friends can be invited from a
+Discord chat. The engine's client subscribes to `ACTIVITY_JOIN`. The online lobby (`gt3r::OnlineLobby`, through
+`app/screen_online_lobby.cpp`) takes a Join clicked or an invite accepted on this computer while the lobby is open, and asks
+first when it is in another session. On the home screen or the game's title, a Join opens the home screen's Online battle
+(the title's menus give way) through the engine's launch request (`gt3r::LaunchSession`, as `--join`, with the friend's
+relay server). Either way it joins through the friend's relay server; the player's own relay setting is kept. Elsewhere (a
+race, the game's other menus) the Join waits until one of those is up. When the game is not running, Discord starts it
+through the URL scheme `discord-<application id>`: registered for the user when the status starts (Windows: the user's
+registry classes; Linux: a `.desktop` handler), declared in the macOS bundle's `Info.plist`.
+
 ### Scripted races
 
 `--screen online` with `GT4R_ONLINE` (the top of `app/screen_online.cpp`): two copies race without the menus, direct or
@@ -525,6 +566,6 @@ through a local relay server; `GT4R_NET_LOOPBACK=1` keeps them on this machine (
 | The update check's question, the update dialog, the Discord status's text | `net/version_check.*`, `app/updates.*`, `net/presence_text.*`, `app/presence.*` | ours (the engine's prompt rules, links and Discord client) |
 | The car's parameter block, the race's tires | `sim/convert.*`, `sim/race_tires.*` | Gran Turismo 4 |
 
-Tests: `updates_*`, `net_lobby_*`, `disc_net_cars` (every car of the disc through the wire and the digest), `disc_net_online_lobby_garage_car` (two lobbies in
+Tests: `updates_*`, `net_lobby_*`, `disc_net_cars` (every car of the disc through the wire and the digest), `disc_net_online_lobby_tire_rule` (the tire rule and the kinds a car can have), `disc_net_online_lobby_garage_car` (two lobbies in
 one process: a garage car of a saved game, readiness, the host's start, the same race on both), `disc_hub_online_battle` (the
 home screen's Online battle and the arcade's icon both ask for the lobby; back from it, Arcade's own pages).

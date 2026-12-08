@@ -21,6 +21,7 @@
 #include "render/view3d.h"
 
 #include <array>
+#include <future>
 #include <memory>
 #include <string>
 #include <vector>
@@ -45,6 +46,11 @@ public:
     // `fade`: those drawn whole and, dithered, those coming or going).
     void add_items(std::vector<render::DrawItem>& items, const render::Vec3& eye, View view = View::Race,
                    const gt3r::race::SceneryFade* fade = nullptr) const;
+    // The driving line on the road, drawn after the scenery: off until asked for. Prologue's is the course's own (slot 27), in the
+    // mirror too; a Gran Turismo 4 license test's is a model set of its own (`crs/bestline/`), in the race view alone.
+    void set_driving_line(bool on) { line_shown_ = on; }
+    bool has_driving_line() const { return line_ != nullptr; }
+    void load_driving_line(render::GpuContext& ctx, ByteSpan set, const std::string& name);
     // The models drawn after the cars (slot 17), all of them.
     void add_after_items(std::vector<render::DrawItem>& items) const;
     // The cars' reflection picture: its sky (slot 23) turned by `sky_rotation`, then slot 5 by
@@ -60,6 +66,13 @@ public:
     // run's start, `countdown` the seconds of its start's hold; a step of the race, the hold's too.
     void restart_colors(float countdown);
     void animate_colors(float seconds);
+    // Where its animations and colors are, to be put back (ours: the free photo mode).
+    struct AnimationState {
+        AnimatedModels::Saved scenery, sky;
+        std::vector<gt3r::ClutPlayer> colors;
+    };
+    AnimationState animation_state() const;
+    void set_animation_state(const AnimationState& s);
 
     // The road reflection's sets (slots 9 and 13 with their lists 10 and 14) as a course file in
     // the shared engine's layout, for its own reflection pass; empty when the course has no slot 9.
@@ -92,7 +105,10 @@ public:
     // The cones and boards where the cars have left them (null: at their places); kept by the caller.
     void set_gadget_bodies(const class GadgetBodies* bodies) { gadget_bodies_ = bodies; }
     // Opaque scenery and backdrop triangles, for sight tests (the sun's glare, the lamp glows).
-    const gt3r::race::Occluder& occluder() const { return occluder_; }
+    const gt3r::race::Occluder& occluder() const {
+        if (occluder_job_.valid()) occluder_job_.wait();
+        return occluder_;
+    }
     // The sections other parts of the race view read (copies of the file's bytes; empty: none).
     ByteSpan section(int slot) const;
     // Mean colors of the sky's upper half and of the scenery: what a car's paint reflects where no
@@ -121,6 +137,8 @@ private:
     // `cluts`: the set's color animations are played (clut_animations_).
     std::unique_ptr<render::GpuModel> build(render::GpuContext& ctx, int slot, const std::string& label, bool keep, bool sheen,
                                             gt3r::scene::Model* out = nullptr, AnimatedSet* animated = nullptr, bool cluts = false);
+    std::unique_ptr<render::GpuModel> build_set(render::GpuContext& ctx, ByteSpan set, const std::string& label, bool keep, bool sheen,
+                                                gt3r::scene::Model* out = nullptr, AnimatedSet* animated = nullptr, bool cluts = false);
 
     Bytes data_;
     course::CourseFile file_;
@@ -134,7 +152,8 @@ private:
     Bytes reflection_course_;
     float reflection_gain_ = 1;
     std::unique_ptr<render::GpuModel> reflection_sky_;
-    std::unique_ptr<render::GpuModel> scenery_, after_, backdrop_, sky_, mirror_sky_, env_scenery_, env_sky_;
+    std::unique_ptr<render::GpuModel> scenery_, line_, after_, backdrop_, sky_, mirror_sky_, env_scenery_, env_sky_;
+    bool line_shown_ = false, line_in_mirror_ = false;
     Gadgets gadgets_;
     const class GadgetBodies* gadget_bodies_ = nullptr;
     std::unique_ptr<render::GpuModel> gadget_model_;
@@ -149,6 +168,7 @@ private:
     std::array<gt3r::course::Visibility, 5> vis_; // slot 1's lists per View
     gt3r::course::Visibility env_vis_;            // slot 5's
     gt3r::race::Occluder occluder_;
+    std::future<void> occluder_job_; // builds its tree; occluder() waits for it (after occluder_: it ends first)
     render::ItemLights lights_;
     bool has_lights_ = false;
     Stats stats_;

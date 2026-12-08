@@ -87,6 +87,7 @@ struct CourseEntry {
 class ModCars;
 class ModMakers;
 class ModCourses;
+class ModWheels;
 // A mod car's or maker's picture: the disc's picture standing in (its size; else none), the mod's own file (a host path).
 struct ModPicture {
     std::string disc, png;
@@ -113,6 +114,9 @@ public:
     // The row of table `table_id` among the parts a car has as sold (DEFAULT_PARTS, the row
     // labelled "df_pt_<car label>": pairs of u32 row id, u32 table id); nullopt when it has none.
     std::optional<u32> default_part(const std::string& car_label, u32 table_id);
+    // The number of a car's description (CAR_NAME_<language> +0x0C, the same in every language's table): its entry in the
+    // descriptions' pack and its narration on Japan's disc (audio/narration.h). 0 for a car without one or one the set lacks.
+    u32 description_id(const std::string& car_label);
     // A car's wheel layout from its chassis and tire rows (car_model.h Wheels); false when a row
     // is missing.
     struct WheelLayout {
@@ -139,6 +143,8 @@ public:
     // The mods' courses (mod_courses.h): the definitions crs/<label>.ini the lister finds beside a course file crs/<label>,
     // added to COURSE and the course names with the mods' cars.
     const ModCourses& mod_courses();
+    // The mods' wheels (mod_wheels.h), worked out with the mods' cars: their rows and labels in WHEEL, their tiles.
+    const ModWheels& mod_wheels();
     // The mods' cars the reader lists now that are not in yet (a mod installed since they were worked out), added to every table
     // read and to come; the labels added. The ones in stay as they are (a removed mod's car stays until the database is made
     // again), and so do the tables, label lists and pools already handed out (rows are added to them).
@@ -173,6 +179,7 @@ private:
     std::unique_ptr<ModCars> mods_;
     std::unique_ptr<ModMakers> makers_of_mods_;
     std::unique_ptr<ModCourses> courses_of_mods_;
+    std::unique_ptr<ModWheels> wheels_;
     void read_mod_makers(bool more);
     int mods_state_ = 0; // 0 not worked out, 1 being worked out (the tables read as the disc has them), 2 done
 };

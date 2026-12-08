@@ -1,13 +1,15 @@
 #pragma once
 
 // The driving views: the in-car view, the chase view and the roof view, each at one of the
-// car's camera places. docs/formats/camera.md "The driving views".
+// car's camera places. docs/formats/camera.md "The driving views"; Prologue's: docs/formats/prologue.md "The cameras of a race".
 
 #include <algorithm>
 #include <cmath>
 
 #include "gt4r/race/car_spec.h"
 #include "gt4r/race/simulation.h"
+#include "race/custom_cameras.h"
+#include "race/hood_camera.h"
 #include "render/math3d.h"
 
 #include <span>
@@ -16,7 +18,7 @@
 
 namespace gt4r::race {
 
-// One of a car's 25 camera places (CAR4 info +0x40), turned into the model's frame: x right,
+// One of a car's 25 camera places (CAR4 info +0x40, stored with x to the car's left), turned into the model's frame: x right,
 // y up, the front at -z; angles in degrees.
 struct CameraMount {
     gt3r::render::Vec3 pos;
@@ -75,16 +77,30 @@ public:
     // The views the change-view button steps through, as camera places of the car.
     static constexpr int kViews[3] = {0, 1, 6};
     static constexpr int kInCar = 0, kChase = 1, kRoof = 6;
+    // Prologue's (0x424BF8 in SCAJ-20066, 0x504668 in SCPS-15055): its third is a chase view from higher up, at no place of the
+    // car's: the program's own view 20, the one the replay's third place on the car shows too (ReplayView). Gran Turismo 4's
+    // replays put view 20 on too (its places 0x621200, 0x621228), each game with its own place and look down.
+    static constexpr int kPrologueViews[3] = {0, 1, 20};
+    static constexpr int kHighChase = 20;
     // Ours: the in-car view without the mirror, and a chase view from farther back.
     static constexpr int kInCarNoMirror = 100, kFarChase = 101;
     // The front bumper's place.
     static constexpr int kBumper = 5;
-    static bool chase(int view) { return view == kChase || view == kFarChase; }
+    // Ours: the player's own cameras (engine race/custom_cameras.h) as views: kCustom + the camera's id.
+    static constexpr int kCustom = 1000;
+    static bool custom(int view) { return view >= kCustom; }
+    static bool chase(int view) { return view == kChase || view == kFarChase || view == kHighChase; }
     static bool in_car(int view) { return view == kInCar || view == kInCarNoMirror; }
     // The options' view_type as a view (0x388D40: OVERLOOK the chase view, BONNET the roof view, else the in-car view), and a
     // view as view_type (0x388D80); ours as the game's view nearest them (the far chase view OVERLOOK, the others SUBJECTIVE).
     static int of_option(std::string_view option) { return option == "OVERLOOK" ? kChase : option == "BONNET" ? kRoof : kInCar; }
-    static const char* option(int view) { return chase(view) ? "OVERLOOK" : view == kRoof ? "BONNET" : "SUBJECTIVE"; }
+    // Prologue's program has no such option: its third view is kept as BONNET too (`prologue_view`).
+    static const char* option(int view) { return view == kRoof || view == kHighChase ? "BONNET" : chase(view) ? "OVERLOOK" : "SUBJECTIVE"; }
+    static int prologue_view(int view) { return view == kRoof ? kHighChase : view; }
+
+    // Prologue's cameras: its high chase view's place, the chase view's heading on a softer spring, the in-car view without the
+    // nod and the hits' jolt.
+    void set_prologue(bool on) { prologue_ = on; }
 
     // The start of a race, or a car placed anew.
     void reset(const CarState& car);
@@ -102,8 +118,27 @@ public:
     // (car_pose.h body_matrix). `look_back`: held.
     ViewPose pose(const CarState& car, const gt3r::render::Mat4& body, std::span<const CameraMount> mounts, int mount, bool look_back) const;
 
+    // Ours: one of the player's own cameras (engine race/custom_cameras.h): its eye an offset from the driver's eye (the in-car
+    // place) in its mount's frame at the model's origin, that frame the body's (Body, Hood, Incar) or the chase view's own
+    // heading and pitch, level (Follow); a bonnet camera at the seat `body_shape`'s profile gives. Looking aside or back turns it
+    // round the driver's eye. The car is left out when the camera hides it, or when the camera is on or in the body looking
+    // back across it (`body_shape`'s box). Its sound: the chase's for Follow, the in-car one for the others.
+    struct BodyShape {
+        const gt3r::race::HoodCameraProfile* hood = nullptr;
+        gt3r::render::Vec3 lo{-0.9f, 0, -2.2f}, hi{0.9f, 1.3f, 2.2f}; // the body's box in the model's frame
+        float wheelbase = 2.6f;
+    };
+    ViewPose custom_pose(const CarState& car, const gt3r::render::Mat4& body, std::span<const CameraMount> mounts, const gt3r::race::CustomCamera& cam,
+                         const BodyShape& shape, bool look_back) const;
+    // A custom camera placed as built-in view `view` of a car with these places (the camera editor's starting points): the
+    // in-car views fixed to the body at the driver's eye, the chase views following it, the car's other places fixed to it.
+    static gt3r::race::CustomCamera preset(int view, std::span<const CameraMount> mounts, bool prologue = false);
+    // The driver's eye: the in-car place (a stand-in for a car without it), in the model's frame.
+    static gt3r::render::Vec3 driver_eye(std::span<const CameraMount> mounts);
+
 private:
     // The chase view's frame: the car's heading and pitch, each following through a spring.
+    bool prologue_ = false;
     float heading_ = 0, heading_rate_ = 0, heading_accel_ = 0;
     float pitch_ = 0, pitch_rate_ = 0;
     // The in-car view's nod: the body's pitch against the road's, on a spring.
