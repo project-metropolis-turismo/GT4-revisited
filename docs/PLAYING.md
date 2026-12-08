@@ -313,8 +313,9 @@ LOOPSTART / LOOPEND tags). Cross or Start there opens the list on its own (its g
 them), with `menu_music` if the list has one (back after each race; the front page's music comes back with the front
 page); Triangle goes back to the title, whose music comes back. The first list asking for a title entry has it.
 A front page's `front_font` is a picture font: an .ini in the mod's files, `[font]` with `picture` (a PNG in the mod's
-files, its letters white on clear) and `height` (pixels), and `[glyphs]` with one line per character, its code `= x, y,
-width` (its place in the picture); the line is centred, each letter a pixel apart.
+files, its letters white on clear), `height` (pixels) and optionally `scale` (the size it is drawn at, default 1), and
+`[glyphs]` with one line per character, its code `= x, y, width` (its place in the picture); the line is centred, each
+letter a pixel apart, the space a gap of its width.
 
 A list with a `[garage]`: its *Garage* page lists the car challenges. A challenge is a free run on its course in its car,
 with as many laps as it takes: the first lap at or under the time ends the run at the line (the computer drives on, the

@@ -112,7 +112,7 @@ private:
     // A picture font (front_font): its picture and each character's place, all its height.
     struct Font {
         SDL_Texture* picture = nullptr;
-        float height = 0;
+        float height = 0, scale = 1; // (scale: drawn at that size)
         std::map<int, SDL_FRect> glyphs;
     };
 
@@ -134,7 +134,8 @@ private:
         }
     }
 
-    // [font] picture = <path in the mod's files>, height = <pixels>; [glyphs] <character code> = x, y, width.
+    // [font] picture = <path in the mod's files>, height = <pixels>, scale = <size drawn, default 1>; [glyphs] <character
+    // code> = x, y, width. The space is a gap of its glyph's width, not drawn.
     void load_font(gt3r::Vfs& vfs, const std::string& path) {
         const std::optional<Bytes> f = vfs.read(path);
         if (!f) return LOG_WARN("Front page of %s: the font %s is not in the mod's files", list_.c_str(), path.c_str());
@@ -161,6 +162,7 @@ private:
             while (!value.empty() && std::isspace(u8(value.front()))) value.erase(0, 1);
             if (section == "[font]" && key == "picture") picture = value;
             else if (section == "[font]" && key == "height") font_.height = float(std::atof(value.c_str()));
+            else if (section == "[font]" && key == "scale") font_.scale = std::clamp(float(std::atof(value.c_str())), 0.1f, 8.0f);
             else if (section == "[glyphs]") {
                 int gx = 0, gy = 0, gw = 0;
                 if (std::sscanf(value.c_str(), "%d , %d , %d", &gx, &gy, &gw) == 3) font_.glyphs[std::atoi(key.c_str())] = SDL_FRect{float(gx), float(gy), float(gw), 0};
@@ -172,20 +174,21 @@ private:
         font_.picture = load_png(vfs, picture, SDL_SCALEMODE_LINEAR);
     }
 
-    // The line in the picture font, centred on the 640 x 480 page.
+    // The line in the picture font, centred on the 640 x 480 page, its letters a pixel apart (at the font's size).
     void draw_line(float x, float scale, float alpha) {
+        const float s = scale * font_.scale;
         float width = 0;
         for (const unsigned char ch : text_)
             if (const auto it = font_.glyphs.find(ch); it != font_.glyphs.end()) width += it->second.w + 1;
-        float at = x + (640 - width) / 2 * scale;
+        float at = x + (640 * scale - width * s) / 2;
         SDL_SetTextureAlphaModFloat(font_.picture, alpha);
         for (const unsigned char ch : text_) {
             const auto it = font_.glyphs.find(ch);
             if (it == font_.glyphs.end()) continue;
             const SDL_FRect& src = it->second;
-            const SDL_FRect dst{at, text_y_ * scale, src.w * scale, src.h * scale};
-            SDL_RenderTexture(app_.renderer(), font_.picture, &src, &dst);
-            at += (src.w + 1) * scale;
+            const SDL_FRect dst{at, text_y_ * scale, src.w * s, src.h * s};
+            if (ch != ' ') SDL_RenderTexture(app_.renderer(), font_.picture, &src, &dst);
+            at += (src.w + 1) * s;
         }
     }
 
