@@ -192,6 +192,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 else warn(n, "title_menu = " + v + ": yes or no");
             } else if (key == "front_picture") out.front_picture = v;
             else if (key == "front_music") out.front_music = v;
+            else if (key == "menu_music") out.menu_music = v;
             else warn(n, key + " is not read");
             break;
         case Block::Garage:

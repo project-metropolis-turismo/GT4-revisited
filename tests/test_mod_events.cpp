@@ -189,12 +189,12 @@ TEST(mod_events_series) {
 TEST(mod_events_front_page) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
-        "[events]\ntitle = Street Racing\ntitle_menu = yes\nfront_picture = front/title.png\nfront_music = front/menu.wav\n"
+        "[events]\ntitle = Street Racing\ntitle_menu = yes\nfront_picture = front/title.png\nfront_music = front/menu.wav\nmenu_music = front/list.wav\n"
         "[event]\ncourse = msr_a\n",
         "events/front.ini", &warnings);
     CHECK(l && warnings.empty());
     if (!l) return;
-    CHECK(l->title_menu && l->front_picture == "front/title.png" && l->front_music == "front/menu.wav");
+    CHECK(l->title_menu && l->front_picture == "front/title.png" && l->front_music == "front/menu.wav" && l->menu_music == "front/list.wav");
     const std::optional<db::ModEventList> m = db::parse_mod_events("[events]\ntitle_menu = maybe\n[event]\ncourse = msr_a\n", "events/x.ini", &warnings);
     CHECK(m && !m->title_menu && warnings.size() == 1);
 }

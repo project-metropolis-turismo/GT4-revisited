@@ -1,6 +1,6 @@
 // Ours: a mod events list's front page (title_menu = yes, formats/db/mod_events.h), opened from its entry on the title menu
 // (app/title_entry.h): the list's picture (front_picture) brightened in from black over half a second, its music
-// (front_music) looping; Cross or Start opens the list (make_mod_list_screen), Triangle darkens out and goes back to the
+// (front_music) looping; Cross or Start opens the list (make_mod_list_screen) with its own music (menu_music) if any, Triangle darkens out and goes back to the
 // title. Without a picture the list's title shows on black; without music it is silent.
 
 #include "gt4r/app/app.h"
@@ -16,6 +16,7 @@
 #include <SDL3/SDL_timer.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace gt4r {
 
@@ -37,7 +38,8 @@ public:
                 return std::string(b->begin(), b->end());
             });
         for (const db::ModEventList& l : lists)
-            if (l.file == list_) title_ = l.title, picture_path_ = l.front_picture, music_ = host_path(*vfs, l.front_music);
+            if (l.file == list_)
+                title_ = l.title, picture_path_ = l.front_picture, music_ = host_path(*vfs, l.front_music), menu_music_ = host_path(*vfs, l.menu_music);
         if (!picture_path_.empty()) try {
                 const std::optional<Bytes> f = vfs->read(picture_path_);
                 if (!f) throw FormatError("not in the mod's files");
@@ -61,7 +63,8 @@ public:
     bool follows_aspect() const override { return true; }
 
     void update(App& app, double dt) override {
-        // Back from the list (a race may have taken the music): the music again.
+        // Back from the list: the front page's music again (the list's own was playing, or a race took it).
+        if (std::exchange(listed_, false) && !menu_music_.empty()) app.audio().stop_music();
         if (!leaving_ && !music_.empty() && !app.audio().music_playing()) start_music();
         if (leaving_) {
             out_ += float(dt);
@@ -76,7 +79,9 @@ public:
         in_ = std::min(kFadeIn, in_ + float(dt));
         if (in_ < kFadeIn * 0.5f) return; // (no keys while it is still dark)
         if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
-            app.push(make_mod_list_screen(app, list_));
+            if (!menu_music_.empty()) app.audio().stop_music(); // (the list starts its own)
+            listed_ = true;
+            app.push(make_mod_list_screen(app, list_, menu_music_));
         } else if (app.menu().pressed(PadButton::Triangle)) {
             leaving_ = true;
         }
@@ -113,11 +118,11 @@ private:
     }
 
     App& app_;
-    std::string list_, title_, picture_path_, music_;
+    std::string list_, title_, picture_path_, music_, menu_music_;
     std::function<void()> on_leave_;
     SDL_Texture* picture_ = nullptr;
     float in_ = 0, out_ = 0;
-    bool leaving_ = false;
+    bool leaving_ = false, listed_ = false;
 };
 
 } // namespace

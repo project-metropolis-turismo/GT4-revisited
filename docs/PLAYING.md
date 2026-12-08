@@ -257,6 +257,7 @@ title = Street Racing           ; the list's name
 title_menu = yes                ; optional: an entry of that name on the title menu (below)
 front_picture = front/title.png ; optional: its front page's picture, a PNG in the mod's files
 front_music = front/menu.wav    ; optional: its music, a WAV, FLAC, Ogg or MP3 in the mod's files
+menu_music = front/list.wav     ; optional: the music of the list's pages opened from the front page
 
 [garage]                        ; optional: the list's events are raced in the cars of its garage
 slots = 3                       ; how many cars it holds
@@ -306,7 +307,8 @@ A list with `title_menu = yes` has a line of its own on the game's title menu, u
 letters. Choosing it darkens the title and its music out and opens the list's **front page**: its picture brightened in
 from black (640 x 480 shows the whole 4:3 page) and its music looping at its own loop points (a WAV's `smpl` chunk or
 LOOPSTART / LOOPEND tags). Cross or Start there opens the list on its own (its garage and chapters, as *Quick race* lists
-them); Triangle goes back to the title, whose music comes back. The first list asking for a title entry has it.
+them), with `menu_music` if the list has one (back after each race; the front page's music comes back with the front
+page); Triangle goes back to the title, whose music comes back. The first list asking for a title entry has it.
 
 A list with a `[garage]`: its *Garage* page lists the car challenges. A challenge is a free run on its course in its car,
 with as many laps as it takes: the first lap at or under the time ends the run at the line (the computer drives on, the

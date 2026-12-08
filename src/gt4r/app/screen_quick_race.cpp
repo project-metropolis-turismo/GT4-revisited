@@ -37,7 +37,9 @@
 #include "gt4r/app/car_picker.h"
 #include "gt4r/app/page.h"
 
+#include "audio/audio_engine.h"
 #include "base/log.h"
+#include "gt4r/audio/sound_driver.h"
 #include "gt4r/formats/db/mod_courses.h"
 #include "gt4r/formats/db/mod_events.h"
 #include "gt4r/formats/db/race_events.h"
@@ -181,7 +183,7 @@ struct CustomRace {
 class QuickRaceScreen : public Screen {
 public:
     // `only_list`: a mod events list's file (a front page's): its garage and chapters alone, under the list's title.
-    explicit QuickRaceScreen(App& app, std::string only_list = {}) : app_(app) {
+    explicit QuickRaceScreen(App& app, std::string only_list = {}, std::string music = {}) : app_(app), music_(std::move(music)) {
         db::SpecDb* sdb = app.db();
         if (!sdb || !app.vfs()) throw FormatError("This disc's events are not read yet.");
         prologue_ = sdb->prologue();
@@ -211,6 +213,9 @@ public:
     }
 
     void update(App& app, double) override {
+        // A front page's list: its music, again after a race.
+        if (!music_.empty() && !app.audio().music_playing() && !app.audio().play_music_file(music_, true, audio::stream_request(115.0f / 128.0f)))
+            LOG_WARN("Quick race: the music %s did not play", music_.c_str()), music_.clear();
         if (typing_) return edit(app);
         if (!error_.empty() && app.menu().pressed(PadButton::Cross)) error_.clear();
         if (script_start_) {
@@ -1491,6 +1496,7 @@ private:
     };
     std::vector<ModList> mod_lists_;
     std::string only_group_, only_title_; // a front page's list: its categories' group, its title
+    std::string music_;                    // its pages' music (a host path, "" none)
     int challenge_paint_ = -1, replace_ = 0, garage_pick_ = 0; // a car challenge's page's choices; a garage list's event's car
     int aids_ = 0;          // a mod event's or car challenge's driving aids: 0 none, 1 the TCS, 2 the TCS and ASM ([quickrace] aids)
     bool mod_aids_ = false; // start_grid for a mod event (its aids_)
@@ -1517,6 +1523,8 @@ private:
 } // namespace
 
 std::unique_ptr<Screen> make_quick_race_screen(App& app) { return std::make_unique<QuickRaceScreen>(app); }
-std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list) { return std::make_unique<QuickRaceScreen>(app, list); }
+std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list, const std::string& music) {
+    return std::make_unique<QuickRaceScreen>(app, list, music);
+}
 
 } // namespace gt4r

@@ -10,6 +10,7 @@
 //   front_picture = front/title.png ; optional: the front page's picture, a PNG in the mod's files (640 x 480 or so)
 //   front_music = front/menu.wav    ; optional: its music, a WAV, FLAC, Ogg or MP3 in the mod's files, looping at its own
 //                                   ; loop points
+//   menu_music = front/list.wav     ; optional: the music of the list's own pages, opened from the front page (as front_music)
 //
 //   [garage]                        ; optional: the player races the list's events in the cars of its garage
 //   slots = 3                       ; how many cars it holds
@@ -91,6 +92,7 @@ struct ModEventList {
     std::string title;
     bool title_menu = false;          // an entry on the title menu
     std::string front_picture, front_music; // the front page's, paths in the mod's files ("": none)
+    std::string menu_music;                 // the list's pages', opened from the front page ("": the front page's goes on)
     int garage_slots = 0; // 0: no garage (the player picks any car)
     std::vector<ModCarChallenge> cars;
     std::vector<ModEventChapter> chapters;
