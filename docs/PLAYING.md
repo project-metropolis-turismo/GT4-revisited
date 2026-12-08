@@ -258,6 +258,9 @@ title_menu = yes                ; optional: an entry of that name on the title m
 front_picture = front/title.png ; optional: its front page's picture, a PNG in the mod's files
 front_music = front/menu.wav    ; optional: its music, a WAV, FLAC, Ogg or MP3 in the mod's files
 menu_music = front/list.wav     ; optional: the music of the list's pages opened from the front page
+front_text = PRESS START        ; optional: a line on the front page, pulsing
+front_font = front/font.ini     ; optional: its picture font (below; without one, the app's letters)
+front_text_y = 380              ; optional: the line's top on the 640 x 480 page
 
 [garage]                        ; optional: the list's events are raced in the cars of its garage
 slots = 3                       ; how many cars it holds
@@ -309,6 +312,9 @@ from black (640 x 480 shows the whole 4:3 page) and its music looping at its own
 LOOPSTART / LOOPEND tags). Cross or Start there opens the list on its own (its garage and chapters, as *Quick race* lists
 them), with `menu_music` if the list has one (back after each race; the front page's music comes back with the front
 page); Triangle goes back to the title, whose music comes back. The first list asking for a title entry has it.
+A front page's `front_font` is a picture font: an .ini in the mod's files, `[font]` with `picture` (a PNG in the mod's
+files, its letters white on clear) and `height` (pixels), and `[glyphs]` with one line per character, its code `= x, y,
+width` (its place in the picture); the line is centred, each letter a pixel apart.
 
 A list with a `[garage]`: its *Garage* page lists the car challenges. A challenge is a free run on its course in its car,
 with as many laps as it takes: the first lap at or under the time ends the run at the line (the computer drives on, the

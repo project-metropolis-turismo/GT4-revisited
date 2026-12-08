@@ -11,6 +11,10 @@
 //   front_music = front/menu.wav    ; optional: its music, a WAV, FLAC, Ogg or MP3 in the mod's files, looping at its own
 //                                   ; loop points
 //   menu_music = front/list.wav     ; optional: the music of the list's own pages, opened from the front page (as front_music)
+//   front_text = PRESS START        ; optional: a line on the front page, pulsing, in front_font (or the app's letters)
+//   front_font = front/font.ini     ; optional: a picture font for it (app/screen_mod_front.cpp: [font] picture, height;
+//                                   ; [glyphs] code = x, y, width)
+//   front_text_y = 380              ; optional: the line's top on the 640 x 480 page (default 380)
 //
 //   [garage]                        ; optional: the player races the list's events in the cars of its garage
 //   slots = 3                       ; how many cars it holds
@@ -93,6 +97,8 @@ struct ModEventList {
     bool title_menu = false;          // an entry on the title menu
     std::string front_picture, front_music; // the front page's, paths in the mod's files ("": none)
     std::string menu_music;                 // the list's pages', opened from the front page ("": the front page's goes on)
+    std::string front_text, front_font;     // the front page's line and its font ("": none, the app's letters)
+    int front_text_y = 380;
     int garage_slots = 0; // 0: no garage (the player picks any car)
     std::vector<ModCarChallenge> cars;
     std::vector<ModEventChapter> chapters;
