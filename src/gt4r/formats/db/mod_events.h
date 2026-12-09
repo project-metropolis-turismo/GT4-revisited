@@ -26,6 +26,10 @@
 //   item_font = front/font.ini      ; the items' picture font, drawn at item_scale (default the font's own)
 //   item_x = 330, item_y = 200      ; (each its own line) the first item's left and top; item_step between them
 //   help_font = front/help.ini      ; the help text's font, centred on help_x, from help_y, lines within help_width
+//   item_shake = 0.035              ; optional: the item under the cursor shaken in size about its centre, that much
+//                                   ; either way, a new size each 1/30 s (default 0: still)
+//   echo_shake = 36                 ; optional: its red echo thrown that many pixels right at random each 1/30 s
+//                                   ; (default 0: a slow drift)
 //   [home_item]                     ; one per item, in order
 //   label = STREET RACING
 //   opens = events                  ; events (the list's chapters), garage (its garage), back (the front page)
@@ -123,6 +127,7 @@ struct ModEventList {
     struct Home {
         std::string picture, title, item_font, help_font;
         float dim = 0, item_scale = 0; // (item_scale 0: the font's own)
+        float item_shake = 0, echo_shake = 0;
         int item_x = 330, item_y = 200, item_step = 25, help_x = 167, help_y = 150, help_width = 260;
         std::vector<HomeItem> items;
     };

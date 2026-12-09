@@ -336,6 +336,9 @@ help_font = front/help.ini ; the help text's font: centred on help_x, from help_
 help_x = 167
 help_y = 150
 help_width = 300
+item_shake = 0.035         ; optional: the item under the cursor shaken in size about its centre, that much either way,
+                           ; a new size each 1/30 s (default 0: still)
+echo_shake = 36            ; optional: its red echo thrown up to that many pixels right each 1/30 s (default: a drift)
 
 [home_item]                ; one per item, top to bottom
 label = STREET RACING

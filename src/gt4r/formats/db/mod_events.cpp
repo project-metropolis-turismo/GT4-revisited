@@ -241,6 +241,8 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             else if (key == "help_font") h.help_font = v;
             else if (key == "dim") fraction(h.dim, 0, 1);
             else if (key == "item_scale") fraction(h.item_scale, 0.1f, 8);
+            else if (key == "item_shake") fraction(h.item_shake, 0, 0.5f);
+            else if (key == "echo_shake") fraction(h.echo_shake, 0, 320);
             else if (key == "item_x") whole(h.item_x, -640, 1280);
             else if (key == "item_y") whole(h.item_y, -480, 960);
             else if (key == "item_step") whole(h.item_step, 1, 480);

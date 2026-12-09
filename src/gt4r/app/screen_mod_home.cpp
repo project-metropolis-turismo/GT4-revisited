@@ -1,8 +1,8 @@
 // Ours: a mod events list's home page ([home], formats/db/mod_events.h), opened by Start on its front page
 // (app/screen_mod_front.cpp). Its picture (darkened by `dim`) brightened in, a tab with its title at the top left, its
 // items one under another in their picture font, and beside them the help text of the item the cursor is on (a yellow
-// first line, then the text wrapped and centred). The item under the cursor is white with a larger red echo of its
-// label behind it, drifting; the others grey. Up and Down move, Cross opens (the list's chapters, its garage, or back),
+// first line, then the text wrapped and centred). The item under the cursor is white, shaken in size if item_shake says
+// so, with a larger red echo of its label behind it, drifting or thrown about (echo_shake); the others grey. Up and Down move, Cross opens (the list's chapters, its garage, or back),
 // Triangle goes back to the front page. The list's music (menu_music) plays here and on the pages it opens.
 
 #include "gt4r/app/app.h"
@@ -96,13 +96,19 @@ public:
             for (size_t i = 0; i < home_.items.size(); ++i) {
                 const std::string& label = home_.items[i].label;
                 const float x = x0 + float(home_.item_x) * px, y = float(home_.item_y + int(i) * home_.item_step) * px;
+                // (a new draw of the shakes each 1/30 s)
+                const u32 tick = u32(clock_ * 30);
                 if (int(i) == cursor_) {
-                    const float big = 1.35f, drift = (14 + 10 * std::sin(clock_ * 1.3f)) * px;
+                    const float big = 1.35f;
+                    const float drift = (home_.echo_shake > 0 ? 4 + home_.echo_shake * noise(tick, 1) : 14 + 10 * std::sin(clock_ * 1.3f)) * px;
                     const float yb = y - (items_font_.height() * (big - 1) / 2) * px;
                     items_font_.draw(r, label, x + drift, yb, px, {0.75f, 0.05f, 0.05f, 0.55f * level}, big);
                 }
                 const float g = int(i) == cursor_ ? 1.0f : 0.78f;
-                items_font_.draw(r, label, x, y, px, {g, g, g, level});
+                // The item under the cursor shaken in size about its centre.
+                const float k = int(i) == cursor_ && home_.item_shake > 0 ? 1 + home_.item_shake * (2 * noise(tick, 2) - 1) : 1;
+                const float w = items_font_.width(label, px), h = items_font_.height() * px;
+                items_font_.draw(r, label, x + w * (1 - k) / 2, y + h * (1 - k) / 2, px, {g, g, g, level}, k);
             }
         // The help text of the item under the cursor.
         if (help_font_.ok() && cursor_ < int(home_.items.size())) {
@@ -121,6 +127,13 @@ public:
     }
 
 private:
+    // 0 .. 1, the same for the same tick and stream.
+    static float noise(u32 tick, u32 stream) {
+        u32 v = tick * 0x9E3779B1u ^ stream * 0x85EBCA77u;
+        v ^= v >> 15, v *= 0x2C1B3C6Du, v ^= v >> 12, v *= 0x297A2D39u, v ^= v >> 15;
+        return float(v & 0xFFFFFF) / float(0xFFFFFF);
+    }
+
     App& app_;
     std::string list_, music_;
     db::ModEventList::Home home_;
