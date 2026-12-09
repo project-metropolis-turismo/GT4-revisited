@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 
 namespace gt4r::db {
@@ -203,7 +204,12 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             else if (key == "menu_music") out.menu_music = v;
             else if (key == "front_text") out.front_text = v;
             else if (key == "front_font") out.front_font = v;
-            else if (key == "front_text_y") {
+            else if (key == "front_text_blink") {
+                float on = 0, off = 0;
+                if (std::sscanf(v.c_str(), "%f , %f", &on, &off) != 2 || on <= 0 || off <= 0 || on > 60 || off > 60)
+                    warn(n, "front_text_blink = " + v + ": seconds shown, seconds hidden");
+                else out.front_text_on = on, out.front_text_off = off;
+            } else if (key == "front_text_y") {
                 const std::optional<int> y = number(v);
                 if (!y || *y < 0 || *y > 480) warn(n, "front_text_y = " + v + ": 0 .. 480");
                 else out.front_text_y = *y;
