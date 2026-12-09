@@ -5,7 +5,8 @@
 // each with its shadow (item_shadow). The one under the cursor drawn anew cursor_rate times a second: stretched about its
 // centre by sizes picked at random each time (cursor_stretch), a backing just behind it as stretched (cursor_backing),
 // and behind those its layers (cursor_layer), each stretched by its own random sizes. Up and Down move, Cross opens (the
-// list's chapters, its garage, or back),
+// list's chapters, its garage, or back); a new help text waits help_delay, then brightens in over help_fade, with its
+// shadow (help_shadow).
 // Triangle goes back to the front page. The list's music (menu_music) plays here and on the pages it opens.
 
 #include "gt4r/app/app.h"
@@ -61,13 +62,20 @@ public:
             LOG_WARN("Home page: the music %s did not play", music_.c_str()), music_.clear();
         in_ = std::min(kFadeIn, in_ + float(dt));
         clock_ += float(dt);
+        help_since_ += float(dt);
         const int n = int(home_.items.size());
         if (n == 0 || app.menu().pressed(PadButton::Triangle)) return app.pop();
         const auto beep = [&](const char* s) {
             if (audio::AppSound* sound = app.sound()) sound->menu().play(s);
         };
+        const int was = cursor_;
         if (app.menu().pressed(PadButton::Up)) cursor_ = (cursor_ + n - 1) % n, beep("cursor");
         if (app.menu().pressed(PadButton::Down)) cursor_ = (cursor_ + 1) % n, beep("cursor");
+        // A new help text starts over (hidden for help_delay, then brightened in).
+        if (cursor_ != was) {
+            const db::ModEventList::HomeItem &a = home_.items[size_t(was)], &b = home_.items[size_t(cursor_)];
+            if (a.help_title != b.help_title || a.help != b.help) help_since_ = 0;
+        }
         if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
             const std::string& to = home_.items[size_t(cursor_)].opens;
             beep("ok");
@@ -138,16 +146,26 @@ public:
                 copy(sw, sh, item, true);
             }
         // The help text of the item under the cursor.
-        if (help_font_.ok() && cursor_ < int(home_.items.size())) {
+        const float shown = help_since_ - home_.help_delay;
+        const float help_level = level * (home_.help_fade > 0 ? std::clamp(shown / home_.help_fade, 0.0f, 1.0f) : shown >= 0 ? 1.0f : 0.0f);
+        if (help_font_.ok() && cursor_ < int(home_.items.size()) && help_level > 0) {
             const db::ModEventList::HomeItem& it = home_.items[size_t(cursor_)];
+            // A line centred on cx, its shadow first.
+            const auto line_at = [&](const std::string& l, float cx, float y, SDL_FColor c) {
+                const float lx = cx - help_font_.width(l, px) / 2;
+                if (home_.help_shadow_a > 0)
+                    help_font_.draw(r, l, lx + home_.help_shadow_x * px, y + home_.help_shadow_y * px, px,
+                                    {0, 0, 0, home_.help_shadow_a * help_level});
+                help_font_.draw(r, l, lx, y, px, c);
+            };
             const float cx = x0 + float(home_.help_x) * px, line = (help_font_.height() + 3) * px;
             float y = float(home_.help_y) * px;
             if (!it.help_title.empty()) {
-                help_font_.draw(r, it.help_title, cx - help_font_.width(it.help_title, px) / 2, y, px, {1.0f, 0.86f, 0.1f, level});
+                line_at(it.help_title, cx, y, {1.0f, 0.86f, 0.1f, help_level});
                 y += line;
             }
             for (const std::string& l : help_font_.wrap(it.help, float(home_.help_width) * px, px)) {
-                help_font_.draw(r, l, cx - help_font_.width(l, px) / 2, y, px, {0.9f, 0.9f, 0.9f, level});
+                line_at(l, cx, y, {0.9f, 0.9f, 0.9f, help_level});
                 y += line;
             }
         }
@@ -167,7 +185,7 @@ private:
     SDL_Texture* picture_ = nullptr;
     PictureFont items_font_, help_font_;
     int cursor_ = 0;
-    float in_ = 0, clock_ = 0;
+    float in_ = 0, clock_ = 0, help_since_ = 0;
 };
 
 } // namespace

@@ -26,6 +26,9 @@
 //   item_font = front/font.ini      ; the items' picture font, drawn at item_scale (default the font's own)
 //   item_x = 330, item_y = 200      ; (each its own line) the first item's left and top; item_step between them
 //   help_font = front/help.ini      ; the help text's font, centred on help_x, from help_y, lines within help_width
+//   help_delay = 0.5, help_fade = 0.5 ; optional: a new help text (the cursor moved) shown after that many seconds, then
+//                                   ; brightened in over that many (default 0, 0: at once)
+//   help_shadow = 2, 2, 0.5         ; optional: a black copy of the help text that many pixels right and down, that opaque
 //   item_color = 192, 192, 192      ; optional: the items' colour, 0 .. 255 (default: white under the cursor, grey else)
 //   item_shadow = 2, 2, 0.85        ; optional: a black copy of each item that many pixels right and down, that opaque
 //   cursor_rate = 30                ; optional: the item under the cursor drawn anew that many times a second (default 30)
@@ -141,6 +144,7 @@ struct ModEventList {
         float dim = 0, item_scale = 0; // (item_scale 0: the font's own)
         std::optional<HomeLayer> item_color; // (none: white under the cursor, grey else)
         float shadow_x = 0, shadow_y = 0, shadow_a = 0, cursor_rate = 30;
+        float help_delay = 0, help_fade = 0, help_shadow_x = 0, help_shadow_y = 0, help_shadow_a = 0;
         HomeLayer stretch;                    // the item's own stretch (its colour unused)
         std::optional<HomeLayer> backing;     // just behind it, as stretched
         std::vector<HomeLayer> layers;        // behind it, the first the farthest

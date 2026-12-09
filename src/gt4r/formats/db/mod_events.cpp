@@ -264,7 +264,14 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 if (std::sscanf(v.c_str(), "%f , %f , %f", &x, &y, &a) != 3 || std::fabs(x) > 64 || std::fabs(y) > 64 || a < 0 || a > 1)
                     warn(n, "item_shadow = " + v + ": pixels right, pixels down, opacity (0 .. 1)");
                 else h.shadow_x = x, h.shadow_y = y, h.shadow_a = a;
-            } else if (key == "cursor_rate") fraction(h.cursor_rate, 1, 240);
+            } else if (key == "help_shadow") {
+                float x = 0, y = 0, a = 0;
+                if (std::sscanf(v.c_str(), "%f , %f , %f", &x, &y, &a) != 3 || std::fabs(x) > 64 || std::fabs(y) > 64 || a < 0 || a > 1)
+                    warn(n, "help_shadow = " + v + ": pixels right, pixels down, opacity (0 .. 1)");
+                else h.help_shadow_x = x, h.help_shadow_y = y, h.help_shadow_a = a;
+            } else if (key == "help_delay") fraction(h.help_delay, 0, 10);
+            else if (key == "help_fade") fraction(h.help_fade, 0, 10);
+            else if (key == "cursor_rate") fraction(h.cursor_rate, 1, 240);
             else if (key == "cursor_stretch") {
                 ModEventList::HomeLayer s;
                 if (std::sscanf(v.c_str(), "%d , %d , %d , %d", &s.w_lo, &s.w_hi, &s.h_lo, &s.h_hi) != 4 || !sizes(s))
