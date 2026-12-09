@@ -98,7 +98,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
     out.file = file, out.title = stem(file);
 
     // The lines in order: [events], [chapter] and [event] start a block each; keys belong to the last one.
-    enum class Block { None, List, Garage, Car, Chapter, Event, Other } block = Block::None;
+    enum class Block { None, List, Garage, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
     struct Pending {
         ModEvent e;
         int line = 0;
@@ -161,6 +161,14 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             close_car();
             if (name == "events") block = Block::List;
             else if (name == "garage") block = Block::Garage;
+            else if (name == "home") {
+                block = Block::Home;
+                if (!out.home) out.home.emplace();
+            } else if (name == "home_item") {
+                block = Block::HomeItem;
+                if (!out.home) out.home.emplace();
+                out.home->items.push_back({});
+            }
             else if (name == "car") {
                 block = Block::Car;
                 car = PendingCar{};
@@ -202,6 +210,46 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             }
             else warn(n, key + " is not read");
             break;
+        case Block::Home: {
+            ModEventList::Home& h = *out.home;
+            const auto whole = [&](int& to, int lo, int hi) {
+                const std::optional<int> k = number(v);
+                if (!k || *k < lo || *k > hi) warn(n, key + " = " + v + ": " + std::to_string(lo) + " .. " + std::to_string(hi));
+                else to = *k;
+            };
+            const auto fraction = [&](float& to, float lo, float hi) {
+                char* end = nullptr;
+                const float f = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || f < lo || f > hi) warn(n, key + " = " + v + ": a number");
+                else to = f;
+            };
+            if (key == "picture") h.picture = v;
+            else if (key == "title") h.title = v;
+            else if (key == "item_font") h.item_font = v;
+            else if (key == "help_font") h.help_font = v;
+            else if (key == "dim") fraction(h.dim, 0, 1);
+            else if (key == "item_scale") fraction(h.item_scale, 0.1f, 8);
+            else if (key == "item_x") whole(h.item_x, -640, 1280);
+            else if (key == "item_y") whole(h.item_y, -480, 960);
+            else if (key == "item_step") whole(h.item_step, 1, 480);
+            else if (key == "help_x") whole(h.help_x, -640, 1280);
+            else if (key == "help_y") whole(h.help_y, -480, 960);
+            else if (key == "help_width") whole(h.help_width, 10, 1280);
+            else warn(n, key + " is not read");
+            break;
+        }
+        case Block::HomeItem: {
+            ModEventList::HomeItem& it = out.home->items.back();
+            if (key == "label") it.label = v;
+            else if (key == "opens") {
+                const std::string o = to_lower(v);
+                if (o == "events" || o == "garage" || o == "back") it.opens = o;
+                else warn(n, "opens = " + v + ": events, garage or back");
+            } else if (key == "help_title") it.help_title = v;
+            else if (key == "help") it.help = v;
+            else warn(n, key + " is not read");
+            break;
+        }
         case Block::Garage:
             if (key == "slots") {
                 const std::optional<int> k = number(v);
@@ -320,6 +368,14 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
     for (size_t i = 0; i < out.chapters.size(); ++i)
         if (out.chapters[i].name.empty()) out.chapters[i].name = out.chapters.size() == 1 ? out.title : "Chapter " + std::to_string(i + 1);
     out.chapters.erase(std::remove_if(out.chapters.begin(), out.chapters.end(), [](const ModEventChapter& c) { return c.events.empty(); }), out.chapters.end());
+    // A home page's items: those with a label and somewhere to go; a home page without any goes.
+    if (out.home) {
+        auto& items = out.home->items;
+        const size_t before = items.size();
+        items.erase(std::remove_if(items.begin(), items.end(), [](const ModEventList::HomeItem& i) { return i.label.empty() || i.opens.empty(); }), items.end());
+        if (items.size() != before) warn(0, std::to_string(before - items.size()) + " home item(s) without a label or `opens` left out");
+        if (items.empty()) out.home.reset();
+    }
     // A car opened by a chapter the list does not hold: open at the start.
     for (ModCarChallenge& c : out.cars)
         if (!c.open.empty() && std::none_of(out.chapters.begin(), out.chapters.end(), [&](const ModEventChapter& ch) { return ch.id == c.open; })) c.open.clear();

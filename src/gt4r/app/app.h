@@ -429,10 +429,13 @@ std::unique_ptr<Screen> make_hub_screen(bool developer = false); // developer: i
 std::unique_ptr<Screen> make_quick_race_screen(App& app);
 // Quick race with one mod events list alone (its file, events/<name>.ini): a front page's (app/screen_mod_front.cpp);
 // `music` (a host path, "" none) loops on its pages, again after each race.
-std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list, const std::string& music = {});
+std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list, const std::string& music = {}, bool garage = false);
 // A mod events list's front page (title_menu = yes): its picture and music, then the list (make_mod_list_screen). `on_leave`
 // runs as it closes (the title's music back).
 std::unique_ptr<Screen> make_mod_front_screen(App& app, const std::string& list, std::function<void()> on_leave);
+// A mod events list's home page ([home]): its picture, items and help text; an item opens the list's chapters or garage
+// (make_mod_list_screen, with `music`, a host path) or goes back.
+std::unique_ptr<Screen> make_mod_home_screen(App& app, const std::string& list, const std::string& music);
 // --sweep: the races of a list run one after another in this window, a picture of each
 // (screen_sweep.cpp).
 std::unique_ptr<Screen> make_sweep_screen(const std::string& list, const std::string& out);

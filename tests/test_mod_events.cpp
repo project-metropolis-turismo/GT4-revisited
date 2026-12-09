@@ -197,6 +197,15 @@ TEST(mod_events_front_page) {
     if (!l) return;
     CHECK(l->title_menu && l->front_picture == "front/title.png" && l->front_music == "front/menu.wav" && l->menu_music == "front/list.wav");
     CHECK(l->front_text == "PRESS START BUTTON" && l->front_font == "front/font.ini" && l->front_text_y == 378);
+    const std::optional<db::ModEventList> h = db::parse_mod_events(
+        "[home]\npicture = front/home.png\ndim = 0.65\nitem_scale = 0.7\nitem_y = 201\n"
+        "[home_item]\nlabel = STREET RACING\nopens = events\nhelp = The career.\n"
+        "[home_item]\nlabel = NOWHERE\nopens = moon\n"
+        "[home_item]\nlabel = QUIT\nopens = back\n[event]\ncourse = msr_a\n",
+        "events/h.ini", &warnings);
+    CHECK(h && h->home && h->home->items.size() == 2 && h->home->dim > 0.64f && h->home->item_y == 201);
+    if (h && h->home) CHECK(h->home->items[0].opens == "events" && h->home->items[1].label == "QUIT");
+    warnings.clear();
     const std::optional<db::ModEventList> m = db::parse_mod_events("[events]\ntitle_menu = maybe\n[event]\ncourse = msr_a\n", "events/x.ini", &warnings);
     CHECK(m && !m->title_menu && warnings.size() == 1);
 }

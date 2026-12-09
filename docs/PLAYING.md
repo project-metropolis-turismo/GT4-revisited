@@ -317,6 +317,34 @@ files, its letters white on clear), `height` (pixels) and optionally `scale` (th
 `[glyphs]` with one line per character, its code `= x, y, width` (its place in the picture); the line is centred, each
 letter a pixel apart, the space a gap of its width.
 
+A list with a `[home]` gets a **home page** between its front page and its events: Start on the front page opens it.
+
+```
+[home]
+picture = front/home.png   ; its picture (640 x 480), darkened by dim (0 .. 1)
+dim = 0.65
+title = Home               ; optional: a tab at the top left
+item_font = front/font.ini ; the items' picture font, at item_scale (default the font's own)
+item_scale = 0.7
+item_x = 330               ; the first item's left and top on the 640 x 480 page, item_step between items
+item_y = 201
+item_step = 25
+help_font = front/help.ini ; the help text's font: centred on help_x, from help_y, lines within help_width
+help_x = 167
+help_y = 150
+help_width = 300
+
+[home_item]                ; one per item, top to bottom
+label = STREET RACING
+opens = events             ; events (the list's chapters), garage (its garage alone) or back (the front page)
+help_title = Street Racing ; optional: the help text's first line, in yellow
+help = The career: ...     ; the help text, wrapped
+```
+
+Up and Down move between the items (the one under the cursor white, with a larger red echo of its label drifting
+behind it), Cross or Start opens it, Triangle goes back to the front page. The list's `menu_music` plays on the home
+page and the pages it opens.
+
 A list with a `[garage]`: its *Garage* page lists the car challenges. A challenge is a free run on its course in its car,
 with as many laps as it takes: the first lap at or under the time ends the run at the line (the computer drives on, the
 results show), and the car goes into the garage. When the garage is full, the challenge's page asks which car the new

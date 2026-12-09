@@ -183,7 +183,8 @@ struct CustomRace {
 class QuickRaceScreen : public Screen {
 public:
     // `only_list`: a mod events list's file (a front page's): its garage and chapters alone, under the list's title.
-    explicit QuickRaceScreen(App& app, std::string only_list = {}, std::string music = {}) : app_(app), music_(std::move(music)) {
+    // `garage`: open on the list's garage alone (Triangle there closes the screen).
+    explicit QuickRaceScreen(App& app, std::string only_list = {}, std::string music = {}, bool garage = false) : app_(app), music_(std::move(music)) {
         db::SpecDb* sdb = app.db();
         if (!sdb || !app.vfs()) throw FormatError("This disc's events are not read yet.");
         prologue_ = sdb->prologue();
@@ -209,6 +210,13 @@ public:
         pages_.push_back({Page::Top});
         for (const ModList& l : mod_lists_)
             if (!only_list.empty() && l.file == only_list) only_group_ = "Mods' events: " + l.title, only_title_ = l.title;
+        if (garage && !only_group_.empty())
+            for (size_t i = 0; i < categories_.size(); ++i)
+                if (categories_[i].group == only_group_ && categories_[i].title == "Garage") {
+                    pages_.clear();
+                    pages_.push_back({Page::List, i, {}});
+                    break;
+                }
         script_from_env();
     }
 
@@ -1523,8 +1531,8 @@ private:
 } // namespace
 
 std::unique_ptr<Screen> make_quick_race_screen(App& app) { return std::make_unique<QuickRaceScreen>(app); }
-std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list, const std::string& music) {
-    return std::make_unique<QuickRaceScreen>(app, list, music);
+std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list, const std::string& music, bool garage) {
+    return std::make_unique<QuickRaceScreen>(app, list, music, garage);
 }
 
 } // namespace gt4r

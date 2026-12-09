@@ -16,6 +16,18 @@
 //                                   ; [glyphs] code = x, y, width)
 //   front_text_y = 380              ; optional: the line's top on the 640 x 480 page (default 380)
 //
+//   [home]                          ; optional: a home page, opened by Start on the front page (app/screen_mod_home.cpp)
+//   picture = front/home.png        ; its picture (640 x 480), darkened by `dim` (0 .. 1, default 0)
+//   title = Home                    ; optional: the tab at its top left
+//   item_font = front/font.ini      ; the items' picture font, drawn at item_scale (default the font's own)
+//   item_x = 330, item_y = 200      ; (each its own line) the first item's left and top; item_step between them
+//   help_font = front/help.ini      ; the help text's font, centred on help_x, from help_y, lines within help_width
+//   [home_item]                     ; one per item, in order
+//   label = STREET RACING
+//   opens = events                  ; events (the list's chapters), garage (its garage), back (the front page)
+//   help_title = Street Racing      ; optional: the help text's first line, yellow
+//   help = Race the career's ...    ; the help text, wrapped
+//
 //   [garage]                        ; optional: the player races the list's events in the cars of its garage
 //   slots = 3                       ; how many cars it holds
 //
@@ -99,6 +111,16 @@ struct ModEventList {
     std::string menu_music;                 // the list's pages', opened from the front page ("": the front page's goes on)
     std::string front_text, front_font;     // the front page's line and its font ("": none, the app's letters)
     int front_text_y = 380;
+    struct HomeItem {
+        std::string label, opens, help_title, help;
+    };
+    struct Home {
+        std::string picture, title, item_font, help_font;
+        float dim = 0, item_scale = 0; // (item_scale 0: the font's own)
+        int item_x = 330, item_y = 200, item_step = 25, help_x = 167, help_y = 150, help_width = 260;
+        std::vector<HomeItem> items;
+    };
+    std::optional<Home> home; // [home] and its [home_item]s
     int garage_slots = 0; // 0: no garage (the player picks any car)
     std::vector<ModCarChallenge> cars;
     std::vector<ModEventChapter> chapters;

@@ -1,9 +1,11 @@
 // Ours: a mod events list's front page (title_menu = yes, formats/db/mod_events.h), opened from its entry on the title menu
 // (app/title_entry.h): the list's picture (front_picture) brightened in from black over half a second, its music
-// (front_music) looping; Cross or Start opens the list (make_mod_list_screen) with its own music (menu_music) if any, Triangle darkens out and goes back to the
+// (front_music) looping; Cross or Start opens its home page (make_mod_home_screen) or else the list (make_mod_list_screen),
+// with its own music (menu_music) if any; Triangle darkens out and goes back to the
 // title. Without a picture the list's title shows on black; without music it is silent.
 
 #include "gt4r/app/app.h"
+#include "gt4r/app/picture_font.h"
 
 #include "audio/audio_engine.h"
 #include "base/log.h"
@@ -46,16 +48,15 @@ public:
         for (const db::ModEventList& l : lists)
             if (l.file == list_) {
                 title_ = l.title, picture_path_ = l.front_picture, music_ = host_path(*vfs, l.front_music), menu_music_ = host_path(*vfs, l.menu_music);
-                text_ = l.front_text, text_y_ = float(l.front_text_y), font_path = l.front_font;
+                text_ = l.front_text, text_y_ = float(l.front_text_y), font_path = l.front_font, home_ = l.home.has_value();
             }
-        if (!picture_path_.empty()) picture_ = load_png(*vfs, picture_path_, SDL_SCALEMODE_LINEAR);
-        if (!font_path.empty()) load_font(*vfs, font_path);
+        if (!picture_path_.empty()) picture_ = load_mod_png(app.renderer(), *vfs, picture_path_, SDL_SCALEMODE_LINEAR);
+        if (!font_path.empty()) font_.load(app.renderer(), *vfs, font_path);
         start_music();
         LOG_INFO("Front page of %s: picture %s, music %s", list_.c_str(), picture_ ? picture_path_.c_str() : "none", music_.empty() ? "none" : music_.c_str());
     }
     ~ModFrontScreen() override {
         if (picture_) SDL_DestroyTexture(picture_);
-        if (font_.picture) SDL_DestroyTexture(font_.picture);
     }
 
     bool follows_aspect() const override { return true; }
@@ -80,7 +81,7 @@ public:
         if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
             if (!menu_music_.empty()) app.audio().stop_music(); // (the list starts its own)
             listed_ = true;
-            app.push(make_mod_list_screen(app, list_, menu_music_));
+            app.push(home_ ? make_mod_home_screen(app, list_, menu_music_) : make_mod_list_screen(app, list_, menu_music_));
         } else if (app.menu().pressed(PadButton::Triangle)) {
             leaving_ = true;
         }
@@ -103,95 +104,12 @@ public:
         if (!text_.empty() && in_ >= kFadeIn) {
             const float pulse = 0.6f + 0.4f * std::cos(clock_ * 2 * 3.14159265f / 1.5f);
             const float a = std::clamp(pulse * level, 0.0f, 1.0f);
-            if (font_.picture) draw_line(x, scale, a);
+            if (font_.ok()) font_.draw(app_.renderer(), text_, x + (640 * scale - font_.width(text_, scale)) / 2, text_y_ * scale, scale, {1, 1, 1, a});
             else ui.text(x + (640 * scale - ui.text_width(text_)) / 2, text_y_ * scale, text_, Color{255, 255, 255, u8(a * 255)});
         }
     }
 
 private:
-    // A picture font (front_font): its picture and each character's place, all its height.
-    struct Font {
-        SDL_Texture* picture = nullptr;
-        float height = 0, scale = 1; // (scale: drawn at that size)
-        std::map<int, SDL_FRect> glyphs;
-    };
-
-    SDL_Texture* load_png(gt3r::Vfs& vfs, const std::string& path, SDL_ScaleMode mode) {
-        try {
-            const std::optional<Bytes> f = vfs.read(path);
-            if (!f) throw FormatError("not in the mod's files");
-            const gt3r::PngImage png = gt3r::decode_png(*f, 4096);
-            SDL_Texture* t = SDL_CreateTexture(app_.renderer(), SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(png.width), int(png.height));
-            if (t) {
-                SDL_UpdateTexture(t, nullptr, png.rgba.data(), int(png.width * 4));
-                SDL_SetTextureScaleMode(t, mode);
-                SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
-            }
-            return t;
-        } catch (const std::exception& e) {
-            LOG_WARN("Front page of %s: %s: %s", list_.c_str(), path.c_str(), e.what());
-            return nullptr;
-        }
-    }
-
-    // [font] picture = <path in the mod's files>, height = <pixels>, scale = <size drawn, default 1>; [glyphs] <character
-    // code> = x, y, width. The space is a gap of its glyph's width, not drawn.
-    void load_font(gt3r::Vfs& vfs, const std::string& path) {
-        const std::optional<Bytes> f = vfs.read(path);
-        if (!f) return LOG_WARN("Front page of %s: the font %s is not in the mod's files", list_.c_str(), path.c_str());
-        std::string section, picture;
-        const std::string text(f->begin(), f->end());
-        size_t at = 0;
-        while (at < text.size()) {
-            size_t end = text.find('\n', at);
-            if (end == std::string::npos) end = text.size();
-            std::string line = text.substr(at, end - at);
-            at = end + 1;
-            if (const size_t c = line.find(';'); c != std::string::npos) line.resize(c);
-            while (!line.empty() && std::isspace(u8(line.back()))) line.pop_back();
-            while (!line.empty() && std::isspace(u8(line.front()))) line.erase(0, 1);
-            if (line.empty()) continue;
-            if (line.front() == '[') {
-                section = line;
-                continue;
-            }
-            const size_t eq = line.find('=');
-            if (eq == std::string::npos) continue;
-            std::string key = line.substr(0, eq), value = line.substr(eq + 1);
-            while (!key.empty() && std::isspace(u8(key.back()))) key.pop_back();
-            while (!value.empty() && std::isspace(u8(value.front()))) value.erase(0, 1);
-            if (section == "[font]" && key == "picture") picture = value;
-            else if (section == "[font]" && key == "height") font_.height = float(std::atof(value.c_str()));
-            else if (section == "[font]" && key == "scale") font_.scale = std::clamp(float(std::atof(value.c_str())), 0.1f, 8.0f);
-            else if (section == "[glyphs]") {
-                int gx = 0, gy = 0, gw = 0;
-                if (std::sscanf(value.c_str(), "%d , %d , %d", &gx, &gy, &gw) == 3) font_.glyphs[std::atoi(key.c_str())] = SDL_FRect{float(gx), float(gy), float(gw), 0};
-            }
-        }
-        if (picture.empty() || font_.height <= 0 || font_.glyphs.empty())
-            return LOG_WARN("Front page of %s: the font %s has no picture, height or glyphs", list_.c_str(), path.c_str());
-        for (auto& [code, r] : font_.glyphs) r.h = font_.height;
-        font_.picture = load_png(vfs, picture, SDL_SCALEMODE_LINEAR);
-    }
-
-    // The line in the picture font, centred on the 640 x 480 page, its letters a pixel apart (at the font's size).
-    void draw_line(float x, float scale, float alpha) {
-        const float s = scale * font_.scale;
-        float width = 0;
-        for (const unsigned char ch : text_)
-            if (const auto it = font_.glyphs.find(ch); it != font_.glyphs.end()) width += it->second.w + 1;
-        float at = x + (640 * scale - width * s) / 2;
-        SDL_SetTextureAlphaModFloat(font_.picture, alpha);
-        for (const unsigned char ch : text_) {
-            const auto it = font_.glyphs.find(ch);
-            if (it == font_.glyphs.end()) continue;
-            const SDL_FRect& src = it->second;
-            const SDL_FRect dst{at, text_y_ * scale, src.w * s, src.h * s};
-            if (ch != ' ') SDL_RenderTexture(app_.renderer(), font_.picture, &src, &dst);
-            at += (src.w + 1) * s;
-        }
-    }
-
     // A file of the mod's files as a path on the host (the engine's file player reads the host's), "" when no active mod has it.
     static std::string host_path(gt3r::Vfs& vfs, const std::string& path) {
         if (path.empty()) return {};
@@ -212,9 +130,9 @@ private:
     SDL_Texture* picture_ = nullptr;
     std::string text_;
     float text_y_ = 380;
-    Font font_;
+    PictureFont font_;
     float in_ = 0, out_ = 0, clock_ = 0;
-    bool leaving_ = false, listed_ = false;
+    bool leaving_ = false, listed_ = false, home_ = false;
 };
 
 } // namespace
