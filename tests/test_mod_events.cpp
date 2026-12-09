@@ -201,12 +201,23 @@ TEST(mod_events_front_page) {
     CHECK(l->front_text_lead > 0.24f && l->front_text_lead < 0.26f && l->front_text_after > 0.74f && l->front_text_after < 0.76f);
     const std::optional<db::ModEventList> h = db::parse_mod_events(
         "[home]\npicture = front/home.png\ndim = 0.65\nitem_scale = 0.7\nitem_y = 201\n"
+        "item_color = 192, 192, 192\nitem_shadow = 2, 2, 0.85\ncursor_stretch = 2, 13, -3, 8\n"
+        "cursor_backing = 0, 0, 0, 0.36\ncursor_layer = 128, 0, 0, 0.8, -60, 59, -25, 24\n"
+        "cursor_layer = item, 0.1, -100, 99, -75, 74\ncursor_layer = 1, 2, 3\ncursor_stretch = 5, 1, 0, 0\n"
         "[home_item]\nlabel = STREET RACING\nopens = events\nhelp = The career.\n"
         "[home_item]\nlabel = NOWHERE\nopens = moon\n"
         "[home_item]\nlabel = QUIT\nopens = back\n[event]\ncourse = msr_a\n",
         "events/h.ini", &warnings);
     CHECK(h && h->home && h->home->items.size() == 2 && h->home->dim > 0.64f && h->home->item_y == 201);
     if (h && h->home) CHECK(h->home->items[0].opens == "events" && h->home->items[1].label == "QUIT");
+    if (h && h->home) {
+        const db::ModEventList::Home& m = *h->home;
+        CHECK(m.item_color && m.item_color->r > 0.75f && m.item_color->r < 0.76f && m.shadow_x == 2 && m.shadow_a > 0.84f);
+        CHECK(m.stretch.w_lo == 2 && m.stretch.w_hi == 13 && m.stretch.h_lo == -3 && m.stretch.h_hi == 8);
+        CHECK(m.backing && m.backing->a > 0.35f && m.backing->r == 0);
+        CHECK(m.layers.size() == 2 && m.layers[0].r > 0.5f && m.layers[0].w_lo == -60 && m.layers[0].h_hi == 24);
+        if (m.layers.size() == 2) CHECK(m.layers[1].item_color && m.layers[1].a > 0.09f && m.layers[1].w_hi == 99 && m.layers[1].h_lo == -75);
+    }
     warnings.clear();
     const std::optional<db::ModEventList> m = db::parse_mod_events("[events]\ntitle_menu = maybe\n[event]\ncourse = msr_a\n", "events/x.ini", &warnings);
     CHECK(m && !m->title_menu && warnings.size() == 1);

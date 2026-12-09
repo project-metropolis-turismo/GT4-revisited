@@ -336,9 +336,15 @@ help_font = front/help.ini ; the help text's font: centred on help_x, from help_
 help_x = 167
 help_y = 150
 help_width = 300
-item_shake = 0.035         ; optional: the item under the cursor shaken in size about its centre, that much either way,
-                           ; a new size each 1/30 s (default 0: still)
-echo_shake = 36            ; optional: its red echo thrown up to that many pixels right each 1/30 s (default: a drift)
+item_color = 192, 192, 192 ; optional: the items' colour, 0 .. 255 (default: white under the cursor, grey else)
+item_shadow = 2, 2, 0.85   ; optional: a black copy of each item that many pixels right and down, that opaque
+cursor_rate = 30           ; optional: the item under the cursor drawn anew that many times a second (default 30)
+cursor_stretch = 2, 13, -3, 8   ; optional: it stretched about its centre each time: wider by between the first two
+                                ; pixels, taller by between the last two (default: still)
+cursor_backing = 0, 0, 0, 0.36  ; optional: a copy in that colour and opacity just behind it, as stretched, shadowed
+cursor_layer = 128, 0, 0, 0.8, -60, 59, -25, 24 ; optional, any number (16 at most): copies behind it, the first the
+cursor_layer = 255, 64, 0, 0.5, -50, 49, -20, 19 ; farthest, in a colour (or `item`, the items') and opacity, each
+cursor_layer = item, 0.1, -100, 99, -75, 74      ; stretched by its own sizes picked each time, as cursor_stretch
 
 [home_item]                ; one per item, top to bottom
 label = STREET RACING

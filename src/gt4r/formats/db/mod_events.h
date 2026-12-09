@@ -26,10 +26,16 @@
 //   item_font = front/font.ini      ; the items' picture font, drawn at item_scale (default the font's own)
 //   item_x = 330, item_y = 200      ; (each its own line) the first item's left and top; item_step between them
 //   help_font = front/help.ini      ; the help text's font, centred on help_x, from help_y, lines within help_width
-//   item_shake = 0.035              ; optional: the item under the cursor shaken in size about its centre, that much
-//                                   ; either way, a new size each 1/30 s (default 0: still)
-//   echo_shake = 36                 ; optional: its red echo thrown that many pixels right at random each 1/30 s
-//                                   ; (default 0: a slow drift)
+//   item_color = 192, 192, 192      ; optional: the items' colour, 0 .. 255 (default: white under the cursor, grey else)
+//   item_shadow = 2, 2, 0.85        ; optional: a black copy of each item that many pixels right and down, that opaque
+//   cursor_rate = 30                ; optional: the item under the cursor drawn anew that many times a second (default 30)
+//   cursor_stretch = 2, 13, -3, 8   ; optional: the item under the cursor stretched about its centre each time, wider by
+//                                   ; between the first two (pixels), taller by between the last two (default 0: still)
+//   cursor_backing = 0, 0, 0, 0.36  ; optional: a copy of it in that colour and opacity just behind it, as stretched,
+//                                   ; with the shadow
+//   cursor_layer = 128, 0, 0, 0.8, -60, 59, -25, 24 ; optional, any number: copies of it behind it, the first the
+//                                   ; farthest, each its own colour (or `item`, the items') and opacity, stretched about
+//                                   ; its centre each time by its own sizes, picked between (width) and (height) as above
 //   [home_item]                     ; one per item, in order
 //   label = STREET RACING
 //   opens = events                  ; events (the list's chapters), garage (its garage), back (the front page)
@@ -124,10 +130,20 @@ struct ModEventList {
     struct HomeItem {
         std::string label, opens, help_title, help;
     };
+    // A copy of the item under the cursor ([home] cursor_layer, cursor_backing).
+    struct HomeLayer {
+        float r = 0, g = 0, b = 0, a = 1; // 0 .. 1
+        bool item_color = false;          // the items' colour instead
+        int w_lo = 0, w_hi = 0, h_lo = 0, h_hi = 0;
+    };
     struct Home {
         std::string picture, title, item_font, help_font;
         float dim = 0, item_scale = 0; // (item_scale 0: the font's own)
-        float item_shake = 0, echo_shake = 0;
+        std::optional<HomeLayer> item_color; // (none: white under the cursor, grey else)
+        float shadow_x = 0, shadow_y = 0, shadow_a = 0, cursor_rate = 30;
+        HomeLayer stretch;                    // the item's own stretch (its colour unused)
+        std::optional<HomeLayer> backing;     // just behind it, as stretched
+        std::vector<HomeLayer> layers;        // behind it, the first the farthest
         int item_x = 330, item_y = 200, item_step = 25, help_x = 167, help_y = 150, help_width = 260;
         std::vector<HomeItem> items;
     };

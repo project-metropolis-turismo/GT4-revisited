@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
@@ -229,6 +230,18 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 if (!k || *k < lo || *k > hi) warn(n, key + " = " + v + ": " + std::to_string(lo) + " .. " + std::to_string(hi));
                 else to = *k;
             };
+            // A colour read in 0 .. 255, kept in 0 .. 1.
+            const auto rgb = [](ModEventList::HomeLayer& c) {
+                for (float* f : {&c.r, &c.g, &c.b}) {
+                    if (*f < 0 || *f > 255) return false;
+                    *f /= 255;
+                }
+                return true;
+            };
+            const auto sizes = [](const ModEventList::HomeLayer& c) {
+                return c.w_lo <= c.w_hi && c.h_lo <= c.h_hi && std::abs(c.w_lo) <= 640 && std::abs(c.w_hi) <= 640 &&
+                       std::abs(c.h_lo) <= 480 && std::abs(c.h_hi) <= 480;
+            };
             const auto fraction = [&](float& to, float lo, float hi) {
                 char* end = nullptr;
                 const float f = std::strtof(v.c_str(), &end);
@@ -241,8 +254,38 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             else if (key == "help_font") h.help_font = v;
             else if (key == "dim") fraction(h.dim, 0, 1);
             else if (key == "item_scale") fraction(h.item_scale, 0.1f, 8);
-            else if (key == "item_shake") fraction(h.item_shake, 0, 0.5f);
-            else if (key == "echo_shake") fraction(h.echo_shake, 0, 320);
+            else if (key == "item_color") {
+                ModEventList::HomeLayer c;
+                if (std::sscanf(v.c_str(), "%f , %f , %f", &c.r, &c.g, &c.b) != 3 || !rgb(c))
+                    warn(n, "item_color = " + v + ": red, green, blue (0 .. 255)");
+                else h.item_color = c;
+            } else if (key == "item_shadow") {
+                float x = 0, y = 0, a = 0;
+                if (std::sscanf(v.c_str(), "%f , %f , %f", &x, &y, &a) != 3 || std::fabs(x) > 64 || std::fabs(y) > 64 || a < 0 || a > 1)
+                    warn(n, "item_shadow = " + v + ": pixels right, pixels down, opacity (0 .. 1)");
+                else h.shadow_x = x, h.shadow_y = y, h.shadow_a = a;
+            } else if (key == "cursor_rate") fraction(h.cursor_rate, 1, 240);
+            else if (key == "cursor_stretch") {
+                ModEventList::HomeLayer s;
+                if (std::sscanf(v.c_str(), "%d , %d , %d , %d", &s.w_lo, &s.w_hi, &s.h_lo, &s.h_hi) != 4 || !sizes(s))
+                    warn(n, "cursor_stretch = " + v + ": least and most wider, least and most taller (pixels)");
+                else h.stretch = s;
+            } else if (key == "cursor_backing") {
+                ModEventList::HomeLayer c;
+                if (std::sscanf(v.c_str(), "%f , %f , %f , %f", &c.r, &c.g, &c.b, &c.a) != 4 || !rgb(c) || c.a < 0 || c.a > 1)
+                    warn(n, "cursor_backing = " + v + ": red, green, blue (0 .. 255), opacity (0 .. 1)");
+                else h.backing = c;
+            } else if (key == "cursor_layer") {
+                ModEventList::HomeLayer c;
+                const bool item = to_lower(v).rfind("item", 0) == 0;
+                const int got = item ? std::sscanf(v.c_str() + 4, " , %f , %d , %d , %d , %d", &c.a, &c.w_lo, &c.w_hi, &c.h_lo, &c.h_hi)
+                                     : std::sscanf(v.c_str(), "%f , %f , %f , %f , %d , %d , %d , %d", &c.r, &c.g, &c.b, &c.a, &c.w_lo, &c.w_hi, &c.h_lo, &c.h_hi);
+                c.item_color = item;
+                if (got != (item ? 5 : 8) || (!item && !rgb(c)) || c.a < 0 || c.a > 1 || !sizes(c) || h.layers.size() >= 16)
+                    warn(n, "cursor_layer = " + v + ": red, green, blue (0 .. 255) or item, opacity (0 .. 1), least and most wider, "
+                            "least and most taller (pixels); 16 at most");
+                else h.layers.push_back(c);
+            }
             else if (key == "item_x") whole(h.item_x, -640, 1280);
             else if (key == "item_y") whole(h.item_y, -480, 960);
             else if (key == "item_step") whole(h.item_step, 1, 480);

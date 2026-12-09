@@ -104,17 +104,18 @@ public:
         return w * px * scale_;
     }
 
-    // A line from (x, y) on the screen; `px` the page's pixels to the screen's, `mul` a size on top of the font's.
-    void draw(SDL_Renderer* r, const std::string& s, float x, float y, float px, SDL_FColor color, float mul = 1) const {
+    // A line from (x, y) on the screen; `px` the page's pixels to the screen's, `mul` a size on top of the font's
+    // (`mul_y` its height's instead, if above 0).
+    void draw(SDL_Renderer* r, const std::string& s, float x, float y, float px, SDL_FColor color, float mul = 1, float mul_y = 0) const {
         if (!picture_) return;
-        const float k = px * scale_ * mul;
+        const float k = px * scale_ * mul, ky = mul_y > 0 ? px * scale_ * mul_y : k;
         SDL_SetTextureColorModFloat(picture_, color.r, color.g, color.b);
         SDL_SetTextureAlphaModFloat(picture_, color.a);
         for (const unsigned char ch : s) {
             const auto it = glyphs_.find(ch);
             if (it == glyphs_.end()) continue;
             const SDL_FRect& src = it->second;
-            const SDL_FRect dst{x, y, src.w * k, src.h * k};
+            const SDL_FRect dst{x, y, src.w * k, src.h * ky};
             if (ch != ' ') SDL_RenderTexture(r, picture_, &src, &dst);
             x += (src.w + 1) * k;
         }

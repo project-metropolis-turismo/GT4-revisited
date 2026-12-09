@@ -1,8 +1,11 @@
 // Ours: a mod events list's home page ([home], formats/db/mod_events.h), opened by Start on its front page
 // (app/screen_mod_front.cpp). Its picture (darkened by `dim`) brightened in, a tab with its title at the top left, its
 // items one under another in their picture font, and beside them the help text of the item the cursor is on (a yellow
-// first line, then the text wrapped and centred). The item under the cursor is white, shaken in size if item_shake says
-// so, with a larger red echo of its label behind it, drifting or thrown about (echo_shake); the others grey. Up and Down move, Cross opens (the list's chapters, its garage, or back),
+// first line, then the text wrapped and centred). The items in item_color (else white under the cursor, grey else),
+// each with its shadow (item_shadow). The one under the cursor drawn anew cursor_rate times a second: stretched about its
+// centre by sizes picked at random each time (cursor_stretch), a backing just behind it as stretched (cursor_backing),
+// and behind those its layers (cursor_layer), each stretched by its own random sizes. Up and Down move, Cross opens (the
+// list's chapters, its garage, or back),
 // Triangle goes back to the front page. The list's music (menu_music) plays here and on the pages it opens.
 
 #include "gt4r/app/app.h"
@@ -91,24 +94,48 @@ public:
             ui.fill(x0 + 14 * px, 46 * px + h - 2 * px, w, 2 * px, Color{110, 110, 118, u8(220 * level)});
             help_font_.draw(r, home_.title, x0 + 28 * px, 49 * px, px, {0.92f, 0.92f, 0.92f, level});
         }
-        // The items, the one under the cursor echoed in red behind it.
+        // The items; the one under the cursor stretched, backed and layered.
         if (items_font_.ok())
             for (size_t i = 0; i < home_.items.size(); ++i) {
                 const std::string& label = home_.items[i].label;
                 const float x = x0 + float(home_.item_x) * px, y = float(home_.item_y + int(i) * home_.item_step) * px;
-                // (a new draw of the shakes each 1/30 s)
-                const u32 tick = u32(clock_ * 30);
-                if (int(i) == cursor_) {
-                    const float big = 1.35f;
-                    const float drift = (home_.echo_shake > 0 ? 4 + home_.echo_shake * noise(tick, 1) : 14 + 10 * std::sin(clock_ * 1.3f)) * px;
-                    const float yb = y - (items_font_.height() * (big - 1) / 2) * px;
-                    items_font_.draw(r, label, x + drift, yb, px, {0.75f, 0.05f, 0.05f, 0.55f * level}, big);
-                }
-                const float g = int(i) == cursor_ ? 1.0f : 0.78f;
-                // The item under the cursor shaken in size about its centre.
-                const float k = int(i) == cursor_ && home_.item_shake > 0 ? 1 + home_.item_shake * (2 * noise(tick, 2) - 1) : 1;
                 const float w = items_font_.width(label, px), h = items_font_.height() * px;
-                items_font_.draw(r, label, x + w * (1 - k) / 2, y + h * (1 - k) / 2, px, {g, g, g, level}, k);
+                const bool under = int(i) == cursor_;
+                const float g = under ? 1.0f : 0.78f;
+                const db::ModEventList::HomeLayer* ic = home_.item_color ? &*home_.item_color : nullptr;
+                const SDL_FColor item{ic ? ic->r : g, ic ? ic->g : g, ic ? ic->b : g, level};
+                // A copy wider by dw and taller by dh (page pixels) about the label's centre, with the shadow if asked.
+                const auto copy = [&](float dw, float dh, SDL_FColor c, bool shadow) {
+                    if (w <= 0 || h <= 0) return;
+                    const float kx = (w + dw * px) / w, ky = (h + dh * px) / h;
+                    if (kx <= 0 || ky <= 0) return;
+                    const float left = x - dw * px / 2, top = y - dh * px / 2;
+                    if (shadow && home_.shadow_a > 0)
+                        items_font_.draw(r, label, left + home_.shadow_x * px, top + home_.shadow_y * px, px,
+                                         {0, 0, 0, home_.shadow_a * level}, kx, ky);
+                    items_font_.draw(r, label, left, top, px, c, kx, ky);
+                };
+                if (!under) {
+                    copy(0, 0, item, true);
+                    continue;
+                }
+                // Sizes picked anew each 1/cursor_rate s, each from its own stream.
+                const u32 tick = u32(clock_ * home_.cursor_rate);
+                u32 stream = 0;
+                const auto pick = [&](int lo, int hi) {
+                    return float(lo + std::min(hi - lo, int(noise(tick, ++stream) * float(hi - lo + 1))));
+                };
+                const db::ModEventList::HomeLayer& st = home_.stretch;
+                const float sw = pick(st.w_lo, st.w_hi), sh = pick(st.h_lo, st.h_hi);
+                if (home_.backing) {
+                    const db::ModEventList::HomeLayer& b = *home_.backing;
+                    copy(sw, sh, {b.r, b.g, b.b, b.a * level}, true);
+                }
+                for (const db::ModEventList::HomeLayer& l : home_.layers) {
+                    const float dw = pick(l.w_lo, l.w_hi), dh = pick(l.h_lo, l.h_hi);
+                    copy(dw, dh, l.item_color ? SDL_FColor{item.r, item.g, item.b, l.a * level} : SDL_FColor{l.r, l.g, l.b, l.a * level}, false);
+                }
+                copy(sw, sh, item, true);
             }
         // The help text of the item under the cursor.
         if (help_font_.ok() && cursor_ < int(home_.items.size())) {
