@@ -259,7 +259,9 @@ front_picture = front/title.png ; optional: its front page's picture, a PNG in t
 front_music = front/menu.wav    ; optional: its music, a WAV, FLAC, Ogg or MP3 in the mod's files
 menu_music = front/list.wav     ; optional: the music of the list's pages opened from the front page
 front_text = PRESS START        ; optional: a line on the front page, pulsing
-front_text_blink = 1.33, 0.67   ; optional: shown and hidden that many seconds in turn instead
+front_text_blink = 1.33, 0.67, 0.25 ; optional: shown and hidden that many seconds in turn instead, the cycle that
+                                    ; far in as the page opens
+front_text_after = 0.75         ; optional: not before that many seconds after the page opens (default: once it is in)
 front_font = front/font.ini     ; optional: its picture font (below; without one, the app's letters)
 front_text_y = 380              ; optional: the line's top on the 640 x 480 page
 

@@ -205,10 +205,16 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             else if (key == "front_text") out.front_text = v;
             else if (key == "front_font") out.front_font = v;
             else if (key == "front_text_blink") {
-                float on = 0, off = 0;
-                if (std::sscanf(v.c_str(), "%f , %f", &on, &off) != 2 || on <= 0 || off <= 0 || on > 60 || off > 60)
-                    warn(n, "front_text_blink = " + v + ": seconds shown, seconds hidden");
-                else out.front_text_on = on, out.front_text_off = off;
+                float on = 0, off = 0, lead = 0;
+                const int got = std::sscanf(v.c_str(), "%f , %f , %f", &on, &off, &lead);
+                if (got < 2 || on <= 0 || off <= 0 || on > 60 || off > 60 || lead < 0 || lead > 60)
+                    warn(n, "front_text_blink = " + v + ": seconds shown, seconds hidden[, seconds into the cycle]");
+                else out.front_text_on = on, out.front_text_off = off, out.front_text_lead = lead;
+            } else if (key == "front_text_after") {
+                char* end = nullptr;
+                const float f = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || f < 0 || f > 60) warn(n, "front_text_after = " + v + ": seconds");
+                else out.front_text_after = f;
             } else if (key == "front_text_y") {
                 const std::optional<int> y = number(v);
                 if (!y || *y < 0 || *y > 480) warn(n, "front_text_y = " + v + ": 0 .. 480");

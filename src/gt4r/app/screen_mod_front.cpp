@@ -49,7 +49,8 @@ public:
             if (l.file == list_) {
                 title_ = l.title, picture_path_ = l.front_picture, music_ = host_path(*vfs, l.front_music), menu_music_ = host_path(*vfs, l.menu_music);
                 text_ = l.front_text, text_y_ = float(l.front_text_y), font_path = l.front_font, home_ = l.home.has_value();
-                blink_on_ = l.front_text_on, blink_off_ = l.front_text_off;
+                blink_on_ = l.front_text_on, blink_off_ = l.front_text_off, blink_lead_ = l.front_text_lead;
+                after_ = l.front_text_after < 0 ? kFadeIn : l.front_text_after;
             }
         if (!picture_path_.empty()) picture_ = load_mod_png(app.renderer(), *vfs, picture_path_, SDL_SCALEMODE_LINEAR);
         if (!font_path.empty()) font_.load(app.renderer(), *vfs, font_path);
@@ -78,7 +79,6 @@ public:
         }
         in_ = std::min(kFadeIn, in_ + float(dt));
         clock_ += float(dt);
-        if (in_ < kFadeIn) shown_at_ = clock_;
         if (in_ < kFadeIn * 0.5f) return; // (no keys while it is still dark)
         if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
             if (!menu_music_.empty()) app.audio().stop_music(); // (the list starts its own)
@@ -102,11 +102,10 @@ public:
             const u8 c = u8(level * 255);
             ui.text(x + 40, 200 * scale, title_.empty() ? list_ : title_, Color{c, c, c});
         }
-        // The line, once the page is in.
-        if (!text_.empty() && in_ >= kFadeIn) {
-            // A blink (shown, then hidden, from the moment the page is in) or a soft pulse.
-            const float shown = clock_ - shown_at_;
-            const float pulse = blink_on_ > 0 ? (std::fmod(shown, blink_on_ + blink_off_) < blink_on_ ? 1.0f : 0.0f)
+        // The line, from `after_` on.
+        if (!text_.empty() && clock_ >= after_) {
+            // A blink (its cycle running from the page's opening, `lead` into it) or a soft pulse.
+            const float pulse = blink_on_ > 0 ? (std::fmod(clock_ + blink_lead_, blink_on_ + blink_off_) < blink_on_ ? 1.0f : 0.0f)
                                                : 0.6f + 0.4f * std::cos(clock_ * 2 * 3.14159265f / 1.5f);
             const float a = std::clamp(pulse * level, 0.0f, 1.0f);
             if (font_.ok()) font_.draw(app_.renderer(), text_, x + (640 * scale - font_.width(text_, scale)) / 2, text_y_ * scale, scale, {1, 1, 1, a});
@@ -136,7 +135,7 @@ private:
     std::string text_;
     float text_y_ = 380;
     PictureFont font_;
-    float in_ = 0, out_ = 0, clock_ = 0, shown_at_ = 0, blink_on_ = 0, blink_off_ = 0;
+    float in_ = 0, out_ = 0, clock_ = 0, after_ = kFadeIn, blink_on_ = 0, blink_off_ = 0, blink_lead_ = 0;
     bool leaving_ = false, listed_ = false, home_ = false;
 };
 

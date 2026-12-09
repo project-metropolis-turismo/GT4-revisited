@@ -190,7 +190,7 @@ TEST(mod_events_front_page) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
         "[events]\ntitle = Street Racing\ntitle_menu = yes\nfront_picture = front/title.png\nfront_music = front/menu.wav\nmenu_music = front/list.wav\n"
-        "front_text = PRESS START BUTTON\nfront_font = front/font.ini\nfront_text_y = 378\nfront_text_blink = 1.33, 0.67\n"
+        "front_text = PRESS START BUTTON\nfront_font = front/font.ini\nfront_text_y = 378\nfront_text_blink = 1.33, 0.67, 0.25\nfront_text_after = 0.75\n"
         "[event]\ncourse = msr_a\n",
         "events/front.ini", &warnings);
     CHECK(l && warnings.empty());
@@ -198,6 +198,7 @@ TEST(mod_events_front_page) {
     CHECK(l->title_menu && l->front_picture == "front/title.png" && l->front_music == "front/menu.wav" && l->menu_music == "front/list.wav");
     CHECK(l->front_text == "PRESS START BUTTON" && l->front_font == "front/font.ini" && l->front_text_y == 378);
     CHECK(l->front_text_on > 1.32f && l->front_text_on < 1.34f && l->front_text_off > 0.66f && l->front_text_off < 0.68f);
+    CHECK(l->front_text_lead > 0.24f && l->front_text_lead < 0.26f && l->front_text_after > 0.74f && l->front_text_after < 0.76f);
     const std::optional<db::ModEventList> h = db::parse_mod_events(
         "[home]\npicture = front/home.png\ndim = 0.65\nitem_scale = 0.7\nitem_y = 201\n"
         "[home_item]\nlabel = STREET RACING\nopens = events\nhelp = The career.\n"

@@ -15,7 +15,10 @@
 //   front_font = front/font.ini     ; optional: a picture font for it (app/screen_mod_front.cpp: [font] picture, height;
 //                                   ; [glyphs] code = x, y, width)
 //   front_text_y = 380              ; optional: the line's top on the 640 x 480 page (default 380)
-//   front_text_blink = 1.33, 0.67   ; optional: shown and hidden that many seconds in turn (default: a soft pulse)
+//   front_text_blink = 1.33, 0.67, 0.25 ; optional: shown and hidden that many seconds in turn (default: a soft pulse),
+//                                   ; the cycle that far in (seconds) as the page opens
+//   front_text_after = 0.75         ; optional: the line not before that many seconds after the page opens (default:
+//                                   ; once the page has brightened in)
 //
 //   [home]                          ; optional: a home page, opened by Start on the front page (app/screen_mod_home.cpp)
 //   picture = front/home.png        ; its picture (640 x 480), darkened by `dim` (0 .. 1, default 0)
@@ -112,7 +115,8 @@ struct ModEventList {
     std::string menu_music;                 // the list's pages', opened from the front page ("": the front page's goes on)
     std::string front_text, front_font;     // the front page's line and its font ("": none, the app's letters)
     int front_text_y = 380;
-    float front_text_on = 0, front_text_off = 0; // front_text_blink (0: the soft pulse)
+    float front_text_on = 0, front_text_off = 0, front_text_lead = 0; // front_text_blink (on 0: the soft pulse)
+    float front_text_after = -1;                                       // (-1: once the page is in)
     struct HomeItem {
         std::string label, opens, help_title, help;
     };
