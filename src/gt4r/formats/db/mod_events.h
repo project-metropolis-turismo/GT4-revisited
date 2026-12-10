@@ -65,6 +65,28 @@
 //                                   ; much of the distance to its place, over that many seconds, slowing down
 //   help_car = ..., help_empty = ..., help_back = ... ; the help text by the cursor (help_car_title ... their first lines)
 //
+//   [kind]                          ; optional, any number: a kind of event's pictures on the chapters' pages
+//   id = hotlap                     ; the events' `kind`
+//   icon = front/kinds/hl.png       ; in a chapter's strip of events
+//   logo = front/kinds/hotlap.png   ; over the event in its box
+//
+//   [chapters_page]                 ; optional: the list's chapters as a page of their own (app/screen_mod_chapters.cpp),
+//                                   ; opened by a home item `opens = events`: each chapter's label (its [chapter] `label`,
+//                                   ; else its name) and over it its `rank` in gold, the one under the cursor at (x, y), the
+//                                   ; next ones `step` higher each; drawn as the home page draws
+//   title =, mark = front/mark.png  ; optional: the tab; a picture at (mark_x, mark_y) from each label, gold
+//   x = 101, y = 298, step = 120, rank_dx = 4, rank_dy = -18, mark_x = 30, mark_y = -34 ; (each its own line)
+//   help_title =, help =, help_locked = ; the help text on an open chapter, and on one not open yet
+//
+//   [chapter_page]                  ; optional: a chapter's page: its events as a strip of icons ([kind] icon), the one under
+//                                   ; the cursor's logo, `where` and state in a box over them, the chapter's label and a note
+//   title =, done_mark = front/tick.png ; optional: the tab; a picture over a won event's icon
+//   box_x = 121, box_y = 131, box_width = 399, box_height = 148 ; (each its own line) the box
+//   label_x = 65, label_y = 307     ; the chapter's label; the note right-aligned on note_x, from note_y
+//   icons_x = 67, icons_y = 342, icon_step = 54, icon_size = 41 ; the strip
+//   not_raced =, won =              ; an event's state
+//   note_open =, note_won =         ; the note while the chapter is open, and once it is won
+//
 //   [car]                           ; a car challenge: the car won by a lap under a time on a course, as many laps as it takes
 //   car = <car>                     ; the car's label
 //   course = msr_fishermans_03
@@ -74,6 +96,8 @@
 //   [chapter]
 //   id = ch01                       ; optional (default: its place, 1 ..), what a car's open names
 //   name = Training
+//   rank = Training                 ; optional: the chapters page's gold line over its label ([chapters_page])
+//   label = Chapter 1               ; optional: its label on the chapters' pages (default: its name)
 //
 //   [event]
 //   id = training_04                ; optional: what the game keeps the event's result under (default: its place, "1.4")
@@ -88,6 +112,8 @@
 //                                   ; time the races' total within the time; lap and average are a single race's
 //   time = 1:13.00                  ; the goal's time (lap, average, time): m:ss.xx, or seconds
 //   points = 14                     ; the goal's points (points): a race gives 10, 6, 4, 3, 2 and 1 to its first six
+//   kind = hotlap                   ; optional: its [kind] (its pictures on the chapters' pages)
+//   where = Pacific Heights         ; optional: where it is raced, as its chapter's page says (default: its name)
 //   opponents = <car>:2, <car>:0    ; each opponent's car label and paint (its index, from 0), in grid order
 //   place = last                    ; optional: the player's start place, pole, last or 1 .. (default last)
 //
@@ -123,6 +149,7 @@ struct ModEvent {
     int points = 0;        // the goal's points (Points)
     std::vector<ModEventCar> opponents;
     int place = -1; // the player's start place: 0 the pole, -1 the back
+    std::string kind, where; // its kind ([kind]'s id: its pictures) and where it is raced, as its chapter's page says
 };
 
 struct ModCarChallenge {
@@ -134,6 +161,7 @@ struct ModCarChallenge {
 
 struct ModEventChapter {
     std::string id, name;
+    std::string rank, label; // the chapters page's: a gold line over its label ("": none; the label "": its name)
     std::vector<ModEvent> events;
 };
 
@@ -178,6 +206,26 @@ struct ModEventList {
         std::string help_car_title, help_car, help_empty_title, help_empty, help_back_title, help_back;
     };
     std::optional<GaragePage> garage_page; // [garage_page]
+    // A kind of event's pictures on the chapters' pages ([kind]): its icon in a chapter's strip, its logo over the event.
+    struct Kind {
+        std::string id, icon, logo;
+    };
+    std::vector<Kind> kinds;
+    // The chapters page ([chapters_page]) and a chapter's page ([chapter_page]), opened by a home item `opens = events`.
+    struct ChaptersPage {
+        std::string title, mark; // the tab ("": none); a picture by each chapter's label ("": none)
+        int x = 101, y = 298, step = 120, rank_dx = 4, rank_dy = -18, mark_x = 30, mark_y = -34;
+        std::string help_title, help, help_locked;
+    };
+    std::optional<ChaptersPage> chapters_page;
+    struct ChapterPage {
+        std::string title, done_mark; // the tab ("": none); a picture over a won event's icon ("": none)
+        int box_x = 121, box_y = 131, box_width = 399, box_height = 148;
+        int label_x = 65, label_y = 307, note_x = 577, note_y = 297;
+        int icons_x = 67, icons_y = 342, icon_step = 54, icon_size = 41;
+        std::string not_raced = "Not raced yet", won = "Won", note_open, note_won;
+    };
+    std::optional<ChapterPage> chapter_page;
     int garage_slots = 0; // 0: no garage (the player picks any car)
     std::vector<ModCarChallenge> cars;
     std::vector<ModEventChapter> chapters;

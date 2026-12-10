@@ -184,7 +184,8 @@ class QuickRaceScreen : public Screen {
 public:
     // `only_list`: a mod events list's file (a front page's): its garage and chapters alone, under the list's title.
     // `garage`: open on the list's garage alone (Triangle there closes the screen).
-    explicit QuickRaceScreen(App& app, std::string only_list = {}, std::string music = {}, bool garage = false) : app_(app), music_(std::move(music)) {
+    explicit QuickRaceScreen(App& app, std::string only_list = {}, std::string music = {}, bool garage = false, const std::string& event = {})
+        : app_(app), music_(std::move(music)) {
         db::SpecDb* sdb = app.db();
         if (!sdb || !app.vfs()) throw FormatError("This disc's events are not read yet.");
         prologue_ = sdb->prologue();
@@ -215,6 +216,14 @@ public:
                 if (categories_[i].group == only_group_ && categories_[i].title == "Garage") {
                     pages_.clear();
                     pages_.push_back({Page::List, i, {}});
+                    break;
+                }
+        // One event's page alone (its chapter's page picked it): leaving it leaves the screen.
+        if (!event.empty())
+            for (size_t i = 0; i < events_.size(); ++i)
+                if (events_[i].kind == Kind::ModEvent && events_[i].id == "mod:" + only_list + "#" + event) {
+                    pages_.clear(), event_ = int(i);
+                    open_setup();
                     break;
                 }
         script_from_env();
@@ -1536,8 +1545,8 @@ private:
 } // namespace
 
 std::unique_ptr<Screen> make_quick_race_screen(App& app) { return std::make_unique<QuickRaceScreen>(app); }
-std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list, const std::string& music, bool garage) {
-    return std::make_unique<QuickRaceScreen>(app, list, music, garage);
+std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list, const std::string& music, bool garage, const std::string& event) {
+    return std::make_unique<QuickRaceScreen>(app, list, music, garage, event);
 }
 
 } // namespace gt4r

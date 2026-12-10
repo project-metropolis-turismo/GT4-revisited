@@ -32,6 +32,46 @@ inline void draw_tab(Ui& ui, SDL_Renderer* r, const PictureFont& font, const std
     font.draw(r, title, x0 + 28 * px, 49 * px, px, {0.92f, 0.92f, 0.92f, level});
 }
 
+// The copies the item under the cursor is drawn as, back to front: `copy(dw, dh, colour, shadow)` draws it wider by dw and
+// taller by dh (page pixels) about its centre in that colour, with its shadow or not; `item` its own colour.
+template <class Copy>
+void cursor_copies(const db::ModEventList::Home& home, float clock, SDL_FColor item, float level, const Copy& copy) {
+    // Sizes picked anew each 1/cursor_rate s, each from its own stream.
+    const u32 tick = u32(clock * home.cursor_rate);
+    u32 stream = 0;
+    const auto pick = [&](int lo, int hi) { return float(lo + std::min(hi - lo, int(noise(tick, ++stream) * float(hi - lo + 1)))); };
+    const db::ModEventList::HomeLayer& st = home.stretch;
+    const float sw = pick(st.w_lo, st.w_hi), sh = pick(st.h_lo, st.h_hi);
+    if (home.backing) {
+        const db::ModEventList::HomeLayer& b = *home.backing;
+        copy(sw, sh, SDL_FColor{b.r, b.g, b.b, b.a * level}, true);
+    }
+    for (const db::ModEventList::HomeLayer& l : home.layers) {
+        const float dw = pick(l.w_lo, l.w_hi), dh = pick(l.h_lo, l.h_hi);
+        copy(dw, dh, l.item_color ? SDL_FColor{item.r, item.g, item.b, l.a * level} : SDL_FColor{l.r, l.g, l.b, l.a * level}, false);
+    }
+    copy(sw, sh, item, true);
+}
+
+// A picture (an icon) in a w x h box from (x, y) on the screen, as an item: under the cursor drawn as its copies.
+inline void draw_picture_item(SDL_Renderer* r, SDL_Texture* t, const db::ModEventList::Home& home, float x, float y, float w, float h, float px,
+                              SDL_FColor color, bool under, float clock) {
+    if (!t) return;
+    const auto copy = [&](float dw, float dh, SDL_FColor c, bool shadow) {
+        const SDL_FRect d{x - dw * px / 2, y - dh * px / 2, w + dw * px, h + dh * px};
+        if (d.w <= 0 || d.h <= 0) return;
+        if (shadow && home.shadow_a > 0) {
+            SDL_SetTextureColorModFloat(t, 0, 0, 0), SDL_SetTextureAlphaModFloat(t, home.shadow_a * color.a);
+            const SDL_FRect s{d.x + home.shadow_x * px, d.y + home.shadow_y * px, d.w, d.h};
+            SDL_RenderTexture(r, t, nullptr, &s);
+        }
+        SDL_SetTextureColorModFloat(t, c.r, c.g, c.b), SDL_SetTextureAlphaModFloat(t, c.a);
+        SDL_RenderTexture(r, t, nullptr, &d);
+    };
+    if (!under) return copy(0, 0, color, true);
+    cursor_copies(home, clock, color, color.a, copy);
+}
+
 // An item's label from (x, y) on the screen; `under` the cursor's, `clock` the page's seconds (its layers' draws), `dim`
 // one that cannot be chosen, `fit` the widest it may be (screen pixels, 0: any): a longer label made smaller, down to
 // kFitSmallest of its size (centred on its line), then narrowed.
@@ -59,21 +99,7 @@ inline void draw_item(SDL_Renderer* r, const PictureFont& font, const db::ModEve
         font.draw(r, label, left, top, px, c, kx, ky);
     };
     if (!under) return copy(0, 0, item, true);
-    // Sizes picked anew each 1/cursor_rate s, each from its own stream.
-    const u32 tick = u32(clock * home.cursor_rate);
-    u32 stream = 0;
-    const auto pick = [&](int lo, int hi) { return float(lo + std::min(hi - lo, int(noise(tick, ++stream) * float(hi - lo + 1)))); };
-    const db::ModEventList::HomeLayer& st = home.stretch;
-    const float sw = pick(st.w_lo, st.w_hi), sh = pick(st.h_lo, st.h_hi);
-    if (home.backing) {
-        const db::ModEventList::HomeLayer& b = *home.backing;
-        copy(sw, sh, {b.r, b.g, b.b, b.a * level}, true);
-    }
-    for (const db::ModEventList::HomeLayer& l : home.layers) {
-        const float dw = pick(l.w_lo, l.w_hi), dh = pick(l.h_lo, l.h_hi);
-        copy(dw, dh, l.item_color ? SDL_FColor{item.r, item.g, item.b, l.a * level} : SDL_FColor{l.r, l.g, l.b, l.a * level}, false);
-    }
-    copy(sw, sh, item, true);
+    cursor_copies(home, clock, item, level, copy);
 }
 
 // The help text by the cursor, `since` seconds after the cursor brought it (help_delay, help_fade).

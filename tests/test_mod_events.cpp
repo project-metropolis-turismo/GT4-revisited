@@ -140,6 +140,26 @@ TEST(mod_events_garage_page) {
     CHECK(warnings.size() == 2); // car_fov, nowhere
 }
 
+TEST(mod_events_chapter_pages) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[kind]\nid = Hotlap\nicon = front/kinds/hl.png\nlogo = front/kinds/hotlap.png\n"
+        "[chapters_page]\nmark = front/mark.png\ny = 300\nstep = 110\nhelp = Pick one.\n"
+        "[chapter_page]\ndone_mark = front/tick.png\nicons_x = 70\nnote_open = A | B\nwide = 1\n"
+        "[chapter]\nid = c1\nname = 1. Training\nrank = Training\nlabel = Chapter 1\n"
+        "[event]\nid = e1\ncourse = msr_a\nkind = HOTLAP\nwhere = Some Street\n",
+        "events/c.ini", &warnings);
+    CHECK(l && l->kinds.size() == 1 && l->chapters_page && l->chapter_page && l->chapters.size() == 1);
+    if (l && l->kinds.size() == 1) CHECK(l->kinds[0].id == "hotlap" && l->kinds[0].icon == "front/kinds/hl.png" && l->kinds[0].logo == "front/kinds/hotlap.png");
+    if (l && l->chapters_page) CHECK(l->chapters_page->mark == "front/mark.png" && l->chapters_page->y == 300 && l->chapters_page->step == 110 && l->chapters_page->help == "Pick one.");
+    if (l && l->chapter_page) CHECK(l->chapter_page->done_mark == "front/tick.png" && l->chapter_page->icons_x == 70 && l->chapter_page->note_open == "A | B");
+    if (l && l->chapters.size() == 1 && l->chapters[0].events.size() == 1) {
+        CHECK(l->chapters[0].rank == "Training" && l->chapters[0].label == "Chapter 1");
+        CHECK(l->chapters[0].events[0].kind == "hotlap" && l->chapters[0].events[0].where == "Some Street");
+    }
+    CHECK(warnings.size() == 1); // wide
+}
+
 TEST(mod_events_lap_time) {
     CHECK(db::parse_lap_time("0:25.00") == 25000);
     CHECK(db::parse_lap_time("1:02.345") == 62345);

@@ -102,7 +102,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
     out.file = file, out.title = stem(file);
 
     // The lines in order: [events], [chapter] and [event] start a block each; keys belong to the last one.
-    enum class Block { None, List, Garage, GaragePage, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
+    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
     struct Pending {
         ModEvent e;
         int line = 0;
@@ -168,6 +168,16 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             else if (name == "garage_page") {
                 block = Block::GaragePage;
                 if (!out.garage_page) out.garage_page.emplace();
+            }
+            else if (name == "kind") {
+                block = Block::Kind;
+                out.kinds.push_back({});
+            } else if (name == "chapters_page") {
+                block = Block::ChaptersPage;
+                if (!out.chapters_page) out.chapters_page.emplace();
+            } else if (name == "chapter_page") {
+                block = Block::ChapterPage;
+                if (!out.chapter_page) out.chapter_page.emplace();
             }
             else if (name == "home") {
                 block = Block::Home;
@@ -393,7 +403,56 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
         case Block::Chapter:
             if (key == "name") out.chapters.back().name = v;
             else if (key == "id") out.chapters.back().id = v;
+            else if (key == "rank") out.chapters.back().rank = v;
+            else if (key == "label") out.chapters.back().label = v;
             break;
+        case Block::Kind: {
+            ModEventList::Kind& k = out.kinds.back();
+            if (key == "id") k.id = to_lower(v);
+            else if (key == "icon") k.icon = v;
+            else if (key == "logo") k.logo = v;
+            else warn(n, key + " is not read");
+            break;
+        }
+        case Block::ChaptersPage:
+        case Block::ChapterPage: {
+            const auto whole = [&](int& to) {
+                const std::optional<int> k = number(v);
+                if (!k || *k < -1280 || *k > 1280) warn(n, key + " = " + v + ": a number of pixels");
+                else to = *k;
+            };
+            if (block == Block::ChaptersPage) {
+                ModEventList::ChaptersPage& g = *out.chapters_page;
+                static const std::map<std::string, std::string ModEventList::ChaptersPage::*> texts{
+                    {"title", &ModEventList::ChaptersPage::title}, {"mark", &ModEventList::ChaptersPage::mark},
+                    {"help_title", &ModEventList::ChaptersPage::help_title}, {"help", &ModEventList::ChaptersPage::help},
+                    {"help_locked", &ModEventList::ChaptersPage::help_locked}};
+                static const std::map<std::string, int ModEventList::ChaptersPage::*> numbers{
+                    {"x", &ModEventList::ChaptersPage::x}, {"y", &ModEventList::ChaptersPage::y}, {"step", &ModEventList::ChaptersPage::step},
+                    {"rank_dx", &ModEventList::ChaptersPage::rank_dx}, {"rank_dy", &ModEventList::ChaptersPage::rank_dy},
+                    {"mark_x", &ModEventList::ChaptersPage::mark_x}, {"mark_y", &ModEventList::ChaptersPage::mark_y}};
+                if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
+                else if (const auto i = numbers.find(key); i != numbers.end()) whole(g.*(i->second));
+                else warn(n, key + " is not read");
+            } else {
+                ModEventList::ChapterPage& g = *out.chapter_page;
+                static const std::map<std::string, std::string ModEventList::ChapterPage::*> texts{
+                    {"title", &ModEventList::ChapterPage::title}, {"done_mark", &ModEventList::ChapterPage::done_mark},
+                    {"not_raced", &ModEventList::ChapterPage::not_raced}, {"won", &ModEventList::ChapterPage::won},
+                    {"note_open", &ModEventList::ChapterPage::note_open}, {"note_won", &ModEventList::ChapterPage::note_won}};
+                static const std::map<std::string, int ModEventList::ChapterPage::*> numbers{
+                    {"box_x", &ModEventList::ChapterPage::box_x}, {"box_y", &ModEventList::ChapterPage::box_y},
+                    {"box_width", &ModEventList::ChapterPage::box_width}, {"box_height", &ModEventList::ChapterPage::box_height},
+                    {"label_x", &ModEventList::ChapterPage::label_x}, {"label_y", &ModEventList::ChapterPage::label_y},
+                    {"note_x", &ModEventList::ChapterPage::note_x}, {"note_y", &ModEventList::ChapterPage::note_y},
+                    {"icons_x", &ModEventList::ChapterPage::icons_x}, {"icons_y", &ModEventList::ChapterPage::icons_y},
+                    {"icon_step", &ModEventList::ChapterPage::icon_step}, {"icon_size", &ModEventList::ChapterPage::icon_size}};
+                if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
+                else if (const auto i = numbers.find(key); i != numbers.end()) whole(g.*(i->second));
+                else warn(n, key + " is not read");
+            }
+            break;
+        }
         case Block::Event: {
             Pending& p = *event;
             ModEvent& e = p.e;
@@ -402,6 +461,8 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             };
             if (key == "id") e.id = v;
             else if (key == "name") e.name = v;
+            else if (key == "kind") e.kind = to_lower(v);
+            else if (key == "where") e.where = v;
             else if (key == "course") {
                 e.course = to_lower(v);
                 if (!valid_label(e.course)) bad("the course " + v + " is not a label (lower-case letters, digits, _)");

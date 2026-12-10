@@ -360,6 +360,28 @@ Up and Down move between the items (the one under the cursor white, with a large
 behind it), Cross or Start opens it, Triangle goes back to the front page. The list's `menu_music` plays on the home
 page and the pages it opens.
 
+A list with a `[chapters_page]` (and a `[chapter_page]`): a home item with `opens = events` opens its chapters as
+pages of their own. The chapters page shows each chapter's `label` with its `rank` in gold over it, the next ones higher
+up; Up and Down move, a chapter opens once the one before it is won, and Cross opens a chapter's page. There its events
+stand as a strip of icons (each `[kind]`'s `icon` by the event's `kind`, a tick over a won one), Left and Right move,
+and the box over the strip shows the event's `logo`, `where` it is raced and whether it is won; Cross opens the event's
+own page. The keys and their defaults are in `src/gt4r/formats/db/mod_events.h`.
+
+```
+[kind]                     ; one per kind of event
+id = hotlap                ; what an [event]'s kind = names
+icon = front/kinds/hotlap_icon.png
+logo = front/kinds/hotlap_logo.png
+
+[chapter]
+rank = Training            ; optional: the gold line over its label
+label = Chapter 1          ; optional (default: its name)
+
+[event]
+kind = hotlap              ; optional: its [kind]
+where = Pacific 07         ; optional: where it is raced, on its chapter's page (default: its name)
+```
+
 A list with a `[garage]` and a `[garage_page]`: a home item with `opens = garage` opens the garage's own page instead
 of the list's *Garage* page. Its slots stand in a panel, each with its car's name or `empty`, Back under them; the car
 of the slot under the cursor stands beside them in its paint, coming in turned and nearer and settling. Cross on a car
