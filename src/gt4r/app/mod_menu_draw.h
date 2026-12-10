@@ -33,13 +33,17 @@ inline void draw_tab(Ui& ui, SDL_Renderer* r, const PictureFont& font, const std
 }
 
 // An item's label from (x, y) on the screen; `under` the cursor's, `clock` the page's seconds (its layers' draws), `dim`
-// one that cannot be chosen, `fit` the widest it may be (screen pixels; narrowed to it, 0: any).
+// one that cannot be chosen, `fit` the widest it may be (screen pixels, 0: any): a longer label made smaller, down to
+// kFitSmallest of its size (centred on its line), then narrowed.
+constexpr float kFitSmallest = 0.6f;
 inline void draw_item(SDL_Renderer* r, const PictureFont& font, const db::ModEventList::Home& home, const std::string& label, float x, float y, float px,
                       float level, bool under, float clock, bool dim = false, float fit = 0) {
     if (!font.ok()) return;
-    const float w0 = font.width(label, px), h = font.height() * px;
-    const float narrow = fit > 0 && w0 > fit ? fit / w0 : 1; // (its width alone)
-    const float w = w0 * narrow;
+    const float w0 = font.width(label, px), h0 = font.height() * px;
+    const float small = fit > 0 && w0 > fit ? std::max(kFitSmallest, fit / w0) : 1;
+    const float narrow = fit > 0 && w0 * small > fit ? fit / (w0 * small) : 1; // (its width alone)
+    const float w = w0 * small * narrow, h = h0 * small;
+    y += (h0 - h) / 2;
     const float g = under ? 1.0f : 0.78f;
     const db::ModEventList::HomeLayer* ic = home.item_color ? &*home.item_color : nullptr;
     const float k = dim ? 0.45f : 1.0f;
@@ -47,7 +51,7 @@ inline void draw_item(SDL_Renderer* r, const PictureFont& font, const db::ModEve
     // A copy wider by dw and taller by dh (page pixels) about the label's centre, with the shadow if asked.
     const auto copy = [&](float dw, float dh, SDL_FColor c, bool shadow) {
         if (w <= 0 || h <= 0) return;
-        const float kx = (w + dw * px) / w * narrow, ky = (h + dh * px) / h;
+        const float kx = (w + dw * px) / w * small * narrow, ky = (h + dh * px) / h * small;
         if (kx <= 0 || ky <= 0) return;
         const float left = x - dw * px / 2, top = y - dh * px / 2;
         if (shadow && home.shadow_a > 0)
