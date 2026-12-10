@@ -360,6 +360,43 @@ Up and Down move between the items (the one under the cursor white, with a large
 behind it), Cross or Start opens it, Triangle goes back to the front page. The list's `menu_music` plays on the home
 page and the pages it opens.
 
+A list with a `[garage]` and a `[garage_page]`: a home item with `opens = garage` opens the garage's own page instead
+of the list's *Garage* page. Its slots stand in a panel, each with its car's name or `empty`, Back under them; the car
+of the slot under the cursor stands beside them in its paint, coming in turned and nearer and settling. Cross on a car
+makes it the car the list's events are raced in (marked by a gold bar, and the car the events' pages pick first); on an
+empty slot it opens the car challenges; Back or Triangle goes back to the home page. The page takes the home page's
+picture, fonts, cursor and help text timing.
+
+```
+[garage_page]
+title = Your Garage        ; optional: the tab
+slots_title = GARAGE SLOTS ; optional: the gold line over the panel
+slots_x = 350              ; the panel's left and top, slots_width wide, a slot every slot_step
+slots_y = 147
+slots_width = 240
+slot_step = 30
+label_x = 360              ; the slots' labels' left, label_dy below their slot's top
+label_dy = 5
+empty = Empty              ; an empty slot's label
+back = BACK                ; the item under the slots, at back_y
+back_y = 357
+car_x = 0                  ; the car's picture on the 640 x 480 page: its left, top, width and height
+car_y = 110
+car_width = 340
+car_height = 260
+car_yaw = 40               ; the car turned that many degrees from facing the camera
+car_distance = 5.5         ; the camera's distance (m), height (m) and view (degrees, top to bottom)
+car_eye = 1.2
+car_fov = 30
+car_spin = 0               ; degrees a second it keeps turning (0: still)
+car_swing = 1              ; a car coming in: from car_swing_yaw degrees more and car_swing_near of the distance,
+car_swing_yaw = -25        ; settling over car_swing seconds
+car_swing_near = 0.8
+help_car = ...             ; the help text on a car's slot, an empty slot and Back (help_car_title ...: first lines)
+help_empty = ...
+help_back = ...
+```
+
 A list with a `[garage]`: its *Garage* page lists the car challenges. A challenge is a free run on its course in its car,
 with as many laps as it takes: the first lap at or under the time ends the run at the line (the computer drives on, the
 results show), and the car goes into the garage. When the garage is full, the challenge's page asks which car the new

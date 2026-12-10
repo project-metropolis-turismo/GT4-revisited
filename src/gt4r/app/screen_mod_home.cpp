@@ -5,11 +5,12 @@
 // each with its shadow (item_shadow). The one under the cursor drawn anew cursor_rate times a second: stretched about its
 // centre by sizes picked at random each time (cursor_stretch), a backing just behind it as stretched (cursor_backing),
 // and behind those its layers (cursor_layer), each stretched by its own random sizes. Up and Down move, Cross opens (the
-// list's chapters, its garage, or back); a new help text waits help_delay, then brightens in over help_fade, with its
+// list's chapters, its garage (its page, app/screen_mod_garage.cpp, if it has one), or back); a new help text waits help_delay, then brightens in over help_fade, with its
 // shadow (help_shadow).
 // Triangle goes back to the front page. The list's music (menu_music) plays here and on the pages it opens.
 
 #include "gt4r/app/app.h"
+#include "gt4r/app/mod_menu_draw.h"
 #include "gt4r/app/picture_font.h"
 
 #include "audio/audio_engine.h"
@@ -44,7 +45,7 @@ public:
                 return std::string(b->begin(), b->end());
             });
         for (const db::ModEventList& l : lists)
-            if (l.file == list_ && l.home) home_ = *l.home;
+            if (l.file == list_ && l.home) home_ = *l.home, garage_page_ = l.garage_page.has_value() && l.garage_slots > 0;
         if (!home_.picture.empty()) picture_ = load_mod_png(app.renderer(), *vfs, home_.picture, SDL_SCALEMODE_LINEAR);
         if (!home_.item_font.empty() && items_font_.load(app.renderer(), *vfs, home_.item_font) && home_.item_scale > 0)
             items_font_.set_scale(home_.item_scale);
@@ -80,6 +81,7 @@ public:
             const std::string& to = home_.items[size_t(cursor_)].opens;
             beep("ok");
             if (to == "back") return app.pop();
+            if (to == "garage" && garage_page_) return app.push(make_mod_garage_screen(app, list_, music_));
             app.push(make_mod_list_screen(app, list_, music_, to == "garage"));
         }
     }
@@ -95,95 +97,25 @@ public:
             const SDL_FRect dst{x0, 0, 640 * px, 480 * px};
             SDL_RenderTexture(r, picture_, nullptr, &dst);
         }
-        // The tab.
-        if (!home_.title.empty() && help_font_.ok()) {
-            const float w = help_font_.width(home_.title, px) + 28 * px, h = help_font_.height() * px + 6 * px;
-            ui.fill(x0 + 14 * px, 46 * px, w, h, Color{40, 40, 44, u8(200 * level)});
-            ui.fill(x0 + 14 * px, 46 * px + h - 2 * px, w, 2 * px, Color{110, 110, 118, u8(220 * level)});
-            help_font_.draw(r, home_.title, x0 + 28 * px, 49 * px, px, {0.92f, 0.92f, 0.92f, level});
-        }
+        mod_menu::draw_tab(ui, r, help_font_, home_.title, x0, px, level);
         // The items; the one under the cursor stretched, backed and layered.
-        if (items_font_.ok())
-            for (size_t i = 0; i < home_.items.size(); ++i) {
-                const std::string& label = home_.items[i].label;
-                const float x = x0 + float(home_.item_x) * px, y = float(home_.item_y + int(i) * home_.item_step) * px;
-                const float w = items_font_.width(label, px), h = items_font_.height() * px;
-                const bool under = int(i) == cursor_;
-                const float g = under ? 1.0f : 0.78f;
-                const db::ModEventList::HomeLayer* ic = home_.item_color ? &*home_.item_color : nullptr;
-                const SDL_FColor item{ic ? ic->r : g, ic ? ic->g : g, ic ? ic->b : g, level};
-                // A copy wider by dw and taller by dh (page pixels) about the label's centre, with the shadow if asked.
-                const auto copy = [&](float dw, float dh, SDL_FColor c, bool shadow) {
-                    if (w <= 0 || h <= 0) return;
-                    const float kx = (w + dw * px) / w, ky = (h + dh * px) / h;
-                    if (kx <= 0 || ky <= 0) return;
-                    const float left = x - dw * px / 2, top = y - dh * px / 2;
-                    if (shadow && home_.shadow_a > 0)
-                        items_font_.draw(r, label, left + home_.shadow_x * px, top + home_.shadow_y * px, px,
-                                         {0, 0, 0, home_.shadow_a * level}, kx, ky);
-                    items_font_.draw(r, label, left, top, px, c, kx, ky);
-                };
-                if (!under) {
-                    copy(0, 0, item, true);
-                    continue;
-                }
-                // Sizes picked anew each 1/cursor_rate s, each from its own stream.
-                const u32 tick = u32(clock_ * home_.cursor_rate);
-                u32 stream = 0;
-                const auto pick = [&](int lo, int hi) {
-                    return float(lo + std::min(hi - lo, int(noise(tick, ++stream) * float(hi - lo + 1))));
-                };
-                const db::ModEventList::HomeLayer& st = home_.stretch;
-                const float sw = pick(st.w_lo, st.w_hi), sh = pick(st.h_lo, st.h_hi);
-                if (home_.backing) {
-                    const db::ModEventList::HomeLayer& b = *home_.backing;
-                    copy(sw, sh, {b.r, b.g, b.b, b.a * level}, true);
-                }
-                for (const db::ModEventList::HomeLayer& l : home_.layers) {
-                    const float dw = pick(l.w_lo, l.w_hi), dh = pick(l.h_lo, l.h_hi);
-                    copy(dw, dh, l.item_color ? SDL_FColor{item.r, item.g, item.b, l.a * level} : SDL_FColor{l.r, l.g, l.b, l.a * level}, false);
-                }
-                copy(sw, sh, item, true);
-            }
+        for (size_t i = 0; i < home_.items.size(); ++i)
+            mod_menu::draw_item(r, items_font_, home_, home_.items[i].label, x0 + float(home_.item_x) * px, float(home_.item_y + int(i) * home_.item_step) * px,
+                                px, level, int(i) == cursor_, clock_);
         // The help text of the item under the cursor.
-        const float shown = help_since_ - home_.help_delay;
-        const float help_level = level * (home_.help_fade > 0 ? std::clamp(shown / home_.help_fade, 0.0f, 1.0f) : shown >= 0 ? 1.0f : 0.0f);
-        if (help_font_.ok() && cursor_ < int(home_.items.size()) && help_level > 0) {
+        if (cursor_ < int(home_.items.size())) {
             const db::ModEventList::HomeItem& it = home_.items[size_t(cursor_)];
-            // A line centred on cx, its shadow first.
-            const auto line_at = [&](const std::string& l, float cx, float y, SDL_FColor c) {
-                const float lx = cx - help_font_.width(l, px) / 2;
-                if (home_.help_shadow_a > 0)
-                    help_font_.draw(r, l, lx + home_.help_shadow_x * px, y + home_.help_shadow_y * px, px,
-                                    {0, 0, 0, home_.help_shadow_a * help_level});
-                help_font_.draw(r, l, lx, y, px, c);
-            };
-            const float cx = x0 + float(home_.help_x) * px, line = (help_font_.height() + 3) * px;
-            float y = float(home_.help_y) * px;
-            if (!it.help_title.empty()) {
-                line_at(it.help_title, cx, y, {1.0f, 0.86f, 0.1f, help_level});
-                y += line;
-            }
-            for (const std::string& l : help_font_.wrap(it.help, float(home_.help_width) * px, px)) {
-                line_at(l, cx, y, {0.9f, 0.9f, 0.9f, help_level});
-                y += line;
-            }
+            mod_menu::draw_help(r, help_font_, home_, it.help_title, it.help, x0, px, level, help_since_);
         }
     }
 
 private:
-    // 0 .. 1, the same for the same tick and stream.
-    static float noise(u32 tick, u32 stream) {
-        u32 v = tick * 0x9E3779B1u ^ stream * 0x85EBCA77u;
-        v ^= v >> 15, v *= 0x2C1B3C6Du, v ^= v >> 12, v *= 0x297A2D39u, v ^= v >> 15;
-        return float(v & 0xFFFFFF) / float(0xFFFFFF);
-    }
-
     App& app_;
     std::string list_, music_;
     db::ModEventList::Home home_;
     SDL_Texture* picture_ = nullptr;
     PictureFont items_font_, help_font_;
+    bool garage_page_ = false; // the list's garage has a page of its own ([garage_page])
     int cursor_ = 0;
     float in_ = 0, clock_ = 0, help_since_ = 0;
 };

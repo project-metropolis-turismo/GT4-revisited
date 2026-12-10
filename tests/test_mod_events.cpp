@@ -124,6 +124,22 @@ TEST(mod_events_garage) {
     CHECK(db::parse_mod_events("[car]\ncar = ka_01\ncourse = msr_a\ntime = 20\n", "events/cars.ini", nullptr));
 }
 
+TEST(mod_events_garage_page) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[garage]\nslots = 6\n[garage_page]\ntitle = Your Garage\nempty = Empty\nslots_y = 147\nslot_step = 30\ncar_yaw = 35\n"
+        "car_swing = 1.2\nhelp_car = Drive it.\nhelp_empty_title = Empty\ncar_fov = 500\nnowhere = 1\n[event]\ncourse = msr_a\n",
+        "events/g.ini", &warnings);
+    CHECK(l && l->garage_slots == 6 && l->garage_page);
+    if (l && l->garage_page) {
+        const db::ModEventList::GaragePage& g = *l->garage_page;
+        CHECK(g.title == "Your Garage" && g.empty == "Empty" && g.slots_y == 147 && g.slot_step == 30);
+        CHECK(g.car_yaw == 35 && g.car_swing > 1.19f && g.help_car == "Drive it." && g.help_empty_title == "Empty");
+        CHECK(g.car_fov == 30); // (500: out of range, the default kept)
+    }
+    CHECK(warnings.size() == 2); // car_fov, nowhere
+}
+
 TEST(mod_events_lap_time) {
     CHECK(db::parse_lap_time("0:25.00") == 25000);
     CHECK(db::parse_lap_time("1:02.345") == 62345);

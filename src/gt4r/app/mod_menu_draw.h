@@ -1,0 +1,100 @@
+#pragma once
+
+// Ours: what a mod events list's home and garage pages draw alike ([home], formats/db/mod_events.h): the tab at the top
+// left, an item in the items' picture font (the one under the cursor stretched, backed and layered, drawn anew
+// cursor_rate times a second), and the help text by the cursor (a gold first line, then the text wrapped and centred),
+// brightened in help_delay after the cursor brought it.
+
+#include "gt4r/app/picture_font.h"
+#include "gt4r/app/app.h"
+#include "gt4r/formats/db/mod_events.h"
+
+#include <SDL3/SDL_render.h>
+
+#include <algorithm>
+#include <string>
+
+namespace gt4r::mod_menu {
+
+// 0 .. 1, the same for the same tick and stream.
+inline float noise(u32 tick, u32 stream) {
+    u32 v = tick * 0x9E3779B1u ^ stream * 0x85EBCA77u;
+    v ^= v >> 15, v *= 0x2C1B3C6Du, v ^= v >> 12, v *= 0x297A2D39u, v ^= v >> 15;
+    return float(v & 0xFFFFFF) / float(0xFFFFFF);
+}
+
+// The tab with `title` at the page's top left; `x0` the page's left on the screen, `px` its pixels to the screen's.
+inline void draw_tab(Ui& ui, SDL_Renderer* r, const PictureFont& font, const std::string& title, float x0, float px, float level) {
+    if (title.empty() || !font.ok()) return;
+    const float w = font.width(title, px) + 28 * px, h = font.height() * px + 6 * px;
+    ui.fill(x0 + 14 * px, 46 * px, w, h, Color{40, 40, 44, u8(200 * level)});
+    ui.fill(x0 + 14 * px, 46 * px + h - 2 * px, w, 2 * px, Color{110, 110, 118, u8(220 * level)});
+    font.draw(r, title, x0 + 28 * px, 49 * px, px, {0.92f, 0.92f, 0.92f, level});
+}
+
+// An item's label from (x, y) on the screen; `under` the cursor's, `clock` the page's seconds (its layers' draws), `dim`
+// one that cannot be chosen, `fit` the widest it may be (screen pixels; narrowed to it, 0: any).
+inline void draw_item(SDL_Renderer* r, const PictureFont& font, const db::ModEventList::Home& home, const std::string& label, float x, float y, float px,
+                      float level, bool under, float clock, bool dim = false, float fit = 0) {
+    if (!font.ok()) return;
+    const float w0 = font.width(label, px), h = font.height() * px;
+    const float narrow = fit > 0 && w0 > fit ? fit / w0 : 1; // (its width alone)
+    const float w = w0 * narrow;
+    const float g = under ? 1.0f : 0.78f;
+    const db::ModEventList::HomeLayer* ic = home.item_color ? &*home.item_color : nullptr;
+    const float k = dim ? 0.45f : 1.0f;
+    const SDL_FColor item{(ic ? ic->r : g) * k, (ic ? ic->g : g) * k, (ic ? ic->b : g) * k, level};
+    // A copy wider by dw and taller by dh (page pixels) about the label's centre, with the shadow if asked.
+    const auto copy = [&](float dw, float dh, SDL_FColor c, bool shadow) {
+        if (w <= 0 || h <= 0) return;
+        const float kx = (w + dw * px) / w * narrow, ky = (h + dh * px) / h;
+        if (kx <= 0 || ky <= 0) return;
+        const float left = x - dw * px / 2, top = y - dh * px / 2;
+        if (shadow && home.shadow_a > 0)
+            font.draw(r, label, left + home.shadow_x * px, top + home.shadow_y * px, px, {0, 0, 0, home.shadow_a * level}, kx, ky);
+        font.draw(r, label, left, top, px, c, kx, ky);
+    };
+    if (!under) return copy(0, 0, item, true);
+    // Sizes picked anew each 1/cursor_rate s, each from its own stream.
+    const u32 tick = u32(clock * home.cursor_rate);
+    u32 stream = 0;
+    const auto pick = [&](int lo, int hi) { return float(lo + std::min(hi - lo, int(noise(tick, ++stream) * float(hi - lo + 1)))); };
+    const db::ModEventList::HomeLayer& st = home.stretch;
+    const float sw = pick(st.w_lo, st.w_hi), sh = pick(st.h_lo, st.h_hi);
+    if (home.backing) {
+        const db::ModEventList::HomeLayer& b = *home.backing;
+        copy(sw, sh, {b.r, b.g, b.b, b.a * level}, true);
+    }
+    for (const db::ModEventList::HomeLayer& l : home.layers) {
+        const float dw = pick(l.w_lo, l.w_hi), dh = pick(l.h_lo, l.h_hi);
+        copy(dw, dh, l.item_color ? SDL_FColor{item.r, item.g, item.b, l.a * level} : SDL_FColor{l.r, l.g, l.b, l.a * level}, false);
+    }
+    copy(sw, sh, item, true);
+}
+
+// The help text by the cursor, `since` seconds after the cursor brought it (help_delay, help_fade).
+inline void draw_help(SDL_Renderer* r, const PictureFont& font, const db::ModEventList::Home& home, const std::string& title, const std::string& text,
+                      float x0, float px, float level, float since) {
+    const float shown = since - home.help_delay;
+    const float a = level * (home.help_fade > 0 ? std::clamp(shown / home.help_fade, 0.0f, 1.0f) : shown >= 0 ? 1.0f : 0.0f);
+    if (!font.ok() || a <= 0 || (title.empty() && text.empty())) return;
+    // A line centred on cx, its shadow first.
+    const auto line_at = [&](const std::string& l, float cx, float y, SDL_FColor c) {
+        const float lx = cx - font.width(l, px) / 2;
+        if (home.help_shadow_a > 0)
+            font.draw(r, l, lx + home.help_shadow_x * px, y + home.help_shadow_y * px, px, {0, 0, 0, home.help_shadow_a * a});
+        font.draw(r, l, lx, y, px, c);
+    };
+    const float cx = x0 + float(home.help_x) * px, line = (font.height() + 3) * px;
+    float y = float(home.help_y) * px;
+    if (!title.empty()) {
+        line_at(title, cx, y, {1.0f, 0.86f, 0.1f, a});
+        y += line;
+    }
+    for (const std::string& l : font.wrap(text, float(home.help_width) * px, px)) {
+        line_at(l, cx, y, {0.9f, 0.9f, 0.9f, a});
+        y += line;
+    }
+}
+
+} // namespace gt4r::mod_menu

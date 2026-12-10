@@ -685,6 +685,11 @@ private:
         std::vector<PickedCar> garage;
         if (garage_list) {
             garage = garage_of(e.list);
+            if (garage_pick_ < 0) { // the car its garage page made the one to drive ([quickrace_mod_garage] `<list file>#drive`)
+                const std::string d = app_.config().get(kModGarageSection, mod_lists_[size_t(e.list)].file + "#drive").value_or("");
+                const auto it = std::find_if(garage.begin(), garage.end(), [&](const PickedCar& c) { return c.label == d.substr(0, d.find(':')); });
+                garage_pick_ = it == garage.end() ? 0 : int(it - garage.begin());
+            }
             if (garage.empty()) r.info("Car", "None yet: win one in the Garage");
             else {
                 std::vector<std::string> names;
@@ -1067,7 +1072,7 @@ private:
     }
 
     void open_setup() {
-        challenge_paint_ = -1, replace_ = 0, garage_pick_ = 0;
+        challenge_paint_ = -1, replace_ = 0, garage_pick_ = -1; // (-1: the car the garage page set, else the first)
         Page n{Page::Setup, 0, {}};
         pages_.push_back(std::move(n));
         keep();

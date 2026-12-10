@@ -436,6 +436,9 @@ std::unique_ptr<Screen> make_mod_front_screen(App& app, const std::string& list,
 // A mod events list's home page ([home]): its picture, items and help text; an item opens the list's chapters or garage
 // (make_mod_list_screen, with `music`, a host path) or goes back.
 std::unique_ptr<Screen> make_mod_home_screen(App& app, const std::string& list, const std::string& music);
+// A mod events list's garage page ([garage_page]): its slots and the car of the one under the cursor; a car's slot makes it
+// the car the list's events are raced in, an empty one opens the list's car challenges (make_mod_list_screen).
+std::unique_ptr<Screen> make_mod_garage_screen(App& app, const std::string& list, const std::string& music);
 // --sweep: the races of a list run one after another in this window, a picture of each
 // (screen_sweep.cpp).
 std::unique_ptr<Screen> make_sweep_screen(const std::string& list, const std::string& out);

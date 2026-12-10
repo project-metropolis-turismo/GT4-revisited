@@ -2,6 +2,7 @@
 
 #include "base/log.h"
 #include "gt4r/app/app.h"
+#include "gt4r/app/car_rest.h"
 #include "gt4r/app/menu_image_key.h"
 #include "gt4r/app/menu_movies.h"
 #include "gt4r/app/menu_face3d.h"
@@ -36,34 +37,14 @@ namespace {
 using menu_face3d::kDeg;
 constexpr int kEnvSize = 128; // the stage's reflection picture (the program's is 256 x 256)
 
-course::Vec3 cv(const Vec3& v) { return {v.x, v.y, v.z}; }
-Vec3 apply(const Mat4& m, const Vec3& v, float w) {
-    return {m.at(0, 0) * v.x + m.at(0, 1) * v.y + m.at(0, 2) * v.z + m.at(0, 3) * w, m.at(1, 0) * v.x + m.at(1, 1) * v.y + m.at(1, 2) * v.z + m.at(1, 3) * w,
-            m.at(2, 0) * v.x + m.at(2, 1) * v.y + m.at(2, 2) * v.z + m.at(2, 3) * w};
-}
+using car_rest::apply;
+using car_rest::cv;
+using car_rest::rest_state;
 
-// The car standing in the model's frame `model`: its axes and its wheels at rest, so that the
-// body is drawn with its origin (the middle of the wheelbase on its underside) at the frame's.
-// `hang`: how far each axle's wheels hang below the body (the jack's lift).
 // The stage's thrown shadow: how much lower each point of a throw lies per meter it stands above the floor, so that the depth
 // test keeps one surface over each point (Shadow::height_drop). The tallest body (about 1.5 m) spreads 0.22 mm, a tire 0.1 mm:
 // within the 0.25 mm between a layer's body and its tires and the 0.5 mm between layers.
 constexpr float kStageShadowDrop = 1.5e-4f;
-
-race::CarState rest_state(const Mat4& model, const race::CarSpec& spec, const std::array<float, 2>& hang = {0, 0}) {
-    race::CarState s;
-    s.position = cv(apply(model, {0, 0, 0}, 1));
-    s.right = cv(render::normalize(apply(model, {1, 0, 0}, 0)));
-    s.up = cv(render::normalize(apply(model, {0, 1, 0}, 0)));
-    s.forward = cv(render::normalize(apply(model, {0, 0, -1}, 0))); // the front is at -z
-    for (int w = 0; w < 4; ++w) {
-        const int axle = w / 2;
-        const float x = (w & 1) ? spec.half_track[axle] : -spec.half_track[axle];
-        const float z = axle == 0 ? -spec.wheelbase / 2 : spec.wheelbase / 2;
-        s.wheels[w].center = cv(apply(model, {x, spec.tire_radius[axle] - spec.ride_height[axle] - hang[size_t(axle)], z}, 1));
-    }
-    return s;
-}
 
 } // namespace
 

@@ -3,10 +3,12 @@
 #include "base/config.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 
 namespace gt4r::db {
 
@@ -100,7 +102,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
     out.file = file, out.title = stem(file);
 
     // The lines in order: [events], [chapter] and [event] start a block each; keys belong to the last one.
-    enum class Block { None, List, Garage, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
+    enum class Block { None, List, Garage, GaragePage, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
     struct Pending {
         ModEvent e;
         int line = 0;
@@ -163,6 +165,10 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             close_car();
             if (name == "events") block = Block::List;
             else if (name == "garage") block = Block::Garage;
+            else if (name == "garage_page") {
+                block = Block::GaragePage;
+                if (!out.garage_page) out.garage_page.emplace();
+            }
             else if (name == "home") {
                 block = Block::Home;
                 if (!out.home) out.home.emplace();
@@ -322,6 +328,44 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             } else
                 warn(n, key + " is not read");
             break;
+        case Block::GaragePage: {
+            ModEventList::GaragePage& g = *out.garage_page;
+            const auto whole = [&](int& to, int lo, int hi) {
+                const std::optional<int> k = number(v);
+                if (!k || *k < lo || *k > hi) warn(n, key + " = " + v + ": " + std::to_string(lo) + " .. " + std::to_string(hi));
+                else to = *k;
+            };
+            const auto fraction = [&](float& to, float lo, float hi) {
+                char* end = nullptr;
+                const float f = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || f < lo || f > hi) warn(n, key + " = " + v + ": a number");
+                else to = f;
+            };
+            static const std::map<std::string, std::string ModEventList::GaragePage::*> texts{
+                {"title", &ModEventList::GaragePage::title}, {"slots_title", &ModEventList::GaragePage::slots_title},
+                {"empty", &ModEventList::GaragePage::empty}, {"back", &ModEventList::GaragePage::back},
+                {"help_car_title", &ModEventList::GaragePage::help_car_title}, {"help_car", &ModEventList::GaragePage::help_car},
+                {"help_empty_title", &ModEventList::GaragePage::help_empty_title}, {"help_empty", &ModEventList::GaragePage::help_empty},
+                {"help_back_title", &ModEventList::GaragePage::help_back_title}, {"help_back", &ModEventList::GaragePage::help_back}};
+            static const std::map<std::string, std::pair<int ModEventList::GaragePage::*, std::array<int, 2>>> numbers{
+                {"slots_x", {&ModEventList::GaragePage::slots_x, {-640, 1280}}}, {"slots_y", {&ModEventList::GaragePage::slots_y, {-480, 960}}},
+                {"slots_width", {&ModEventList::GaragePage::slots_width, {10, 1280}}}, {"slot_step", {&ModEventList::GaragePage::slot_step, {4, 480}}},
+                {"label_x", {&ModEventList::GaragePage::label_x, {-640, 1280}}}, {"label_dy", {&ModEventList::GaragePage::label_dy, {-240, 240}}},
+                {"back_y", {&ModEventList::GaragePage::back_y, {-480, 960}}}, {"car_x", {&ModEventList::GaragePage::car_x, {-640, 1280}}},
+                {"car_y", {&ModEventList::GaragePage::car_y, {-480, 960}}}, {"car_width", {&ModEventList::GaragePage::car_width, {10, 1280}}},
+                {"car_height", {&ModEventList::GaragePage::car_height, {10, 960}}}};
+            static const std::map<std::string, std::pair<float ModEventList::GaragePage::*, std::array<float, 2>>> fractions{
+                {"car_yaw", {&ModEventList::GaragePage::car_yaw, {-360, 360}}}, {"car_distance", {&ModEventList::GaragePage::car_distance, {1, 50}}},
+                {"car_eye", {&ModEventList::GaragePage::car_eye, {-10, 20}}}, {"car_fov", {&ModEventList::GaragePage::car_fov, {5, 120}}},
+                {"car_spin", {&ModEventList::GaragePage::car_spin, {-360, 360}}}, {"car_swing", {&ModEventList::GaragePage::car_swing, {0, 10}}},
+                {"car_swing_yaw", {&ModEventList::GaragePage::car_swing_yaw, {-360, 360}}},
+                {"car_swing_near", {&ModEventList::GaragePage::car_swing_near, {0.1f, 4}}}};
+            if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
+            else if (const auto i = numbers.find(key); i != numbers.end()) whole(g.*(i->second.first), i->second.second[0], i->second.second[1]);
+            else if (const auto f = fractions.find(key); f != fractions.end()) fraction(g.*(f->second.first), f->second.second[0], f->second.second[1]);
+            else warn(n, key + " is not read");
+            break;
+        }
         case Block::Car: {
             PendingCar& p = *car;
             const auto bad = [&](const std::string& why) {

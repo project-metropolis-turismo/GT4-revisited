@@ -48,6 +48,23 @@
 //   [garage]                        ; optional: the player races the list's events in the cars of its garage
 //   slots = 3                       ; how many cars it holds
 //
+//   [garage_page]                   ; optional: the garage's own page (app/screen_mod_garage.cpp), opened by a home item
+//                                   ; `opens = garage`: its slots in a panel under a gold line, the car of the slot under
+//                                   ; the cursor drawn turning beside them, Back under them; drawn as the home page draws
+//   title = Your Garage             ; optional: the tab at its top left
+//   slots_title = GARAGE SLOTS      ; optional: the gold line over the panel
+//   slots_x = 350, slots_y = 147    ; (each its own line) the panel's left and top; slots_width wide, slot_step a slot
+//   label_x = 360, label_dy = 5     ; the slots' labels' left, and how far below their slot's top
+//   empty = Empty                   ; an empty slot's label
+//   back = BACK, back_y = 357       ; (each its own line) the item under the slots, back to the home page
+//   car_x = 0, car_y = 110          ; (each its own line) the car's picture's place on the page: car_width x car_height
+//   car_yaw = 40                    ; the car turned that many degrees from facing the camera (its right side shown)
+//   car_distance = 5.5, car_eye = 1.2, car_fov = 30 ; the camera's distance (m), height (m) and view (degrees, high)
+//   car_spin = 0                    ; degrees a second it keeps turning (0: still once in)
+//   car_swing = 1, car_swing_yaw = -25, car_swing_near = 0.8 ; a car coming in: from that many degrees more and that
+//                                   ; much of the distance to its place, over that many seconds, slowing down
+//   help_car = ..., help_empty = ..., help_back = ... ; the help text by the cursor (help_car_title ... their first lines)
+//
 //   [car]                           ; a car challenge: the car won by a lap under a time on a course, as many laps as it takes
 //   car = <car>                     ; the car's label
 //   course = msr_fishermans_03
@@ -152,6 +169,15 @@ struct ModEventList {
         std::vector<HomeItem> items;
     };
     std::optional<Home> home; // [home] and its [home_item]s
+    struct GaragePage {
+        std::string title = "Your Garage", slots_title = "GARAGE SLOTS", empty = "Empty", back = "BACK";
+        int slots_x = 350, slots_y = 147, slots_width = 240, slot_step = 30, label_x = 360, label_dy = 5, back_y = 357;
+        int car_x = 0, car_y = 110, car_width = 340, car_height = 260;
+        float car_yaw = 40, car_distance = 5.5f, car_eye = 1.2f, car_fov = 30, car_spin = 0;
+        float car_swing = 1, car_swing_yaw = -25, car_swing_near = 0.8f;
+        std::string help_car_title, help_car, help_empty_title, help_empty, help_back_title, help_back;
+    };
+    std::optional<GaragePage> garage_page; // [garage_page]
     int garage_slots = 0; // 0: no garage (the player picks any car)
     std::vector<ModCarChallenge> cars;
     std::vector<ModEventChapter> chapters;
