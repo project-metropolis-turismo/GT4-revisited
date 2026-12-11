@@ -1,4 +1,5 @@
 #include "gt4r/app/app.h"
+#include "gt4r/formats/course/course_city.h"
 #include "gt4r/app/app_identity.h"
 #include "gt4r/app/disc_letters.h"
 #include "gt4r/app/launcher.h"
@@ -444,6 +445,7 @@ std::string App::open_disc(const std::string& path) {
     disc_->prepare_program(); // (on a thread: the menus and the races read its tables)
     vfs_ = std::make_unique<gt3r::Vfs>(&disc_->volume());
     vfs_->set_wheel_dirs({"wheel/lod/", "wheel/menu/"}); // (mod wheels' rims served where the disc keeps its: formats/db/mod_wheels.h)
+    vfs_->set_composer(course::course_city_composer()); // (a mod course over its city's file: formats/course/course_city.h)
     vfs_->scan_mods(mods_dir(), &config_);
     gt3r::ui_font::set_borrowed_font(disc_letters(*vfs_, disc_->info().language));
     use_texture_packs();

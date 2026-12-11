@@ -242,7 +242,13 @@ name = Shibuya 06
 donor = akasaka   ; a disc course
 max_cars = 6      ; optional: the most cars on it
 surface = dry     ; optional: dry, wet, dirt or snow
+city = msr_asakusa_day ; optional: a course file in crs/ whose sections this one lacks it takes
 ```
+
+A `city` lets many courses share one city's scenery: the course's own file keeps only what is its own (the road, its
+lines and lists, its start) and leaves out the scenery, its reflection and the backdrop, which come from `crs/<city>`, a
+course file written once for the city. The game puts the two together as it reads the course, so every mode sees one
+whole course.
 
 The label is lower-case letters, digits and `_`, and not one of the disc's. The course is listed and named like a disc
 course: *Quick race* shows each in *Single Race: Mods' courses*, and the custom race offers it. A course logo of its own

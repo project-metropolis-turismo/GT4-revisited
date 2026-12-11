@@ -57,6 +57,7 @@ std::optional<ModCourseDef> parse_mod_course(std::string_view text, const std::s
         const std::string key = to_lower(key_raw), v = value_text(val_raw);
         if (key == "name") d.name = v;
         else if (key == "donor") d.donor = to_lower(v);
+        else if (key == "city") d.city = to_lower(v);
         else if (key == "max_cars") {
             const int n = std::atoi(v.c_str());
             if (n < 1 || n > 255) return fail("[course] max_cars: 1 to 255");

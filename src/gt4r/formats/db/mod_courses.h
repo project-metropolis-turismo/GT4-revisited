@@ -30,6 +30,7 @@ struct ModCourseDef {
     std::string file;                // the definition's path (crs/<label>.ini)
     std::optional<u8> max_cars;      // COURSE +0x11
     std::optional<u8> surface;       // COURSE +0x10: 0 dry, 1 wet, 2 dirt, 3 snow
+    std::string city;                // the course file whose slots it lacks it takes (formats/course/course_city.h; "": none)
 };
 
 // A definition file's text, for the course `label`; nullopt (and `error`) when it cannot be used.
