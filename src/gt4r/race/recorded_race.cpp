@@ -1,4 +1,5 @@
 #include "gt4r/race/recorded_race.h"
+#include "gt4r/formats/course/course_city.h"
 
 #include "gt4r/disc/disc.h"
 #include "gt4r/formats/course/course_file.h"
@@ -55,7 +56,7 @@ RecordedRace::RecordedRace(Disc& disc, db::SpecDb& sdb, sim::ai::DemoRun run) : 
     if (!ev) throw std::runtime_error("the recording's event is not in the database");
     for (const db::CourseEntry& c : sdb.courses())
         if (c.id == u32(d.code_b8)) course_ = c.label;
-    const std::optional<Bytes> data = read("crs/" + course_);
+    const std::optional<Bytes> data = course::read_course(read, course_);
     if (!data) throw std::runtime_error("no course " + course_);
     const course::CourseFile file = course::CourseFile::parse(*data);
     const std::optional<course::Runway> road = course::course_road(file, *data);

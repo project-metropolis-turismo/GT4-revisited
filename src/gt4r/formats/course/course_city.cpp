@@ -71,27 +71,25 @@ std::string course_city(std::string_view ini_text) {
     return {};
 }
 
-gt3r::Vfs::Composer course_city_composer() {
-    return [](const std::string& path, const gt3r::Vfs::PlainReader& plain) -> std::optional<Bytes> {
-        // crs/<label>: a course file's path (no extension, no folder below crs/).
-        if (!path.starts_with("crs/") || path.find_first_of("./", 4) != std::string::npos) return std::nullopt;
-        const std::optional<Bytes> ini = plain(path + ".ini");
-        if (!ini) return std::nullopt;
-        const std::string city = course_city(std::string_view(reinterpret_cast<const char*>(ini->data()), ini->size()));
-        if (city.empty() || "crs/" + city == path) return std::nullopt;
-        const std::optional<Bytes> route = plain(path), whole = plain("crs/" + city);
-        if (!route) return std::nullopt;
-        if (!whole) {
-            LOG_WARN("Course %s: its city crs/%s is not there", path.c_str(), city.c_str());
-            return std::nullopt;
-        }
-        try {
-            return compose_course(*route, *whole);
-        } catch (const std::exception& e) {
-            LOG_WARN("Course %s over crs/%s: %s", path.c_str(), city.c_str(), e.what());
-            return std::nullopt;
-        }
-    };
+std::optional<Bytes> read_course(const FileReader& read, const std::string& label) {
+    const std::string path = "crs/" + label;
+    std::optional<Bytes> route = read(path);
+    if (!route || label.find_first_of("./") != std::string::npos) return route;
+    const std::optional<Bytes> ini = read(path + ".ini");
+    if (!ini) return route;
+    const std::string city = course_city(std::string_view(reinterpret_cast<const char*>(ini->data()), ini->size()));
+    if (city.empty() || city == label) return route;
+    const std::optional<Bytes> whole = read("crs/" + city);
+    if (!whole) {
+        LOG_WARN("Course %s: its city crs/%s is not there", label.c_str(), city.c_str());
+        return std::nullopt;
+    }
+    try {
+        return compose_course(*route, *whole);
+    } catch (const std::exception& e) {
+        LOG_WARN("Course %s over crs/%s: %s", label.c_str(), city.c_str(), e.what());
+        return std::nullopt;
+    }
 }
 
 } // namespace gt4r::course

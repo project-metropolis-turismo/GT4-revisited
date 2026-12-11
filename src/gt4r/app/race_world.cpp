@@ -1,4 +1,5 @@
 #include "gt4r/app/race_world.h"
+#include "gt4r/formats/course/course_city.h"
 #include "gt4r/app/world_record.h"
 
 #include "gt4r/net/lan_rules.h"
@@ -259,7 +260,7 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
     const std::unique_ptr<race::CourseJob> ahead = app.course_ahead().take(app.vfs(), setup.course, setup.section);
     std::shared_ptr<const Bytes> course = ahead ? ahead->file() : nullptr;
     if (!course)
-        if (std::optional<Bytes> file = app.vfs()->read("crs/" + setup.course)) course = std::make_shared<const Bytes>(std::move(*file));
+        if (std::optional<Bytes> file = course::read_course([&](const std::string& f) { return app.vfs()->read(f); }, setup.course)) course = std::make_shared<const Bytes>(std::move(*file));
     if (!course || !course::CourseFile::looks_like_course(*course)) throw FormatError("There is no course file crs/" + setup.course + ".");
     if (setup.entries.empty()) throw FormatError("A race needs a car.");
     float reflection_c0 = -1, reflection_c1 = 0;

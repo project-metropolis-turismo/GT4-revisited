@@ -2,6 +2,7 @@
 // project photo_shoot's pages over it with the program's three faces drawn (the map, the finder,
 // the taken photo), and the photo taken. docs/formats/photo.md.
 
+#include "gt4r/formats/course/course_city.h"
 #include "gt4r/app/app.h"
 #include "gt4r/app/menu_cursor.h"
 #include "gt4r/app/menu_page_drawer.h"
@@ -110,7 +111,7 @@ public:
 private:
     void set_up(const menu::RaceRequest& q) {
         std::string course = q.course;
-        const std::optional<Bytes> file = app_.vfs()->read("crs/" + course);
+        const std::optional<Bytes> file = course::read_course([this](const std::string& f) { return app_.vfs()->read(f); }, course);
         if (!file) throw FormatError("There is no course file crs/" + course + ".");
         const ByteSpan section = course::CourseFile::parse(*file).section(*file, kSlotPhoto);
         if (section.empty()) throw FormatError("This place has no photo location.");

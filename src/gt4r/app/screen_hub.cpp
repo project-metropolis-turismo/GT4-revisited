@@ -1,6 +1,7 @@
 // The home screen with a disc open, and its Developer tools: the cars and courses by name, the menu
 // pages, the asset browser.
 
+#include "gt4r/formats/course/course_city.h"
 #include "gt4r/app/app.h"
 #include "gt4r/settings/wheel_choice.h"
 #include "gt4r/app/screen_saves.h"
@@ -53,7 +54,7 @@ std::unique_ptr<Screen> make_courses_screen(App& app) {
     std::vector<std::string> items;
     for (const db::CourseEntry& c : courses) items.push_back(c.name.empty() || c.name == c.label ? c.label : c.name + "  (" + c.label + ")");
     return make_model_viewer("Courses", std::move(items), [courses](App& a, size_t i) {
-        const std::optional<Bytes> data = a.vfs()->read("crs/" + courses[i].label);
+        const std::optional<Bytes> data = course::read_course([&](const std::string& f) { return a.vfs()->read(f); }, courses[i].label);
         if (!data) throw FormatError("Could not read crs/" + courses[i].label);
         course::ModelOptions o;
         o.sky = true;

@@ -3,11 +3,10 @@
 // Ours: a mod course over a city's file. Many courses of one city share its scenery: a mod course whose definition
 // (crs/<label>.ini [course]) names a `city` keeps only its own sections in its file (the road, its lines and lists, its
 // start), and reads the city's file (crs/<city>, a course file too) for every slot it lacks (the scenery, its reflection,
-// the backdrop). The file system puts the two together as the course is read (gt3r::Vfs::set_composer), so every reader
-// of crs/<label> sees one whole course file.
+// the backdrop). Its readers read it with read_course, which puts the two together, so each sees one whole course file.
 
 #include "gt4r/base/types.h"
-#include "vfs/vfs.h"
+#include <functional>
 
 #include <optional>
 #include <string>
@@ -22,7 +21,9 @@ Bytes compose_course(ByteSpan route, ByteSpan city);
 // The `city` of a mod course definition's text ("": none).
 std::string course_city(std::string_view ini_text);
 
-// The file system's composer for courses over a city: crs/<label> whose crs/<label>.ini names a city.
-gt3r::Vfs::Composer course_city_composer();
+// The course file crs/<label> as the game reads it: over its city's if its definition (crs/<label>.ini) names one, else as
+// it is; nullopt when there is none (or its city is not there: a warning logged).
+using FileReader = std::function<std::optional<Bytes>(const std::string& path)>;
+std::optional<Bytes> read_course(const FileReader& read, const std::string& label);
 
 } // namespace gt4r::course

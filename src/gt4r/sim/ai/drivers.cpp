@@ -1,4 +1,5 @@
 #include "gt4r/sim/ai/drivers.h"
+#include "gt4r/formats/course/course_city.h"
 
 #include "base/ee_math.h"
 #include "gt4r/sim/ai/drivers_prologue.h"
@@ -112,7 +113,7 @@ std::optional<course::AiData> Field::read(Disc& disc, const std::string& course,
             if (!course::AiData::looks_like(*data)) return std::nullopt;
             return course::AiData::parse(*data);
         }
-        if (const std::optional<Bytes> file = vfs->read("crs/" + course); file && course::CourseFile::looks_like_course(*file))
+        if (const std::optional<Bytes> file = course::read_course([&](const std::string& f) { return vfs->read(f); }, course); file && course::CourseFile::looks_like_course(*file))
             if (std::optional<course::AiData> a = course::ai_from_course(course::CourseFile::parse(*file), *file)) return a;
     }
     gt3r::Volume& vol = disc.volume();

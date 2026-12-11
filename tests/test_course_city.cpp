@@ -95,7 +95,10 @@ TEST(course_city_files) {
         const std::optional<Bytes> route = gt3r::read_host_file(route_path), whole = gt3r::read_host_file((fs::path(dir) / city).string());
         CHECK(route && whole);
         if (!route || !whole) continue;
-        const Bytes c = course::compose_course(*route, *whole);
+        const std::optional<Bytes> read = course::read_course([](const std::string& f) { return gt3r::read_host_file(std::string(std::getenv("GT4R_TEST_CITY_DIR")) + "/" + f.substr(4)); },
+                                                              e.path().stem().string());
+        CHECK(read.has_value());
+        const Bytes c = read ? *read : Bytes{};
         CHECK(course::CourseFile::looks_like_course(c));
         const course::CourseFile f = course::CourseFile::parse(c), fr = course::CourseFile::parse(*route), fc = course::CourseFile::parse(*whole);
         const auto same = [](ByteSpan a, ByteSpan b) {

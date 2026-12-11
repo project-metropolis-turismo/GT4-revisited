@@ -1,4 +1,5 @@
 #include "gt4r/race/course_ahead.h"
+#include "gt4r/formats/course/course_city.h"
 
 #include "base/log.h"
 #include "gt4r/race/course_scene.h"
@@ -49,7 +50,7 @@ void CourseJob::make(gt3r::render::GpuContext& gpu) {
     };
     try {
         if (!dropped())
-            if (std::optional<Bytes> f = vfs_.read("crs/" + course_)) file = std::make_shared<const Bytes>(std::move(*f));
+            if (std::optional<Bytes> f = course::read_course([this](const std::string& f) { return vfs_.read(f); }, course_)) file = std::make_shared<const Bytes>(std::move(*f));
         read_ms = ms();
         {
             std::lock_guard lock(mutex_);
