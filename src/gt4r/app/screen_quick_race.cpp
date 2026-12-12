@@ -184,7 +184,8 @@ class QuickRaceScreen : public Screen {
 public:
     // `only_list`: a mod events list's file (a front page's): its garage and chapters alone, under the list's title.
     // `garage`: open on the list's garage alone (Triangle there closes the screen).
-    explicit QuickRaceScreen(App& app, std::string only_list = {}, std::string music = {}, bool garage = false, const std::string& event = {})
+    explicit QuickRaceScreen(App& app, std::string only_list = {}, std::string music = {}, bool garage = false, const std::string& event = {},
+                             ModListGo go = ModListGo::Page)
         : app_(app), music_(std::move(music)) {
         db::SpecDb* sdb = app.db();
         if (!sdb || !app.vfs()) throw FormatError("This disc's events are not read yet.");
@@ -224,6 +225,7 @@ public:
                 if (events_[i].kind == Kind::ModEvent && events_[i].id == "mod:" + only_list + "#" + event) {
                     pages_.clear(), event_ = int(i);
                     open_setup();
+                    direct_go_ = go; // (its race started at once, the screen left when it is over)
                     break;
                 }
         script_from_env();
@@ -234,6 +236,16 @@ public:
         if (!music_.empty() && !app.audio().music_playing() && !app.audio().play_music_file(music_, true, audio::stream_request(115.0f / 128.0f)))
             LOG_WARN("Quick race: the music %s did not play", music_.c_str()), music_.clear();
         if (typing_) return edit(app);
+        // An event's race (or practice) asked for by its page: started at once, the screen left when it is over (a series
+        // kept for its standings).
+        if (direct_go_ != ModListGo::Page) {
+            if (!went_) {
+                went_ = true, practice_ = direct_go_ == ModListGo::Practice;
+                start(app);
+                return;
+            }
+            if (error_.empty() && (pages_.empty() || pages_.back().kind != Page::Series)) return app.pop();
+        }
         if (!error_.empty() && app.menu().pressed(PadButton::Cross)) error_.clear();
         if (script_start_) {
             script_start_ = false;
@@ -694,11 +706,7 @@ private:
         std::vector<PickedCar> garage;
         if (garage_list) {
             garage = garage_of(e.list);
-            if (garage_pick_ < 0) { // the car its garage page made the one to drive ([quickrace_mod_garage] `<list file>#drive`)
-                const std::string d = app_.config().get(kModGarageSection, mod_lists_[size_t(e.list)].file + "#drive").value_or("");
-                const auto it = std::find_if(garage.begin(), garage.end(), [&](const PickedCar& c) { return c.label == d.substr(0, d.find(':')); });
-                garage_pick_ = it == garage.end() ? 0 : int(it - garage.begin());
-            }
+            if (garage_pick_ < 0) garage_pick_ = drive_pick(e.list, garage);
             if (garage.empty()) r.info("Car", "None yet: win one in the Garage");
             else {
                 std::vector<std::string> names;
@@ -1007,6 +1015,14 @@ private:
         return db::series_races(m) > 1 ? std::string("The most points") : std::string("Finish first");
     }
     // Whether a run met a mod event's goal, and what to say of it.
+    // The car of the list's garage its garage page made the one to drive ([quickrace_mod_garage] `<list file>#drive`),
+    // else the first.
+    int drive_pick(int list, const std::vector<PickedCar>& garage) const {
+        const std::string d = app_.config().get(kModGarageSection, mod_lists_[size_t(list)].file + "#drive").value_or("");
+        const auto it = std::find_if(garage.begin(), garage.end(), [&](const PickedCar& c) { return c.label == d.substr(0, d.find(':')); });
+        return it == garage.end() ? 0 : int(it - garage.begin());
+    }
+
     static std::pair<bool, std::string> judge(const db::ModEvent& m, const menu::RaceResult& r) {
         if (!r.finished) return {false, "Not finished"};
         switch (m.goal) {
@@ -1288,6 +1304,7 @@ private:
         if (mod_lists_[size_t(e.list)].slots > 0) { // (a list with a garage: one of its cars)
             const std::vector<PickedCar> g = garage_of(e.list);
             if (g.empty()) return;
+            if (garage_pick_ < 0) garage_pick_ = drive_pick(e.list, g);
             grid.car = g[size_t(std::clamp(garage_pick_, 0, int(g.size()) - 1))];
         }
         for (const db::ModEventCar& o : m.opponents) // (a paint past the car's last: its last)
@@ -1298,6 +1315,15 @@ private:
             grid.opponents.resize(size_t(std::max(0, field)));
         }
         const std::string id = e.id, key = mod_key(e);
+        if (practice_) { // (its first race alone, the result not kept)
+            grid.opponents.clear();
+            mod_aids_ = true;
+            struct Off {
+                bool& b;
+                ~Off() { b = false; }
+            } off{mod_aids_};
+            return start_grid(app, grid, [](const menu::RaceResult&) {});
+        }
         if (db::is_series(m)) {
             Series sr;
             sr.event = int(&e - events_.data()), sr.grid = grid;
@@ -1522,6 +1548,8 @@ private:
     int challenge_paint_ = -1, replace_ = 0, garage_pick_ = 0; // a car challenge's page's choices; a garage list's event's car
     int aids_ = 0;          // a mod event's or car challenge's driving aids: 0 none, 1 the TCS, 2 the TCS and ASM ([quickrace] aids)
     bool mod_aids_ = false; // start_grid for a mod event (its aids_)
+    ModListGo direct_go_ = ModListGo::Page; // an event's page asked for its race (or practice) at once
+    bool went_ = false, practice_ = false; // (that race started; a practice: its first race alone, not counted)
     // The custom race.
     CustomRace custom_;
     std::vector<CustomRace> saved_;
@@ -1545,8 +1573,9 @@ private:
 } // namespace
 
 std::unique_ptr<Screen> make_quick_race_screen(App& app) { return std::make_unique<QuickRaceScreen>(app); }
-std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list, const std::string& music, bool garage, const std::string& event) {
-    return std::make_unique<QuickRaceScreen>(app, list, music, garage, event);
+std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list, const std::string& music, bool garage, const std::string& event,
+                                             ModListGo go) {
+    return std::make_unique<QuickRaceScreen>(app, list, music, garage, event, go);
 }
 
 } // namespace gt4r

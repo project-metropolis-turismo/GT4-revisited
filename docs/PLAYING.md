@@ -371,7 +371,10 @@ pages of their own. The chapters page shows each chapter's `label` with its `ran
 up; Up and Down move, a chapter opens once the one before it is won, and Cross opens a chapter's page. There its events
 stand as a strip of icons (each `[kind]`'s `icon` by the event's `kind`, a tick over a won one), Left and Right move,
 and the box over the strip shows the event's `logo`, `where` it is raced and whether it is won; Cross opens the event's
-own page. The keys and their defaults are in `src/gt4r/formats/db/mod_events.h`.
+own page. With an `[event_page]`, that is a page of its own: the car you race it in (the garage page's driven car)
+under its name, the kind's logo and the goal in words, then Change car (the garage page), Practice (the event's first
+race alone, the result not kept) and Continue (the race). The keys and their defaults are in
+`src/gt4r/formats/db/mod_events.h`.
 
 ```
 [kind]                     ; one per kind of event

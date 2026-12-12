@@ -102,7 +102,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
     out.file = file, out.title = stem(file);
 
     // The lines in order: [events], [chapter] and [event] start a block each; keys belong to the last one.
-    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
+    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, EventPage, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
     struct Pending {
         ModEvent e;
         int line = 0;
@@ -178,6 +178,9 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             } else if (name == "chapter_page") {
                 block = Block::ChapterPage;
                 if (!out.chapter_page) out.chapter_page.emplace();
+            } else if (name == "event_page") {
+                block = Block::EventPage;
+                if (!out.event_page) out.event_page.emplace();
             }
             else if (name == "home") {
                 block = Block::Home;
@@ -412,6 +415,35 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             else if (key == "icon") k.icon = v;
             else if (key == "logo") k.logo = v;
             else warn(n, key + " is not read");
+            break;
+        }
+        case Block::EventPage: {
+            ModEventList::EventPage& g = *out.event_page;
+            using P = ModEventList::EventPage;
+            static const std::map<std::string, std::string P::*> texts{
+                {"title", &P::title}, {"change_car", &P::change_car}, {"practice", &P::practice}, {"go", &P::go},
+                {"help_change_car", &P::help_change_car}, {"help_practice", &P::help_practice}, {"goal_win", &P::goal_win},
+                {"goal_series", &P::goal_series}, {"goal_lap", &P::goal_lap}, {"goal_average", &P::goal_average},
+                {"goal_time", &P::goal_time}, {"goal_points", &P::goal_points}};
+            static const std::map<std::string, int P::*> numbers{
+                {"car_x", &P::car_x}, {"car_y", &P::car_y}, {"car_width", &P::car_width}, {"car_height", &P::car_height},
+                {"name_x", &P::name_x}, {"name_y", &P::name_y}, {"logo_x", &P::logo_x}, {"logo_y", &P::logo_y},
+                {"text_x", &P::text_x}, {"text_y", &P::text_y}, {"text_width", &P::text_width}, {"items_x", &P::items_x},
+                {"items_y", &P::items_y}, {"item_step", &P::item_step}};
+            static const std::map<std::string, std::pair<float P::*, std::array<float, 2>>> fractions{
+                {"car_yaw", {&P::car_yaw, {-360, 360}}}, {"car_distance", {&P::car_distance, {1, 50}}},
+                {"car_eye", {&P::car_eye, {-10, 20}}}, {"car_fov", {&P::car_fov, {5, 120}}}};
+            if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
+            else if (const auto i = numbers.find(key); i != numbers.end()) {
+                const std::optional<int> k = number(v);
+                if (!k || *k < -1280 || *k > 1280) warn(n, key + " = " + v + ": a number of pixels");
+                else g.*(i->second) = *k;
+            } else if (const auto f = fractions.find(key); f != fractions.end()) {
+                char* end = nullptr;
+                const float x = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || x < f->second.second[0] || x > f->second.second[1]) warn(n, key + " = " + v + ": a number");
+                else g.*(f->second.first) = x;
+            } else warn(n, key + " is not read");
             break;
         }
         case Block::ChaptersPage:

@@ -160,6 +160,21 @@ TEST(mod_events_chapter_pages) {
     CHECK(warnings.size() == 1); // wide
 }
 
+TEST(mod_events_event_page) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[event_page]\ntitle = Event\ngo = RACE\nhelp_practice = Alone.\ngoal_lap = Under {time}.\ncar_x = 30\ncar_yaw = 25\n"
+        "items_y = 320\ncar_fov = 500\nnope = 1\n[event]\nid = e1\ncourse = msr_a\n",
+        "events/p.ini", &warnings);
+    CHECK(l && l->event_page);
+    if (l && l->event_page) {
+        const db::ModEventList::EventPage& p = *l->event_page;
+        CHECK(p.title == "Event" && p.go == "RACE" && p.practice == "PRACTICE" && p.help_practice == "Alone." && p.goal_lap == "Under {time}.");
+        CHECK(p.car_x == 30 && p.car_yaw == 25 && p.items_y == 320 && p.car_fov == 30);
+    }
+    CHECK(warnings.size() == 2); // car_fov, nope
+}
+
 TEST(mod_events_lap_time) {
     CHECK(db::parse_lap_time("0:25.00") == 25000);
     CHECK(db::parse_lap_time("1:02.345") == 62345);

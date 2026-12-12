@@ -87,6 +87,19 @@
 //   not_raced =, won =              ; an event's state
 //   note_open =, note_won =         ; the note while the chapter is open, and once it is won
 //
+//   [event_page]                    ; optional: an event's own page (from its chapter's page): the car it is raced in (the
+//                                   ; garage's driven car), its name, the kind's logo, the goal in words (or the help of the
+//                                   ; item under the cursor), and the items: change_car (the garage's page), practice (the
+//                                   ; race alone, not counted), go (the race)
+//   title =                         ; optional: the tab
+//   change_car =, practice =, go =  ; the items' labels; help_change_car =, help_practice = their help
+//   goal_win =, goal_series =, goal_lap =, goal_average =, goal_time =, goal_points = ; the goal's words ({laps}, {time},
+//                                   ; {points}, {races} put in; default: ours)
+//   car_x =, car_y =, car_width =, car_height =, name_x =, name_y = ; (each its own line) the car's picture and its name
+//   car_yaw =, car_distance =, car_eye =, car_fov = ; the car's camera, as [garage_page]'s
+//   logo_x =, logo_y =, text_x =, text_y =, text_width = ; the logo and the text, centred on their x
+//   items_x =, items_y =, item_step = ; the items
+//
 //   [car]                           ; a car challenge: the car won by a lap under a time on a course, as many laps as it takes
 //   car = <car>                     ; the car's label
 //   course = msr_fishermans_03
@@ -226,6 +239,19 @@ struct ModEventList {
         std::string not_raced = "Not raced yet", won = "Won", note_open, note_won;
     };
     std::optional<ChapterPage> chapter_page;
+    // An event's own page ([event_page]), opened from its chapter's page: the car it is raced in, its kind's logo, its goal
+    // (or the help of the item under the cursor) and Change car, Practice, Continue.
+    struct EventPage {
+        std::string title, change_car = "CHANGE CAR", practice = "PRACTICE", go = "CONTINUE";
+        std::string help_change_car, help_practice;
+        // The goal's text by goal ({laps}, {time}, {points}, {races} put in); "": ours (app/screen_mod_chapters.cpp).
+        std::string goal_win, goal_series, goal_lap, goal_average, goal_time, goal_points;
+        int car_x = 40, car_y = 200, car_width = 260, car_height = 160, name_x = 40, name_y = 150;
+        int logo_x = 465, logo_y = 138, text_x = 450, text_y = 180, text_width = 300;
+        int items_x = 322, items_y = 318, item_step = 25;
+        float car_yaw = 40, car_distance = 5.5f, car_eye = 1.2f, car_fov = 30;
+    };
+    std::optional<EventPage> event_page;
     int garage_slots = 0; // 0: no garage (the player picks any car)
     std::vector<ModCarChallenge> cars;
     std::vector<ModEventChapter> chapters;

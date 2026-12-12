@@ -10,9 +10,17 @@
 // A chapter's page: its events as a strip of icons in boxes ([kind] icon by the event's `kind`, `done_mark` over a won
 // one's), Left and Right move along it; the box over the strip shows the event under the cursor: its kind's logo, where
 // it is raced (`where`, else its name) and its state. The chapter's label under the box, and a note on the right (the
-// chapter open, or won). Cross opens the event's page (make_mod_list_screen, that event alone), Triangle goes back.
+// chapter open, or won). Cross opens the event's page ([event_page]; without one, make_mod_list_screen with that event
+// alone), Triangle goes back.
+//
+// An event's page: the car it is raced in (the garage page's driven car, else the garage's first) standing in its paint,
+// its name over it, the event's kind's logo, and its goal in words ({laps}, {time}, {points}, {races} put in) or, on
+// Change car and Practice, their help. Change car opens the garage's page; Practice the event's first race alone, not
+// counted; Continue the race (make_mod_list_screen with the event and ModListGo).
 
 #include "gt4r/app/app.h"
+#include "gt4r/app/car_picker.h"
+#include "gt4r/app/car_preview.h"
 #include "gt4r/app/mod_menu_draw.h"
 #include "gt4r/app/picture_font.h"
 
@@ -86,6 +94,21 @@ protected:
     }
     bool chapter_open(size_t c) const { return c == 0 || chapter_won(c - 1); }
     static std::string label_of(const db::ModEventChapter& c) { return c.label.empty() ? c.name : c.label; }
+    // The car the list's events are raced in: its garage page's driven car (config.ini [quickrace_mod_garage]
+    // `<list>#drive`), else its garage's first; none without a garage.
+    std::optional<PickedCar> driven() const {
+        std::vector<PickedCar> g;
+        for (std::string_view item : gt3r::split(app_.config().get("quickrace_mod_garage", list_).value_or(""), ',')) {
+            const std::string t(gt3r::trim(item));
+            const size_t colon = t.find(':');
+            if (!t.empty()) g.push_back({t.substr(0, colon), colon == std::string::npos ? 0 : std::atoi(t.c_str() + colon + 1)});
+        }
+        if (g.empty()) return std::nullopt;
+        const std::string d = app_.config().get("quickrace_mod_garage", list_ + "#drive").value_or("");
+        for (const PickedCar& c : g)
+            if (c.label == d.substr(0, d.find(':'))) return c;
+        return g.front();
+    }
 
     void step(App& app, double dt) {
         if (!music_.empty() && !app.audio().music_playing() && !app.audio().play_music_file(music_, true, audio::stream_request(kMusicLevel)))
@@ -127,6 +150,124 @@ protected:
     float in_ = 0, clock_ = 0, help_since_ = 0;
 };
 
+// "0'47.30": minutes, seconds and hundredths.
+std::string goal_time_text(long long ms) {
+    char b[32];
+    std::snprintf(b, sizeof b, "%lld'%02lld.%02lld", ms / 60000, ms / 1000 % 60, ms / 10 % 100);
+    return b;
+}
+
+// `text` with {laps}, {time}, {points} and {races} put in.
+std::string fill(std::string text, const db::ModEvent& e) {
+    const std::pair<const char*, std::string> keys[] = {{"{laps}", std::to_string(e.laps)}, {"{time}", goal_time_text(e.time_ms)},
+                                                        {"{points}", std::to_string(e.points)}, {"{races}", std::to_string(1 + e.more.size())}};
+    for (const auto& [k, v] : keys)
+        for (size_t at = text.find(k); at != std::string::npos; at = text.find(k, at + v.size())) text.replace(at, std::strlen(k), v);
+    return text;
+}
+
+// The goal in words: the page's text for it, else ours.
+std::string goal_words(const db::ModEventList::EventPage& p, const db::ModEvent& e) {
+    const bool series = !e.more.empty();
+    const auto pick = [](const std::string& theirs, const char* ours) { return theirs.empty() ? std::string(ours) : theirs; };
+    switch (e.goal) {
+    case db::ModEvent::Goal::Lap: return fill(pick(p.goal_lap, "Set a lap under {time}. Your best of {laps} laps counts."), e);
+    case db::ModEvent::Goal::Average: return fill(pick(p.goal_average, "Average under {time} a lap over {laps} laps."), e);
+    case db::ModEvent::Goal::Time:
+        return fill(pick(p.goal_time, series ? "Finish the {races} races within {time} in all." : "Finish {laps} laps within {time}."), e);
+    case db::ModEvent::Goal::Points: return fill(pick(p.goal_points, "Score {points} points over {races} races."), e);
+    case db::ModEvent::Goal::Win: break;
+    }
+    return series ? fill(pick(p.goal_series, "Win the series: {races} races, the most points."), e) : fill(pick(p.goal_win, "Win the race: {laps} laps."), e);
+}
+
+class ModEventScreen : public ModChapterBase {
+public:
+    ModEventScreen(App& app, std::string list, std::string music, size_t chapter, size_t event)
+        : ModChapterBase(app, std::move(list), std::move(music)), chapter_(chapter), event_(event), cars_(CarCatalog::of(app)), preview_(app) {
+        if (data_.event_page) page_ = *data_.event_page;
+        garage_ = data_.garage_page.has_value() && data_.garage_slots > 0;
+        cursor_ = 2; // (on Continue)
+    }
+
+    void update(App& app, double dt) override {
+        step(app, dt);
+        car_since_ += float(dt);
+        if (!event() || app.menu().pressed(PadButton::Triangle)) return app.pop();
+        const int was = cursor_;
+        const int first = garage_ ? 0 : 1; // (Change car only with a garage page)
+        if (app.menu().pressed(PadButton::Up) && cursor_ > first) cursor_--, beep("cursor");
+        if (app.menu().pressed(PadButton::Down) && cursor_ < 2) cursor_++, beep("cursor");
+        if (cursor_ != was) help_since_ = 0;
+        if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
+            beep("ok");
+            if (cursor_ == 0) return app.push(make_mod_garage_screen(app, list_, music_));
+            app.push(make_mod_list_screen(app, list_, music_, false, event()->id, cursor_ == 1 ? ModListGo::Practice : ModListGo::Race));
+        }
+    }
+
+    void render(App&, Ui& ui) override {
+        float px = 1, x0 = 0, level = 0;
+        backdrop(ui, px, x0, level);
+        SDL_Renderer* r = app_.renderer();
+        const db::ModEvent* e = event();
+        if (!e) return;
+        const auto X = [&](int v) { return x0 + float(v) * px; };
+        const auto Y = [&](int v) { return float(v) * px; };
+        mod_menu::draw_tab(ui, r, help_font_, page_.title, x0, px, level);
+        // The car it is raced in, its name over it.
+        if (const std::optional<PickedCar> car = driven()) {
+            if (car->label != shown_) shown_ = car->label, car_since_ = 0;
+            CarPreview::Pose pose;
+            pose.yaw = page_.car_yaw, pose.distance = page_.car_distance, pose.eye = page_.car_eye, pose.fov = page_.car_fov, pose.opacity = level;
+            const SDL_FRect at{X(page_.car_x), Y(page_.car_y), float(page_.car_width) * px, float(page_.car_height) * px};
+            preview_.draw(r, car->label, car->paint, at, pose);
+            if (cars_ && items_font_.ok())
+                mod_menu::draw_item(r, items_font_, home_, cars_->name(car->label), X(page_.name_x), Y(page_.name_y), px, level, false, clock_, false,
+                                    float(page_.car_width) * px);
+        }
+        // The kind's logo, centred.
+        if (SDL_Texture* logo = [&]() -> SDL_Texture* { const db::ModEventList::Kind* k = kind_of(*e); return k ? picture(k->logo) : nullptr; }()) {
+            float w = 0, h = 0;
+            SDL_GetTextureSize(logo, &w, &h);
+            draw_picture(logo, X(page_.logo_x) - w * px / 2, Y(page_.logo_y), px, {1, 1, 1, level});
+        }
+        // The goal, or the help of the item under the cursor: wrapped and centred, brightened in as the help text is.
+        const std::string text = cursor_ == 0 ? page_.help_change_car : cursor_ == 1 ? page_.help_practice : goal_words(page_, *e);
+        const float shown = help_since_ - home_.help_delay;
+        const float a = level * (home_.help_fade > 0 ? std::clamp(shown / home_.help_fade, 0.0f, 1.0f) : shown >= 0 ? 1.0f : 0.0f);
+        if (help_font_.ok() && a > 0) {
+            float y = Y(page_.text_y);
+            for (const std::string& l : help_font_.wrap(text, float(page_.text_width) * px, px)) {
+                const float lx = X(page_.text_x) - help_font_.width(l, px) / 2;
+                if (home_.help_shadow_a > 0)
+                    help_font_.draw(r, l, lx + home_.help_shadow_x * px, y + home_.help_shadow_y * px, px, {0, 0, 0, home_.help_shadow_a * a});
+                help_font_.draw(r, l, lx, y, px, {0.9f, 0.9f, 0.9f, a});
+                y += (help_font_.height() + 3) * px;
+            }
+        }
+        // The items.
+        const std::string labels[3] = {page_.change_car, page_.practice, page_.go};
+        for (int i = garage_ ? 0 : 1; i < 3; ++i)
+            mod_menu::draw_item(r, items_font_, home_, labels[i], X(page_.items_x), Y(page_.items_y + i * page_.item_step), px, level, i == cursor_, clock_);
+    }
+
+private:
+    const db::ModEvent* event() const {
+        if (chapter_ >= data_.chapters.size() || event_ >= data_.chapters[chapter_].events.size()) return nullptr;
+        return &data_.chapters[chapter_].events[event_];
+    }
+
+    db::ModEventList::EventPage page_;
+    size_t chapter_ = 0, event_ = 0;
+    std::shared_ptr<CarCatalog> cars_;
+    CarPreview preview_;
+    bool garage_ = false;
+    int cursor_ = 2;
+    float car_since_ = 0;
+    std::string shown_;
+};
+
 class ModChapterScreen : public ModChapterBase {
 public:
     ModChapterScreen(App& app, std::string list, std::string music, size_t chapter) : ModChapterBase(app, std::move(list), std::move(music)), chapter_(chapter) {
@@ -143,7 +284,8 @@ public:
         if (app.menu().pressed(PadButton::Right)) cursor_ = (cursor_ + 1) % n, beep("cursor");
         if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
             beep("ok");
-            app.push(make_mod_list_screen(app, list_, music_, false, events[size_t(cursor_)].id));
+            if (data_.event_page) app.push(std::make_unique<ModEventScreen>(app, list_, music_, chapter_, size_t(cursor_)));
+            else app.push(make_mod_list_screen(app, list_, music_, false, events[size_t(cursor_)].id));
         }
     }
 

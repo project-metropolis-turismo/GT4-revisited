@@ -430,8 +430,11 @@ std::unique_ptr<Screen> make_quick_race_screen(App& app);
 // Quick race with one mod events list alone (its file, events/<name>.ini): a front page's (app/screen_mod_front.cpp);
 // `music` (a host path, "" none) loops on its pages, again after each race. `garage`: its Garage page alone; `event`
 // (an event's id): that event's page alone, leaving it leaves the screen.
+// `go`: with `event`, its race (Race) or its first race alone, not counted (Practice) started at once, the screen left when
+// it is over.
+enum class ModListGo { Page, Race, Practice };
 std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list, const std::string& music = {}, bool garage = false,
-                                             const std::string& event = {});
+                                             const std::string& event = {}, ModListGo go = ModListGo::Page);
 // A mod events list's front page (title_menu = yes): its picture and music, then the list (make_mod_list_screen). `on_leave`
 // runs as it closes (the title's music back).
 std::unique_ptr<Screen> make_mod_front_screen(App& app, const std::string& list, std::function<void()> on_leave);
