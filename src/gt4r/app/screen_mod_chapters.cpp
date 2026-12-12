@@ -188,6 +188,10 @@ public:
         if (data_.event_page) page_ = *data_.event_page;
         garage_ = data_.garage_page.has_value() && data_.garage_slots > 0;
         cursor_ = 2; // (on Continue)
+        // The car's name: the help text's font (every letter and figure), larger.
+        if (!home_.help_font.empty() && app.vfs() && name_font_.load(app.renderer(), *app.vfs(), home_.help_font))
+            name_font_.set_scale(name_font_.scale() * kNameSize);
+        if (const std::optional<PickedCar> car = driven()) preview_.prepare(car->label, car->paint); // (built while the page opens)
     }
 
     void update(App& app, double dt) override {
@@ -201,7 +205,7 @@ public:
         if (cursor_ != was) help_since_ = 0;
         if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
             beep("ok");
-            if (cursor_ == 0) return app.push(make_mod_garage_screen(app, list_, music_));
+            if (cursor_ == 0) return app.push(make_mod_garage_screen(app, list_, music_, true));
             app.push(make_mod_list_screen(app, list_, music_, false, event()->id, cursor_ == 1 ? ModListGo::Practice : ModListGo::Race));
         }
     }
@@ -222,8 +226,8 @@ public:
             pose.yaw = page_.car_yaw, pose.distance = page_.car_distance, pose.eye = page_.car_eye, pose.fov = page_.car_fov, pose.opacity = level;
             const SDL_FRect at{X(page_.car_x), Y(page_.car_y), float(page_.car_width) * px, float(page_.car_height) * px};
             preview_.draw(r, car->label, car->paint, at, pose);
-            if (cars_ && items_font_.ok())
-                mod_menu::draw_item(r, items_font_, home_, cars_->name(car->label), X(page_.name_x), Y(page_.name_y), px, level, false, clock_, false,
+            if (cars_ && name_font_.ok())
+                mod_menu::draw_item(r, name_font_, home_, cars_->name(car->label), X(page_.name_x), Y(page_.name_y), px, level, false, clock_, false,
                                     float(page_.car_width) * px);
         }
         // The kind's logo, centred.
@@ -258,7 +262,9 @@ private:
         return &data_.chapters[chapter_].events[event_];
     }
 
+    static constexpr float kNameSize = 1.6f; // the car's name, to the help text
     db::ModEventList::EventPage page_;
+    PictureFont name_font_;
     size_t chapter_ = 0, event_ = 0;
     std::shared_ptr<CarCatalog> cars_;
     CarPreview preview_;
@@ -308,7 +314,11 @@ public:
             if (SDL_Texture* logo = k ? picture(k->logo) : nullptr) draw_picture(logo, bx + 16 * px, by + 9 * px, px, {1, 1, 1, level});
             else if (help_font_.ok()) help_font_.draw(r, e.kind.empty() ? e.name : e.kind, bx + 16 * px, by + 12 * px, px, {kGold.r, kGold.g, kGold.b, level});
             if (help_font_.ok()) {
-                help_font_.draw(r, e.where.empty() ? e.name : e.where, bx + 16 * px, by + 39 * px, px, {0.5f, 0.63f, 0.75f, level});
+                // Where it runs, made smaller (to three quarters) then narrower to stay in the box.
+                const std::string where = e.where.empty() ? e.name : e.where;
+                const float room = bw - 32 * px, w = help_font_.width(where, px), k = w > room ? room / w : 1;
+                help_font_.draw(r, where, bx + 16 * px, by + 39 * px + help_font_.height() * px * (1 - std::max(0.75f, k)) / 2, px,
+                                {0.5f, 0.63f, 0.75f, level}, k, std::max(0.75f, k));
                 help_font_.draw(r, won(e) ? page_.won : page_.not_raced, bx + 16 * px, by + 89 * px, px, {0.63f, 0.63f, 0.63f, level});
             }
         }

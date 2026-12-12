@@ -27,6 +27,7 @@ CarPreview::CarPreview(App& app) : app_(app) {
 }
 
 CarPreview::~CarPreview() {
+    if (target_) SDL_DestroyTexture(target_);
     cars_.clear();
     view_.reset();
 }
@@ -141,7 +142,31 @@ bool CarPreview::draw(SDL_Renderer* r, const std::string& label, int paint, cons
     items_.clear();
     c->visual->add_shadow_items(items_, state);
     c->visual->add_items(items_, state, eye);
-    view_->draw(r, rect, view, proj, eye, items_, o);
+    // Drawn into a picture of its own at the screen's pixels (the page's units are the logical presentation's, stretched
+    // to the window), then that picture onto the page over `rect`, as the menus' cars are.
+    float sx = 1, sy = 1;
+    {
+        int lw = 0, lh = 0;
+        SDL_RendererLogicalPresentation mode;
+        SDL_FRect lr;
+        if (SDL_GetRenderLogicalPresentation(r, &lw, &lh, &mode) && lw > 0 && lh > 0 && SDL_GetRenderLogicalPresentationRect(r, &lr))
+            sx = std::max(lr.w / float(lw), 0.25f), sy = std::max(lr.h / float(lh), 0.25f);
+    }
+    const int tw = std::max(1, int(rect.w * sx + 0.5f)), th = std::max(1, int(rect.h * sy + 0.5f));
+    if (target_ && (target_->w != tw || target_->h != th)) SDL_DestroyTexture(target_), target_ = nullptr;
+    if (!target_) target_ = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, tw, th);
+    if (!target_) return false;
+    SDL_Texture* before = SDL_GetRenderTarget(r);
+    if (!SDL_SetRenderTarget(r, target_)) return false;
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+    SDL_SetRenderDrawColor(r, 0, 0, 0, 0);
+    SDL_RenderClear(r);
+    o.composite_alpha = 1;
+    view_->draw(r, SDL_FRect{0, 0, float(tw), float(th)}, view, proj, eye, items_, o);
+    SDL_SetRenderTarget(r, before);
+    SDL_SetTextureBlendMode(target_, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureAlphaModFloat(target_, std::clamp(pose.opacity, 0.0f, 1.0f));
+    SDL_RenderTexture(r, target_, nullptr, &rect);
     return true;
 }
 

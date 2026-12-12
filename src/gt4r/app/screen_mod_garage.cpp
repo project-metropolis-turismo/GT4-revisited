@@ -1,10 +1,12 @@
 // Ours: a mod events list's garage page ([garage_page], formats/db/mod_events.h), opened from its home page
 // (app/screen_mod_home.cpp) by an item that opens the garage. The home page's picture and look (its fonts, its cursor's
 // layers, its help text's timing: app/mod_menu_draw.h), a tab with the page's title, a gold line over a panel of the
-// garage's slots ([garage] slots), each with its car's name or `empty`, and Back under them. The car of the slot under
+// garage's slots ([garage] slots), each with its car's name (in the help text's font: every letter and figure) or
+// `empty`, and Back under them. The car of the slot under
 // the cursor stands beside them in its paint (app/car_preview.h), coming in turned and nearer and settling over
 // car_swing, then still or turning (car_spin). Cross on a car makes it the car the list's events are raced in (config.ini
-// [quickrace_mod_garage] `<list file>#drive`, marked by a gold bar on its slot); on an empty slot it opens the list's car
+// [quickrace_mod_garage] `<list file>#drive`, marked by a gold bar on its slot; opened to pick it, from an event's page,
+// the page closes then); on an empty slot it opens the list's car
 // challenges (make_mod_list_screen); on Back, or Triangle, the home page again. The list's music goes on.
 
 #include "gt4r/app/app.h"
@@ -36,8 +38,8 @@ constexpr const char* kGarageSection = "quickrace_mod_garage"; // (app/screen_qu
 
 class ModGarageScreen : public Screen {
 public:
-    ModGarageScreen(App& app, std::string list, std::string music)
-        : app_(app), list_(std::move(list)), music_(std::move(music)), cars_(CarCatalog::of(app)), preview_(app) {
+    ModGarageScreen(App& app, std::string list, std::string music, bool pick)
+        : app_(app), list_(std::move(list)), music_(std::move(music)), pick_(pick), cars_(CarCatalog::of(app)), preview_(app) {
         gt3r::Vfs* vfs = app.vfs();
         if (!vfs) return;
         const std::vector<db::ModEventList> lists = db::read_mod_events(
@@ -93,6 +95,7 @@ public:
                 app.config().set(kGarageSection, list_ + "#drive", c->label + ":" + std::to_string(c->paint));
                 app.save_config();
                 drive_ = c->label;
+                if (pick_) return app.pop(); // (opened to pick the car: back where it was opened)
             } else {
                 beep("ok");
                 app.push(make_mod_list_screen(app, list_, music_, true));
@@ -144,7 +147,10 @@ public:
             const float y = top + step * float(i) + float(g.label_dy) * px;
             const float lx = x0 + float(g.label_x) * px;
             if (c && c->label == drive_) ui.fill(left + 4 * px, top + step * float(i) + 6 * px, 3 * px, step - 10 * px, Color{192, 144, 0, u8(255 * level)});
-            mod_menu::draw_item(r, items_font_, home_, label, lx, y, px, level, i == cursor_, clock_, false, left + w - lx - 8 * px);
+            // (a car's name in the help text's font, which has every letter and figure; `empty` in the items')
+            const PictureFont& font = c && help_font_.ok() ? help_font_ : items_font_;
+            const float dy = c ? (items_font_.height() - help_font_.height()) * px / 2 : 0;
+            mod_menu::draw_item(r, font, home_, label, lx, y + dy, px, level, i == cursor_, clock_, false, left + w - lx - 8 * px);
         }
         mod_menu::draw_item(r, items_font_, home_, g.back, x0 + float(g.label_x) * px, float(g.back_y) * px, px, level, cursor_ == slots_, clock_);
         // The help text of the slot (or Back) under the cursor.
@@ -177,6 +183,7 @@ private:
 
     App& app_;
     std::string list_, music_;
+    bool pick_ = false; // opened to pick the car to race in (an event's page): leaves once one is picked
     std::shared_ptr<CarCatalog> cars_;
     CarPreview preview_;
     db::ModEventList::Home home_;
@@ -193,8 +200,8 @@ private:
 
 } // namespace
 
-std::unique_ptr<Screen> make_mod_garage_screen(App& app, const std::string& list, const std::string& music) {
-    return std::make_unique<ModGarageScreen>(app, list, music);
+std::unique_ptr<Screen> make_mod_garage_screen(App& app, const std::string& list, const std::string& music, bool pick) {
+    return std::make_unique<ModGarageScreen>(app, list, music, pick);
 }
 
 } // namespace gt4r

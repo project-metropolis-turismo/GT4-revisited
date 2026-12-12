@@ -443,7 +443,8 @@ std::unique_ptr<Screen> make_mod_front_screen(App& app, const std::string& list,
 std::unique_ptr<Screen> make_mod_home_screen(App& app, const std::string& list, const std::string& music);
 // A mod events list's garage page ([garage_page]): its slots and the car of the one under the cursor; a car's slot makes it
 // the car the list's events are raced in, an empty one opens the list's car challenges (make_mod_list_screen).
-std::unique_ptr<Screen> make_mod_garage_screen(App& app, const std::string& list, const std::string& music);
+// `pick`: opened to pick the car (an event's page): it closes once one is picked.
+std::unique_ptr<Screen> make_mod_garage_screen(App& app, const std::string& list, const std::string& music, bool pick = false);
 // A mod events list's chapters page ([chapters_page]) and a chapter's page ([chapter_page]): its events as a strip, each
 // opening its own page (make_mod_list_screen with the event).
 std::unique_ptr<Screen> make_mod_chapters_screen(App& app, const std::string& list, const std::string& music);

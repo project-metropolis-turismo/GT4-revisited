@@ -11,6 +11,7 @@
 #include "render/view3d.h"
 
 #include <SDL3/SDL_rect.h>
+#include <SDL3/SDL_render.h>
 
 #include <future>
 #include <map>
@@ -54,6 +55,7 @@ private:
 
     App& app_;
     std::unique_ptr<gt3r::render::View3D> view_;
+    SDL_Texture* target_ = nullptr; // the car's picture at the screen's pixels
     std::map<std::string, std::unique_ptr<Car>> cars_; // by label#paint
     std::map<std::string, std::string> models_;          // car label -> its model's file name
     std::vector<gt3r::render::DrawItem> items_;
