@@ -245,6 +245,23 @@ TEST(mod_events_kudos_formula) {
     CHECK(std::fabs(db::event_kudos(k, timed, t) - 11.6f) < 0.01f);
 }
 
+TEST(mod_events_options_page) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[home]\npicture = front/home.png\n[home_item]\nlabel = OPTIONS\nopens = options\n"
+        "[options_page]\npicture = front/options.png\ndim = 0.2\nscenery_all = EVERYTHING\nhelp_hud = Soon.\nvalue_x = 300\nnope = 1\n"
+        "[event]\ncourse = msr_a\n",
+        "events/o.ini", &warnings);
+    CHECK(l && l->home && l->home->items.size() == 1 && l->options_page);
+    if (l && l->home && !l->home->items.empty()) CHECK(l->home->items[0].opens == "options");
+    if (l && l->options_page) {
+        const db::ModEventList::OptionsPage& g = *l->options_page;
+        CHECK(g.picture == "front/options.png" && g.dim > 0.19f && g.scenery_all == "EVERYTHING" && g.scenery == "SCENERY" && g.help_hud == "Soon.");
+        CHECK(g.value_x == 300 && g.item_x == 120 && g.hud_own == "OWN");
+    }
+    CHECK(warnings.size() == 1); // nope
+}
+
 TEST(mod_events_lap_time) {
     CHECK(db::parse_lap_time("0:25.00") == 25000);
     CHECK(db::parse_lap_time("1:02.345") == 62345);

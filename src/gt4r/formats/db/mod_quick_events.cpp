@@ -127,7 +127,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
     out.file = file, out.title = stem(file);
 
     // The lines in order: [events], [chapter] and [event] start a block each; keys belong to the last one.
-    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, EventPage, IntroPage, SetupPage, CarCpf, Kudos, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
+    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, EventPage, IntroPage, SetupPage, OptionsPage, CarCpf, Kudos, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
     struct Pending {
         ModEvent e;
         int line = 0;
@@ -213,6 +213,9 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             } else if (name == "setup_page") {
                 block = Block::SetupPage;
                 if (!out.setup_page) out.setup_page.emplace();
+            } else if (name == "options_page") {
+                block = Block::OptionsPage;
+                if (!out.options_page) out.options_page.emplace();
             } else if (name == "car_cpf")
                 block = Block::CarCpf;
             else if (name == "kudos") {
@@ -369,8 +372,8 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             if (key == "label") it.label = v;
             else if (key == "opens") {
                 const std::string o = to_lower(v);
-                if (o == "events" || o == "garage" || o == "back") it.opens = o;
-                else warn(n, "opens = " + v + ": events, garage or back");
+                if (o == "events" || o == "garage" || o == "options" || o == "back") it.opens = o;
+                else warn(n, "opens = " + v + ": events, garage, options or back");
             } else if (key == "help_title") it.help_title = v;
             else if (key == "help") it.help = v;
             else warn(n, key + " is not read");
@@ -679,6 +682,28 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             const float c = std::strtof(v.c_str(), &end);
             if (end == v.c_str() || c < 0.1f || c > 100) warn(n, key + " = " + v + ": a CPF, 0.1 .. 100");
             else out.car_cpf[key] = c;
+            break;
+        }
+        case Block::OptionsPage: {
+            ModEventList::OptionsPage& g = *out.options_page;
+            using P = ModEventList::OptionsPage;
+            static const std::map<std::string, std::string P::*> texts{
+                {"title", &P::title}, {"picture", &P::picture}, {"scenery", &P::scenery}, {"scenery_lists", &P::scenery_lists},
+                {"scenery_all", &P::scenery_all}, {"hud", &P::hud}, {"hud_gt4", &P::hud_gt4}, {"hud_own", &P::hud_own}, {"back", &P::back},
+                {"help_title", &P::help_title}, {"help_scenery", &P::help_scenery}, {"help_hud", &P::help_hud}, {"help_back", &P::help_back}};
+            static const std::map<std::string, int P::*> numbers{{"item_x", &P::item_x}, {"item_y", &P::item_y}, {"item_step", &P::item_step},
+                                                                 {"value_x", &P::value_x}, {"value_step", &P::value_step}};
+            if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
+            else if (const auto i = numbers.find(key); i != numbers.end()) {
+                const std::optional<int> k = number(v);
+                if (!k || *k < -1280 || *k > 1280) warn(n, key + " = " + v + ": a number of pixels");
+                else g.*(i->second) = *k;
+            } else if (key == "dim") {
+                char* end = nullptr;
+                const float d = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || d < 0 || d > 1) warn(n, "dim = " + v + ": 0 .. 1");
+                else g.dim = d;
+            } else warn(n, key + " is not read");
             break;
         }
         case Block::Kudos: {

@@ -397,8 +397,10 @@ CPF, `[car_cpf]`) and the player's target time between them (Left and Right), wh
 race of an event with a time goal is worth Kudos: from its time and the target against the time allowed and the car's
 par, the kind of event and its chapter's `step` (a race lost or not finished costs some), an event keeping its last
 race's. An event with `kudos` opens once the player has won that many Kudos in its chapter; the count is shown at the chapters' pages' top left
-(`[home]` `kudos_mark`, `kudos_font`). The keys and their defaults are in
-`src/gt4r/formats/db/mod_quick_events.h`.
+(`[home]` `kudos_mark`, `kudos_font`). A home item with `opens = options`
+opens the list's `[options_page]`: whether the courses use their visibility lists or draw all their scenery (F7's
+switch, set while the list's pages are open, as the player left it) and its HUD, kept for the list. The keys and their
+defaults are in `src/gt4r/formats/db/mod_quick_events.h`.
 
 ```
 [kind]                     ; one per kind of event

@@ -463,6 +463,10 @@ std::unique_ptr<Screen> make_mod_garage_screen(App& app, const std::string& list
 // A mod events list's chapters page ([chapters_page]) and a chapter's page ([chapter_page]): its events as a strip, each
 // opening its own page (make_mod_list_screen with the event).
 std::unique_ptr<Screen> make_mod_chapters_screen(App& app, const std::string& list, const std::string& music);
+// A mod events list's options page ([options_page]); apply_mod_options sets what its kept options ask of the game now
+// (the scenery's visibility lists, F7's switch).
+std::unique_ptr<Screen> make_mod_options_screen(App& app, const std::string& list, const std::string& music);
+void apply_mod_options(App& app, const std::string& list);
 std::unique_ptr<Screen> make_mod_chapter_screen(App& app, const std::string& list, const std::string& music, size_t chapter);
 // The Event creator (screen_event_creator.cpp): the player's own Gran Turismo mode events. Throws FormatError without the
 // disc's database, and on Prologue.

@@ -6,7 +6,7 @@
 // centre by sizes picked at random each time (cursor_stretch), a backing just behind it as stretched (cursor_backing),
 // and behind those its layers (cursor_layer), each stretched by its own random sizes. Up and Down move, Cross opens (the
 // list's chapters (their pages, app/screen_mod_chapters.cpp, if it has them), its garage (its page,
-// app/screen_mod_garage.cpp, if it has one), or back); a new help text waits help_delay, then brightens in over help_fade, with its
+// app/screen_mod_garage.cpp, if it has one), its options (app/screen_mod_options.cpp), or back); a new help text waits help_delay, then brightens in over help_fade, with its
 // shadow (help_shadow).
 // Triangle goes back to the front page. The list's music (menu_music) plays here and on the pages it opens.
 
@@ -19,6 +19,7 @@
 #include "gt4r/audio/app_sound.h"
 #include "gt4r/audio/sound_driver.h"
 #include "gt4r/formats/db/mod_quick_events.h"
+#include "gt4r/race/scenery_lists.h"
 #include "vfs/vfs.h"
 
 #include <SDL3/SDL_render.h>
@@ -47,7 +48,11 @@ public:
             });
         for (const db::ModEventList& l : lists)
             if (l.file == list_ && l.home)
-                home_ = *l.home, garage_page_ = l.garage_page.has_value() && l.garage_slots > 0, chapters_page_ = l.chapters_page.has_value() && !l.chapters.empty();
+                home_ = *l.home, garage_page_ = l.garage_page.has_value() && l.garage_slots > 0, chapters_page_ = l.chapters_page.has_value() && !l.chapters.empty(),
+                options_page_ = l.options_page.has_value();
+        // The list's options while its pages are open (F7's switch as it was once they are left).
+        lists_before_ = race::scenery_lists_on.load();
+        if (options_page_) apply_mod_options(app, list_);
         if (!home_.picture.empty()) picture_ = load_mod_png(app.renderer(), *vfs, home_.picture, SDL_SCALEMODE_LINEAR);
         if (!home_.item_font.empty() && items_font_.load(app.renderer(), *vfs, home_.item_font) && home_.item_scale > 0)
             items_font_.set_scale(home_.item_scale);
@@ -56,6 +61,7 @@ public:
     }
     ~ModHomeScreen() override {
         if (picture_) SDL_DestroyTexture(picture_);
+        if (options_page_) race::scenery_lists_on = lists_before_;
     }
 
     bool follows_aspect() const override { return true; }
@@ -85,6 +91,10 @@ public:
             if (to == "back") return app.pop();
             if (to == "garage" && garage_page_) return app.push(make_mod_garage_screen(app, list_, music_));
             if (to == "events" && chapters_page_) return app.push(make_mod_chapters_screen(app, list_, music_));
+            if (to == "options") {
+                if (options_page_) app.push(make_mod_options_screen(app, list_, music_));
+                return;
+            }
             app.push(make_mod_list_screen(app, list_, music_, to == "garage"));
         }
     }
@@ -120,6 +130,8 @@ private:
     PictureFont items_font_, help_font_;
     bool garage_page_ = false;   // the list's garage has a page of its own ([garage_page])
     bool chapters_page_ = false; // its chapters have ([chapters_page])
+    bool options_page_ = false;  // its options ([options_page])
+    bool lists_before_ = true;   // F7's switch as the page opened
     int cursor_ = 0;
     float in_ = 0, clock_ = 0, help_since_ = 0;
 };

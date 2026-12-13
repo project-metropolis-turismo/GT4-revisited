@@ -48,7 +48,8 @@
 //                                   ; its centre each time by its own sizes, picked between (width) and (height) as above
 //   [home_item]                     ; one per item, in order
 //   label = STREET RACING
-//   opens = events                  ; events (the list's chapters), garage (its garage), back (the front page)
+//   opens = events                  ; events (the list's chapters), garage (its garage), options (its options page,
+//                                   ; [options_page]), back (the front page)
 //   help_title = Street Racing      ; optional: the help text's first line, yellow
 //   help = Race the career's ...    ; the help text, wrapped
 //
@@ -135,6 +136,17 @@
 //   (and each place: car_x/_y/_width/_height, badge_x/_y, cpf_x/_y, vs_x/_y, watch_x/_y/_width/_height, allowed_y,
 //   par_y, target_y, digits_y, unit_y, less_x/_y, more_x/_y, joker_x/_y, go_x/_y, centre_x for the target's lines,
 //   watch_cx for the times'; default: as the game's own page)
+//
+//   [options_page]                  ; optional: the list's options (a home item `opens = options`), kept for the list
+//                                   ; ([quickrace_mod_options] <list>#<option>): scenery (the courses' visibility lists
+//                                   ; used, or all the scenery drawn: F7's switch, set while the list's pages are open) and
+//                                   ; hud (GT4's; the list's own not made yet: shown, not chosen). Up and Down move, Left
+//                                   ; and Right change, Triangle or back return.
+//   picture = front/options.png     ; optional: its picture (else [home]'s), darkened by `dim`; title: the tab
+//   scenery = SCENERY, scenery_lists = VISIBLE ONLY, scenery_all = ALL ; the item and its values' words
+//   hud = HUD, hud_gt4 = GT4, hud_own = OWN, back = BACK
+//   help_scenery =, help_hud =, help_back = ; each item's help text (help_title: their gold line)
+//   item_x = 120, item_y = 200, item_step = 32, value_x = 330, value_step = 150 ; (each its own line) where they go
 //
 //   [car_cpf]                       ; optional: each car's CPF (its performance, 1 .. ; 1 without one): <car label> = 1.2
 //
@@ -342,6 +354,14 @@ struct ModEventList {
         int joker_x = 128, joker_y = 403, go_x = 416, go_y = 403;
     };
     std::optional<SetupPage> setup_page;
+    // The list's options ([options_page]).
+    struct OptionsPage {
+        std::string title = "Options", picture, scenery = "SCENERY", scenery_lists = "VISIBLE ONLY", scenery_all = "ALL", hud = "HUD", hud_gt4 = "GT4",
+                    hud_own = "OWN", back = "BACK", help_title, help_scenery, help_hud, help_back;
+        float dim = -1; // (below 0: [home]'s)
+        int item_x = 120, item_y = 200, item_step = 32, value_x = 330, value_step = 150;
+    };
+    std::optional<OptionsPage> options_page;
     std::map<std::string, float> car_cpf; // [car_cpf]: by car label
     // How an event's race is worth Kudos ([kudos]): a time S scored 0 at the time allowed, 1 at the car's par (its base time
     // x (1 - par_per_cpf x (CPF - 1))), from 1 up to 2 under the par (the most `under_par` x CPF / (1 + under_par_step x
