@@ -3,6 +3,8 @@
 #include "base/log.h"
 #include "gt4r/app/app.h"
 #include "gt4r/app/car_rest.h"
+#include "gt4r/app/menu_face3d.h"
+#include "gt4r/menu/stage_motion.h"
 #include "gt4r/formats/db/specdb.h"
 #include "gt4r/formats/model/car_model.h"
 #include "gt4r/race/light_model.h"
@@ -126,13 +128,48 @@ bool CarPreview::draw(SDL_Renderer* r, const std::string& label, int paint, cons
     o.sort_blended = true;
     o.gt3_lighting = true;
     if (!app_.db()->prologue()) race::use_gt4_light_model(o);
-    // A key light from above the camera's right, a softer fill from its left.
-    o.light_dir = render::normalize({0.5f, 0.9f, 0.6f});
-    for (int i = 0; i < 3; ++i) o.light_ambient[i] = 0.32f, o.light_diffuse[i] = 0.62f, o.light_specular[i] = 0.55f;
-    o.fill_count = 1;
-    const render::Vec3 fill = render::normalize({-0.7f, 0.3f, 0.4f});
-    o.fill_dir[0][0] = fill.x, o.fill_dir[0][1] = fill.y, o.fill_dir[0][2] = fill.z;
-    for (int i = 0; i < 3; ++i) o.fill_diffuse[0][i] = 0.25f, o.fill_specular[0][i] = 0.1f;
+    if (pose.light_time >= 0 && !light_motion_read_) {
+        light_motion_read_ = true;
+        if (app_.vfs())
+            if (const std::optional<Bytes> f = app_.vfs()->read("menu/select/light.mot")) try {
+                    light_motion_ = std::make_unique<menu::StageMotion>(menu::StageMotion::parse(*f));
+                } catch (const std::exception& e) {
+                    LOG_WARN("Car preview: menu/select/light.mot: %s", e.what());
+                }
+    }
+    if (pose.light_time >= 0 && light_motion_ && !light_motion_->lights.empty()) {
+        // The Arcade car select's stage lights at that time (as app/menu_cars.cpp lights its stage): each one's place as the
+        // direction toward it, with its ambient, diffuse and specular; the world's ambient 0. The motion loops from its
+        // loop start once at its end.
+        float t = pose.light_time;
+        const float len = light_motion_->length(), from = light_motion_->loop_start();
+        if (len > 0 && t > len) t = len > from ? from + std::fmod(t - from, len - from) : std::fmod(t, len);
+        menu::FaceView lit;
+        for (int i = 0; i < 3; ++i) {
+            const auto it = light_motion_->lights.find(i);
+            menu::FaceLight& L = lit.lights[i];
+            L.on = it != light_motion_->lights.end();
+            if (!L.on) continue;
+            const menu::StageMotion::Light& ml = it->second;
+            for (int k = 0; k < 3; ++k) {
+                L.pos[k] = light_motion_->at(ml.position[size_t(k)], t);
+                L.amb[k] = light_motion_->at(ml.ambient[size_t(k)], t);
+                L.dif[k] = light_motion_->at(ml.diffuse[size_t(k)], t);
+                L.spe[k] = light_motion_->at(ml.specular[size_t(k)], t);
+            }
+            L.pos[3] = 0;
+        }
+        for (float& a : lit.world_ambient) a = 0;
+        menu_face3d::light(lit, o);
+    } else {
+        // A key light from above the camera's right, a softer fill from its left.
+        o.light_dir = render::normalize({0.5f, 0.9f, 0.6f});
+        for (int i = 0; i < 3; ++i) o.light_ambient[i] = 0.32f, o.light_diffuse[i] = 0.62f, o.light_specular[i] = 0.55f;
+        o.fill_count = 1;
+        const render::Vec3 fill = render::normalize({-0.7f, 0.3f, 0.4f});
+        o.fill_dir[0][0] = fill.x, o.fill_dir[0][1] = fill.y, o.fill_dir[0][2] = fill.z;
+        for (int i = 0; i < 3; ++i) o.fill_diffuse[0][i] = 0.25f, o.fill_specular[0][i] = 0.1f;
+    }
     if (!c->shadow_set) {
         race::CarVisual::Shadow sh;
         sh.on = true, sh.alpha = 0.6f, sh.light_factor = 0, sh.lift = 0; // (its own shadow under it, none thrown)

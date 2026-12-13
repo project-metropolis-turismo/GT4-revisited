@@ -100,7 +100,7 @@ public:
             const SDL_FRect dst{x0, 0, 640 * px, 480 * px};
             SDL_RenderTexture(r, picture_, nullptr, &dst);
         }
-        mod_menu::draw_tab(ui, r, help_font_, home_.title, x0, px, level);
+        mod_menu::draw_tab(ui, r, help_font_, home_.title, x0, px, level, clock_);
         // The items; the one under the cursor stretched, backed and layered.
         for (size_t i = 0; i < home_.items.size(); ++i)
             mod_menu::draw_item(r, items_font_, home_, home_.items[i].label, x0 + float(home_.item_x) * px, float(home_.item_y + int(i) * home_.item_step) * px,

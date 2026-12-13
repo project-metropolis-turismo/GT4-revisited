@@ -243,8 +243,13 @@ public:
         const auto X = [&](int v) { return x0 + float(v) * px; };
         const auto Y = [&](int v) { return float(v) * px; };
         draw_route(*e, x0, px, level);
+        // The logo and the title under it shaken as greetings (the game's titles at a page's top left).
         if (const db::ModEventList::Kind* k = kind_of(*e))
-            if (SDL_Texture* logo = picture(k->logo)) draw_picture(logo, X(page_.logo_x), Y(page_.logo_y), px, {1, 1, 1, level});
+            if (SDL_Texture* logo = picture(k->logo)) {
+                float w = 0, h = 0;
+                SDL_GetTextureSize(logo, &w, &h);
+                mod_menu::draw_greeting_picture(r, logo, X(page_.logo_x), Y(page_.logo_y), w * px, h * px, px, {1, 1, 1, 1}, level, clock_, 7);
+            }
         if (help_font_.ok()) {
             // A line with its shadow; a label then its value in gold.
             const auto line = [&](const std::string& t, float x, float y, SDL_FColor c) {
@@ -258,7 +263,8 @@ public:
                 line(head, X(x), Y(y), white);
                 line(value, X(x) + help_font_.width(head, px), Y(y), gold);
             };
-            line(page_.title, X(page_.title_x), Y(page_.title_y), white);
+            mod_menu::draw_greeting(r, help_font_, page_.title, X(page_.title_x) + help_font_.width(page_.title, px) / 2, Y(page_.title_y), px,
+                                    {0.9f, 0.9f, 0.9f, 1}, level, clock_, 8, home_.help_shadow_x, home_.help_shadow_y, home_.help_shadow_a);
             int y = page_.area_y;
             for (std::string_view l : gt3r::split(e->area.empty() ? (e->where.empty() ? e->name : e->where) : e->area, '|')) {
                 line(std::string(gt3r::trim(l)), X(page_.area_x), Y(y), white);
@@ -320,12 +326,13 @@ public:
         const auto X = [&](int v) { return x0 + float(v) * px; };
         const auto Y = [&](int v) { return float(v) * px; };
         draw_route(*e, x0, px, level); // (under the car)
-        mod_menu::draw_tab(ui, r, help_font_, page_.title, x0, px, level);
+        mod_menu::draw_tab(ui, r, help_font_, page_.title, x0, px, level, clock_);
         // The car it is raced in, its name over it.
         if (const std::optional<PickedCar> car = driven()) {
             if (car->label != shown_) shown_ = car->label, car_since_ = 0;
             CarPreview::Pose pose;
             pose.yaw = page_.car_yaw, pose.distance = page_.car_distance, pose.eye = page_.car_eye, pose.fov = page_.car_fov, pose.opacity = level;
+            pose.light_time = clock_; // (the Arcade car select's lights turning round it)
             const SDL_FRect at{X(page_.car_x), Y(page_.car_y), float(page_.car_width) * px, float(page_.car_height) * px};
             preview_.draw(r, car->label, car->paint, at, pose);
             // Its badge over it, else its name as a badge would say it.
@@ -421,7 +428,7 @@ public:
         if (chapter_ >= data_.chapters.size()) return;
         const db::ModEventChapter& ch = data_.chapters[chapter_];
         const ModEventListPageCtx g{page_, x0, px};
-        mod_menu::draw_tab(ui, r, help_font_, page_.title, x0, px, level);
+        mod_menu::draw_tab(ui, r, help_font_, page_.title, x0, px, level, clock_);
         // The box: a light frame, a darker line in it, the dark inside.
         const float bx = g.x(page_.box_x), by = g.y(page_.box_y), bw = page_.box_width * px, bh = page_.box_height * px;
         ui.fill(bx, by, bw, bh, Color{115, 117, 117, u8(255 * level)});
@@ -540,7 +547,7 @@ public:
             }
             return;
         }
-        mod_menu::draw_tab(ui, r, help_font_, page_.title, x0, px, level);
+        mod_menu::draw_tab(ui, r, help_font_, page_.title, x0, px, level, clock_);
         // Each chapter at its place from the one under the cursor, as the list glides there.
         for (size_t c = 0; c < data_.chapters.size(); ++c) {
             const float y = float(page_.y) - (float(c) - glide_) * float(page_.step);

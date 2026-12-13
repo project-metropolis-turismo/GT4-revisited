@@ -125,11 +125,11 @@ public:
             CarPreview::Pose pose;
             pose.yaw = g.car_yaw + g.car_swing_yaw * (1 - e) + g.car_spin * t;
             pose.distance = g.car_distance * (g.car_swing_near + (1 - g.car_swing_near) * e);
-            pose.eye = g.car_eye, pose.fov = g.car_fov, pose.opacity = level;
+            pose.eye = g.car_eye, pose.fov = g.car_fov, pose.opacity = level, pose.light_time = clock_;
             const SDL_FRect at{x0 + float(g.car_x) * px, float(g.car_y) * px, float(g.car_width) * px, float(g.car_height) * px};
             if (preview_.draw(r, c->label, c->paint, at, pose) && !car_seen_) car_seen_ = true, car_since_ = 0; // (its swing from its first picture)
         }
-        mod_menu::draw_tab(ui, r, help_font_, page_.title, x0, px, level);
+        mod_menu::draw_tab(ui, r, help_font_, page_.title, x0, px, level, clock_);
         // The gold line over the panel, the panel, its slots' lines.
         const db::ModEventList::GaragePage& g = page_;
         const float left = x0 + float(g.slots_x) * px, top = float(g.slots_y) * px, w = float(g.slots_width) * px, step = float(g.slot_step) * px;

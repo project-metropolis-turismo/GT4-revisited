@@ -2,8 +2,8 @@
 
 // Ours: a car's showroom model (car/menu/<model>) in one of its paints, drawn standing in a rectangle of the screen with
 // a camera the caller places: built on a worker the first time it is asked for (draw shows nothing until it is ready),
-// sent to the GPU a few models a picture, the last few kept. Lit by a key light from the camera's side and a fill, its
-// own shadow under it. For pages of our own (the mod garage, app/screen_mod_garage.cpp); the menus' car faces are
+// sent to the GPU a few models a picture, the last few kept. Lit by a key light from the camera's side and a fill, or by
+// the Arcade car select's stage lights turning round it (Pose::light_time), its own shadow under it. For pages of our own (the mod garage, app/screen_mod_garage.cpp); the menus' car faces are
 // app/menu_cars.h.
 
 #include "gt4r/race/car_spec.h"
@@ -21,6 +21,9 @@
 namespace gt4r {
 
 class App;
+namespace menu {
+struct StageMotion;
+}
 
 class CarPreview {
 public:
@@ -33,6 +36,9 @@ public:
         float eye = 1.2f;       // the camera's height over the ground (metres)
         float fov = 30;         // degrees, top to bottom
         float opacity = 1;
+        // Seconds into the Arcade car select's light motion (menu/select/light.mot, looping as there): its lights turn round
+        // the car. Below 0, or on a disc without that file: a still key light and a fill.
+        float light_time = -1;
     };
     // Draws the car `label` in paint `paint` (the menus' count) over `rect` (screen pixels); false while it is not ready
     // or cannot be drawn (no such car, no showroom model).
@@ -54,6 +60,8 @@ private:
     void start(Car& c, const std::string& label, int paint);
 
     App& app_;
+    std::unique_ptr<menu::StageMotion> light_motion_; // (read at the first draw that asks for it)
+    bool light_motion_read_ = false;
     std::unique_ptr<gt3r::render::View3D> view_;
     SDL_Texture* target_ = nullptr; // the car's picture at the screen's pixels
     std::map<std::string, std::unique_ptr<Car>> cars_; // by label#paint
