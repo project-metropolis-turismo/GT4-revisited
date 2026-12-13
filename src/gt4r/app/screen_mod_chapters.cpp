@@ -105,7 +105,8 @@ protected:
             return std::nullopt;
         }
         std::vector<PickedCar> g;
-        for (std::string_view item : gt3r::split(app_.config().get("quickrace_mod_garage", list_).value_or(""), ',')) {
+        const std::string v = app_.config().get("quickrace_mod_garage", list_).value_or(""); // (kept: split's pieces are views of it)
+        for (std::string_view item : gt3r::split(v, ',')) {
             const std::string t(gt3r::trim(item));
             const size_t colon = t.find(':');
             PickedCar c{t.substr(0, colon), colon == std::string::npos ? 0 : std::atoi(t.c_str() + colon + 1)};
