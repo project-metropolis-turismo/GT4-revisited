@@ -36,6 +36,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 
 namespace gt4r {
@@ -67,9 +69,13 @@ public:
         if (!home_.item_font.empty() && items_font_.load(app.renderer(), *vfs, home_.item_font) && home_.item_scale > 0)
             items_font_.set_scale(home_.item_scale);
         if (!home_.help_font.empty()) help_font_.load(app.renderer(), *vfs, home_.help_font);
+        if (!home_.kudos_font.empty() && kudos_font_.load(app.renderer(), *vfs, home_.kudos_font) && home_.kudos_scale > 0)
+            kudos_font_.set_scale(home_.kudos_scale);
     }
     ~ModChapterBase() override {
         for (auto& [path, t] : pictures_)
+            if (t) SDL_DestroyTexture(t);
+        for (auto& [label, t] : badges_)
             if (t) SDL_DestroyTexture(t);
     }
     bool follows_aspect() const override { return true; }
@@ -97,6 +103,49 @@ protected:
         for (size_t k = 0; k < c && k < data_.chapters.size(); ++k)
             if (!chapter_won(k)) return false;
         return true;
+    }
+    // The player's Kudos ([quickrace_mod_events] `<list>#kudos`), and those they had when chapter c opened (kept the first
+    // time it is seen open): an event opens once the Kudos won since reach its `kudos`.
+    float kudos() const { return std::strtof(app_.config().get(kEventsSection, list_ + "#kudos").value_or("0").c_str(), nullptr); }
+    float kudos_at_open(size_t c) {
+        if (c >= data_.chapters.size()) return 0;
+        const std::string key = list_ + "#kudos_at:" + data_.chapters[c].id;
+        if (const std::optional<std::string> v = app_.config().get(kEventsSection, key)) return std::strtof(v->c_str(), nullptr);
+        if (!chapter_open(c)) return kudos();
+        char b[32];
+        std::snprintf(b, sizeof b, "%.1f", kudos());
+        app_.config().set(kEventsSection, key, b);
+        app_.save_config();
+        return kudos();
+    }
+    bool event_open(size_t c, const db::ModEvent& e) { return chapter_open(c) && kudos() - kudos_at_open(c) + 1e-3f >= e.kudos; }
+    // The Kudos count at the page's top left ([home] kudos_mark, kudos_font): the mark, the count after it, one decimal.
+    void draw_kudos(float x0, float px, float level) {
+        if (home_.kudos_mark.empty() && !kudos_font_.ok()) return;
+        float x = x0 + float(home_.kudos_x) * px, mh = 0;
+        if (SDL_Texture* m = picture(home_.kudos_mark)) {
+            float w = 0, h = 0;
+            SDL_GetTextureSize(m, &w, &h);
+            draw_picture(m, x, float(home_.kudos_y) * px, px, {1, 1, 1, level});
+            x += w * 0.92f * px, mh = h * px;
+        }
+        if (!kudos_font_.ok()) return;
+        char b[32];
+        std::snprintf(b, sizeof b, "%.1f", kudos());
+        // (its foot on the mark's lower third)
+        const float y = float(home_.kudos_y) * px + (mh > 0 ? mh * 0.72f - kudos_font_.height() * px : 0);
+        kudos_font_.draw(app_.renderer(), b, x, y, px, {0.78f, 0.78f, 0.78f, level});
+    }
+    // A car's CPF ([car_cpf]; 1 for one without).
+    float cpf(const std::string& label) const {
+        const auto it = data_.car_cpf.find(label);
+        return it == data_.car_cpf.end() ? 1.0f : it->second;
+    }
+    // A car's badge ([home] car_badges), loaded once; nullptr for one without.
+    SDL_Texture* badge(const std::string& label) {
+        auto [it, fresh] = badges_.try_emplace(label, nullptr);
+        if (fresh && app_.vfs()) it->second = mod_menu::load_car_badge(app_.renderer(), *app_.vfs(), home_, label);
+        return it->second;
     }
     static std::string label_of(const db::ModEventChapter& c) { return c.label.empty() ? c.name : c.label; }
     // The car the list's events are raced in: its garage page's driven car (config.ini [quickrace_mod_garage]
@@ -178,8 +227,9 @@ protected:
     db::ModEventList data_;
     db::ModEventList::Home home_;
     SDL_Texture* picture_ = nullptr;
-    PictureFont items_font_, help_font_;
+    PictureFont items_font_, help_font_, kudos_font_;
     std::map<std::string, SDL_Texture*> pictures_;
+    std::map<std::string, SDL_Texture*> badges_; // (by car label; nullptr: none)
     float in_ = 0, clock_ = 0, help_since_ = 0;
 };
 
@@ -218,8 +268,9 @@ std::string goal_words(const db::ModEventList::EventPage& p, const db::ModEvent&
 // and the weather, the course's shape, and the start item; once the race is over, the event's page again.
 class ModIntroScreen : public ModChapterBase {
 public:
-    ModIntroScreen(App& app, std::string list, std::string music, size_t chapter, size_t event)
-        : ModChapterBase(app, std::move(list), std::move(music)), chapter_(chapter), event_(event) {
+    // `goal_ms` (above 0): the player's target time (the setup page's), the race's goal.
+    ModIntroScreen(App& app, std::string list, std::string music, size_t chapter, size_t event, long long goal_ms = 0)
+        : ModChapterBase(app, std::move(list), std::move(music)), chapter_(chapter), event_(event), goal_ms_(goal_ms) {
         if (data_.intro_page) page_ = *data_.intro_page;
     }
 
@@ -230,7 +281,7 @@ public:
         if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
             beep("ok");
             went_ = true;
-            app.push(make_mod_list_screen(app, list_, music_, false, e->id, ModListGo::Race));
+            app.push(make_mod_list_screen(app, list_, music_, false, e->id, ModListGo::Race, goal_ms_));
         }
     }
 
@@ -284,7 +335,164 @@ private:
 
     db::ModEventList::IntroPage page_;
     size_t chapter_ = 0, event_ = 0;
+    long long goal_ms_ = 0;
     bool went_ = false; // (the race started: back on this page, it is over)
+};
+
+// An event with a time goal's page before its introduction ([setup_page]): its car (badge, CPF) against the watch of the
+// time allowed (the event's own) and the car's par (its base time made shorter by its CPF), and the player's target time
+// between them, Left taking `step` off it, Right putting it back (held: faster); the go item opens the introduction (or
+// the race) with the target as the goal. The target is kept for the event ([quickrace_mod_events] <list>#target:<id>).
+class ModSetupScreen : public ModChapterBase {
+public:
+    ModSetupScreen(App& app, std::string list, std::string music, size_t chapter, size_t ev)
+        : ModChapterBase(app, std::move(list), std::move(music)), chapter_(chapter), event_(ev), preview_(app) {
+        if (data_.setup_page) page_ = *data_.setup_page;
+        if (data_.event_page) car_page_ = *data_.event_page;
+        if (!page_.digits.empty() && app.vfs() && digits_.load(app.renderer(), *app.vfs(), page_.digits) && page_.digits_scale > 0)
+            digits_.set_scale(page_.digits_scale);
+        try {
+            cars_ = CarCatalog::of(app);
+        } catch (const std::exception&) {
+        }
+        const db::ModEvent* e = event();
+        if (!e) return;
+        allowed_ = e->time_ms;
+        const std::optional<PickedCar> car = driven();
+        const float c = car ? cpf(car->label) : 1.0f;
+        if (e->base_ms > 0) par_ = std::max(100LL, (long long)(double(e->base_ms) * (1 - double(page_.par_per_cpf) * double(c - 1))) / 100 * 100);
+        target_ = allowed_;
+        if (const std::optional<std::string> v = app.config().get(kEventsSection, list_ + "#target:" + e->id)) target_ = std::atoll(v->c_str());
+        target_ = std::clamp(target_, lowest(), allowed_);
+        if (car) preview_.prepare(car->label, car->paint);
+    }
+
+    void update(App& app, double dt) override {
+        step(app, dt);
+        less_lit_ = std::max(0.0f, less_lit_ - float(dt)), more_lit_ = std::max(0.0f, more_lit_ - float(dt));
+        const db::ModEvent* e = event();
+        if (!e || went_ || app.menu().pressed(PadButton::Triangle)) return app.pop(); // (back from the introduction or the race)
+        const long long step_ms = std::max(10LL, (long long)std::lround(page_.step * 1000));
+        // A press moves it a step; held, a step every 1/20 s after a third of a second.
+        const auto moved = [&](PadButton b, float& held) {
+            if (app.menu().pressed(b)) return held = 0, true;
+            if (!app.menu().held(b)) return held = 0, false;
+            const float before = held;
+            held += float(dt);
+            return held > 0.33f && int((held - 0.33f) * 20) != int(std::max(0.0f, before - 0.33f) * 20);
+        };
+        if (moved(PadButton::Left, left_held_) && target_ > lowest()) target_ = std::max(lowest(), target_ - step_ms), less_lit_ = 0.15f, beep("cursor");
+        if (moved(PadButton::Right, right_held_) && target_ < allowed_) target_ = std::min(allowed_, target_ + step_ms), more_lit_ = 0.15f, beep("cursor");
+        if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
+            beep("ok");
+            app.config().set(kEventsSection, list_ + "#target:" + e->id, std::to_string(target_));
+            app.save_config();
+            went_ = true;
+            if (data_.intro_page) app.push(std::make_unique<ModIntroScreen>(app, list_, music_, chapter_, event_, target_));
+            else app.push(make_mod_list_screen(app, list_, music_, false, e->id, ModListGo::Race, target_));
+        }
+    }
+
+    void render(App&, Ui& ui) override {
+        float px = 1, x0 = 0, level = 0;
+        backdrop(ui, px, x0, level);
+        const db::ModEvent* e = event();
+        if (!e) return;
+        SDL_Renderer* r = app_.renderer();
+        const auto X = [&](int v) { return x0 + float(v) * px; };
+        const auto Y = [&](int v) { return float(v) * px; };
+        const SDL_FColor white{0.9f, 0.9f, 0.9f, level};
+        // A line of the help font centred on x.
+        const auto centred = [&](const std::string& t, float x, float y, SDL_FColor c) {
+            if (!help_font_.ok()) return;
+            const float lx = x - help_font_.width(t, px) / 2;
+            if (home_.help_shadow_a > 0)
+                help_font_.draw(r, t, lx + home_.help_shadow_x * px, y + home_.help_shadow_y * px, px, {0, 0, 0, home_.help_shadow_a * c.a});
+            help_font_.draw(r, t, lx, y, px, c);
+        };
+        const auto secs = [](long long ms) {
+            char b[32];
+            std::snprintf(b, sizeof b, "%.1f", double(ms) / 1000);
+            return std::string(b);
+        };
+        // The kind's logo and the title by it, shaken.
+        if (const db::ModEventList::Kind* k = kind_of(*e))
+            if (SDL_Texture* logo = picture(k->logo)) {
+                float w = 0, h = 0;
+                SDL_GetTextureSize(logo, &w, &h);
+                mod_menu::draw_greeting_picture(r, logo, X(page_.logo_x), Y(page_.logo_y), w * px, h * px, px, {1, 1, 1, 1}, level, clock_, 7);
+            }
+        if (help_font_.ok())
+            mod_menu::draw_greeting(r, help_font_, page_.title, X(page_.title_x) + help_font_.width(page_.title, px) / 2, Y(page_.title_y), px,
+                                    {0.9f, 0.9f, 0.9f, 1}, level, clock_, 8, home_.help_shadow_x, home_.help_shadow_y, home_.help_shadow_a);
+        // The car: its picture, its badge (else its name), its CPF in its box.
+        if (const std::optional<PickedCar> car = driven()) {
+            CarPreview::Pose pose;
+            pose.yaw = page_.car_yaw, pose.distance = car_page_.car_distance, pose.eye = car_page_.car_eye, pose.fov = car_page_.car_fov;
+            pose.opacity = level, pose.light_time = clock_;
+            preview_.draw(r, car->label, car->paint, SDL_FRect{X(page_.car_x), Y(page_.car_y), float(page_.car_width) * px, float(page_.car_height) * px}, pose);
+            if (SDL_Texture* b = badge(car->label)) {
+                SDL_SetTextureColorModFloat(b, 1, 1, 1), SDL_SetTextureAlphaModFloat(b, level);
+                const SDL_FRect d{X(page_.badge_x), Y(page_.badge_y), float(car_page_.badge_width) * px, float(car_page_.badge_height) * px};
+                SDL_RenderTexture(r, b, nullptr, &d);
+            } else if (const CarCatalog::Car* c = cars_ ? cars_->find(car->label) : nullptr; c && help_font_.ok())
+                help_font_.draw(r, mod_menu::short_car_name(c->name, c->maker), X(page_.badge_x), Y(page_.badge_y) + 20 * px, px, white);
+            char b[16];
+            std::snprintf(b, sizeof b, "%.1f", double(cpf(car->label)));
+            if (SDL_Texture* box = picture(page_.cpf_box)) {
+                float w = 0, h = 0;
+                SDL_GetTextureSize(box, &w, &h);
+                draw_picture(box, X(page_.cpf_x), Y(page_.cpf_y), px, {1, 1, 1, level});
+                // (the figure in the box's right part, past its "CPF")
+                if (help_font_.ok())
+                    help_font_.draw(r, b, X(page_.cpf_x) + (w * 0.79f) * px - help_font_.width(b, px) / 2, Y(page_.cpf_y) + (h * px - help_font_.height() * px) / 2,
+                                    px, white);
+            } else
+                centred(std::string("CPF ") + b, X(page_.cpf_x) + 60 * px, Y(page_.cpf_y) + 6 * px, white);
+        }
+        if (SDL_Texture* vs = picture(page_.vs)) draw_picture(vs, X(page_.vs_x), Y(page_.vs_y), px, {0.9f, 0.9f, 0.9f, level});
+        // The watch, the time allowed and the par in it.
+        if (SDL_Texture* w = picture(page_.watch)) {
+            SDL_SetTextureColorModFloat(w, 1, 1, 1), SDL_SetTextureAlphaModFloat(w, level);
+            const SDL_FRect d{X(page_.watch_x), Y(page_.watch_y), float(page_.watch_width) * px, float(page_.watch_height) * px};
+            SDL_RenderTexture(r, w, nullptr, &d);
+        }
+        centred(page_.allowed, X(page_.watch_cx), Y(page_.allowed_y), white);
+        centred(secs(allowed_) + "s", X(page_.watch_cx), Y(page_.allowed_y + 22), white);
+        centred(page_.par, X(page_.watch_cx), Y(page_.par_y), white);
+        centred(par_ > 0 ? secs(par_) + "s" : std::string("-"), X(page_.watch_cx), Y(page_.par_y + 22), white);
+        // The target: its line, its figure in gold, its unit; the arrows either side, lit a moment as they are used.
+        centred(page_.target, X(page_.centre_x), Y(page_.target_y), {0.78f, 0.78f, 0.78f, level});
+        const std::string t = secs(target_);
+        if (digits_.ok()) digits_.draw(r, t, X(page_.centre_x) - digits_.width(t, px) / 2, Y(page_.digits_y), px, {0.95f, 0.8f, 0.1f, level});
+        else centred(t, X(page_.centre_x), Y(page_.digits_y), {0.95f, 0.8f, 0.1f, level});
+        centred(page_.unit, X(page_.centre_x), Y(page_.unit_y), white);
+        const auto arrow = [&](const std::string& path, int x, int y, float lit) {
+            if (SDL_Texture* a = picture(path)) draw_picture(a, X(x), Y(y), px, lit > 0 ? SDL_FColor{0.85f, 0.15f, 0.1f, level} : SDL_FColor{0.8f, 0.8f, 0.8f, level});
+        };
+        arrow(page_.less, page_.less_x, page_.less_y, less_lit_);
+        arrow(page_.more, page_.more_x, page_.more_y, more_lit_);
+        // No jokers yet: their item dimmed; the go item under the cursor.
+        mod_menu::draw_item(r, items_font_, home_, page_.joker, X(page_.joker_x), Y(page_.joker_y), px, level, false, clock_, true);
+        mod_menu::draw_item(r, items_font_, home_, page_.go, X(page_.go_x), Y(page_.go_y), px, level, true, clock_);
+    }
+
+private:
+    const db::ModEvent* event() const {
+        if (chapter_ >= data_.chapters.size() || event_ >= data_.chapters[chapter_].events.size()) return nullptr;
+        return &data_.chapters[chapter_].events[event_];
+    }
+    long long lowest() const { return std::max(100LL, std::min(par_ > 0 ? par_ : 100LL, allowed_)); }
+
+    db::ModEventList::SetupPage page_;
+    db::ModEventList::EventPage car_page_;
+    PictureFont digits_;
+    size_t chapter_ = 0, event_ = 0;
+    std::shared_ptr<CarCatalog> cars_;
+    CarPreview preview_;
+    long long allowed_ = 0, par_ = 0, target_ = 0;
+    float left_held_ = 0, right_held_ = 0, less_lit_ = 0, more_lit_ = 0;
+    bool went_ = false;
 };
 
 class ModEventScreen : public ModChapterBase {
@@ -312,6 +520,9 @@ public:
         if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
             beep("ok");
             if (cursor_ == 0) return app.push(make_mod_garage_screen(app, list_, music_, true));
+            const bool timed = event()->goal == db::ModEvent::Goal::Lap || event()->goal == db::ModEvent::Goal::Average ||
+                               event()->goal == db::ModEvent::Goal::Time;
+            if (cursor_ == 2 && data_.setup_page && timed) return app.push(std::make_unique<ModSetupScreen>(app, list_, music_, chapter_, event_));
             if (cursor_ == 2 && data_.intro_page) return app.push(std::make_unique<ModIntroScreen>(app, list_, music_, chapter_, event_));
             app.push(make_mod_list_screen(app, list_, music_, false, event()->id, cursor_ == 1 ? ModListGo::Practice : ModListGo::Race));
         }
@@ -371,17 +582,7 @@ public:
             mod_menu::draw_item(r, items_font_, home_, labels[i], X(page_.items_x), Y(page_.items_y + i * page_.item_step), px, level, i == cursor_, clock_);
     }
 
-    ~ModEventScreen() override {
-        for (auto& [label, t] : badges_)
-            if (t) SDL_DestroyTexture(t);
-    }
-
 private:
-    SDL_Texture* badge(const std::string& label) {
-        auto [it, fresh] = badges_.try_emplace(label, nullptr);
-        if (fresh && app_.vfs()) it->second = mod_menu::load_car_badge(app_.renderer(), *app_.vfs(), home_, label);
-        return it->second;
-    }
     const db::ModEvent* event() const {
         if (chapter_ >= data_.chapters.size() || event_ >= data_.chapters[chapter_].events.size()) return nullptr;
         return &data_.chapters[chapter_].events[event_];
@@ -397,7 +598,6 @@ private:
     int cursor_ = 2;
     float car_since_ = 0;
     std::string shown_;
-    std::map<std::string, SDL_Texture*> badges_; // (by car label; nullptr: none)
 };
 
 class ModChapterScreen : public ModChapterBase {
@@ -415,6 +615,7 @@ public:
         if (app.menu().pressed(PadButton::Left)) cursor_ = (cursor_ + n - 1) % n, beep("cursor");
         if (app.menu().pressed(PadButton::Right)) cursor_ = (cursor_ + 1) % n, beep("cursor");
         if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
+            if (!event_open(chapter_, events[size_t(cursor_)])) return; // (not enough Kudos yet)
             beep("ok");
             if (data_.event_page) app.push(std::make_unique<ModEventScreen>(app, list_, music_, chapter_, size_t(cursor_)));
             else app.push(make_mod_list_screen(app, list_, music_, false, events[size_t(cursor_)].id));
@@ -429,6 +630,7 @@ public:
         const db::ModEventChapter& ch = data_.chapters[chapter_];
         const ModEventListPageCtx g{page_, x0, px};
         mod_menu::draw_tab(ui, r, help_font_, page_.title, x0, px, level, clock_);
+        draw_kudos(x0, px, level);
         // The box: a light frame, a darker line in it, the dark inside.
         const float bx = g.x(page_.box_x), by = g.y(page_.box_y), bw = page_.box_width * px, bh = page_.box_height * px;
         ui.fill(bx, by, bw, bh, Color{115, 117, 117, u8(255 * level)});
@@ -445,7 +647,12 @@ public:
                 const float room = bw - 32 * px, w = help_font_.width(where, px), k = w > room ? room / w : 1;
                 help_font_.draw(r, where, bx + 16 * px, by + 39 * px + help_font_.height() * px * (1 - std::max(0.75f, k)) / 2, px,
                                 {0.5f, 0.63f, 0.75f, level}, k, std::max(0.75f, k));
-                help_font_.draw(r, won(e) ? page_.won : page_.not_raced, bx + 16 * px, by + 89 * px, px, {0.63f, 0.63f, 0.63f, level});
+                if (event_open(chapter_, e)) help_font_.draw(r, won(e) ? page_.won : page_.not_raced, bx + 16 * px, by + 89 * px, px, {0.63f, 0.63f, 0.63f, level});
+                else {
+                    char b[64];
+                    std::snprintf(b, sizeof b, "%s %.1f", page_.locked.c_str(), double(e.kudos));
+                    help_font_.draw(r, b, bx + 16 * px, by + 89 * px, px, {0.75f, 0.56f, 0.0f, level});
+                }
             }
         }
         // The chapter's label, the note on the right.
@@ -468,8 +675,9 @@ public:
             ui.fill(x, y, s, 1 * px, frame), ui.fill(x, y + s - 1 * px, s, 1 * px, frame);
             ui.fill(x, y, 1 * px, s, frame), ui.fill(x + s - 1 * px, y, 1 * px, s, frame);
             const db::ModEventList::Kind* k = kind_of(e);
+            const float lit = event_open(chapter_, e) ? 1.0f : 0.35f; // (one not open yet dimmed)
             if (SDL_Texture* icon = k ? picture(k->icon) : nullptr)
-                mod_menu::draw_picture_item(r, icon, home_, x, y, s, s, px, {1, 1, 1, level}, under, clock_);
+                mod_menu::draw_picture_item(r, icon, home_, x, y, s, s, px, {lit, lit, lit, level}, under, clock_);
             else if (help_font_.ok())
                 help_font_.draw(r, std::to_string(i + 1), x + 6 * px, y + 10 * px, px, {1, 1, 1, level});
             if (won(e))
@@ -548,6 +756,7 @@ public:
             return;
         }
         mod_menu::draw_tab(ui, r, help_font_, page_.title, x0, px, level, clock_);
+        draw_kudos(x0, px, level);
         // Each chapter at its place from the one under the cursor, as the list glides there.
         for (size_t c = 0; c < data_.chapters.size(); ++c) {
             const float y = float(page_.y) - (float(c) - glide_) * float(page_.step);

@@ -188,6 +188,32 @@ TEST(mod_events_event_page) {
     CHECK(warnings.size() == 3); // car_fov, nope, wide
 }
 
+TEST(mod_events_kudos_and_setup) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[home]\npicture = front/home.png\nkudos_mark = front/k.png\nkudos_font = front/digits.ini\nkudos_x = 30\n"
+        "[home_item]\nlabel = Go\nopens = events\n"
+        "[setup_page]\nallowed = Allowed\npar_per_cpf = 0.0610465\nstep = 0.5\nwatch = front/w.png\nwatch_cx = 480\ncar_yaw = 30\nnope = 1\n"
+        "[car_cpf]\nmiata_18rs_98 = 1.2\nbad_car = x\n"
+        "[chapter_page]\nlocked = Needs\n"
+        "[event]\nid = e1\ncourse = msr_a\ngoal = lap\ntime = 0:49.20\nbase_time = 0:39.00\nkudos = 240\n",
+        "events/k.ini", &warnings);
+    CHECK(l && l->home && l->setup_page && l->chapter_page);
+    if (l && l->home) CHECK(l->home->kudos_mark == "front/k.png" && l->home->kudos_font == "front/digits.ini" && l->home->kudos_x == 30 && l->home->kudos_y == 47);
+    if (l && l->setup_page) {
+        const db::ModEventList::SetupPage& g = *l->setup_page;
+        CHECK(g.allowed == "Allowed" && g.par == "Par for Car" && g.par_per_cpf > 0.061f && g.par_per_cpf < 0.0611f && g.step == 0.5f);
+        CHECK(g.watch == "front/w.png" && g.watch_cx == 480 && g.car_yaw == 30);
+    }
+    if (l) CHECK(l->car_cpf.size() == 1 && l->car_cpf.count("miata_18rs_98") && l->car_cpf.at("miata_18rs_98") > 1.19f);
+    if (l && l->chapter_page) CHECK(l->chapter_page->locked == "Needs");
+    if (l && l->chapters.size() == 1 && l->chapters[0].events.size() == 1) {
+        const db::ModEvent& e = l->chapters[0].events[0];
+        CHECK(e.time_ms == 49200 && e.base_ms == 39000 && e.kudos == 240);
+    }
+    CHECK(warnings.size() == 2); // nope, bad_car
+}
+
 TEST(mod_events_lap_time) {
     CHECK(db::parse_lap_time("0:25.00") == 25000);
     CHECK(db::parse_lap_time("1:02.345") == 62345);

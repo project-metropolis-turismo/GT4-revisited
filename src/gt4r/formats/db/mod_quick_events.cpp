@@ -102,7 +102,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
     out.file = file, out.title = stem(file);
 
     // The lines in order: [events], [chapter] and [event] start a block each; keys belong to the last one.
-    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, EventPage, IntroPage, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
+    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, EventPage, IntroPage, SetupPage, CarCpf, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
     struct Pending {
         ModEvent e;
         int line = 0;
@@ -184,7 +184,11 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             } else if (name == "intro_page") {
                 block = Block::IntroPage;
                 if (!out.intro_page) out.intro_page.emplace();
-            }
+            } else if (name == "setup_page") {
+                block = Block::SetupPage;
+                if (!out.setup_page) out.setup_page.emplace();
+            } else if (name == "car_cpf")
+                block = Block::CarCpf;
             else if (name == "home") {
                 block = Block::Home;
                 if (!out.home) out.home.emplace();
@@ -275,6 +279,11 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             else if (key == "item_font") h.item_font = v;
             else if (key == "help_font") h.help_font = v;
             else if (key == "car_badges") h.car_badges = v;
+            else if (key == "kudos_mark") h.kudos_mark = v;
+            else if (key == "kudos_font") h.kudos_font = v;
+            else if (key == "kudos_x") whole(h.kudos_x, -640, 1280);
+            else if (key == "kudos_y") whole(h.kudos_y, -480, 960);
+            else if (key == "kudos_scale") fraction(h.kudos_scale, 0.05f, 20);
             else if (key == "dim") fraction(h.dim, 0, 1);
             else if (key == "item_scale") fraction(h.item_scale, 0.1f, 8);
             else if (key == "item_color") {
@@ -501,7 +510,8 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 static const std::map<std::string, std::string ModEventList::ChapterPage::*> texts{
                     {"title", &ModEventList::ChapterPage::title}, {"done_mark", &ModEventList::ChapterPage::done_mark},
                     {"not_raced", &ModEventList::ChapterPage::not_raced}, {"won", &ModEventList::ChapterPage::won},
-                    {"note_open", &ModEventList::ChapterPage::note_open}, {"note_won", &ModEventList::ChapterPage::note_won}};
+                    {"note_open", &ModEventList::ChapterPage::note_open}, {"note_won", &ModEventList::ChapterPage::note_won},
+                    {"locked", &ModEventList::ChapterPage::locked}};
                 static const std::map<std::string, int ModEventList::ChapterPage::*> numbers{
                     {"box_x", &ModEventList::ChapterPage::box_x}, {"box_y", &ModEventList::ChapterPage::box_y},
                     {"box_width", &ModEventList::ChapterPage::box_width}, {"box_height", &ModEventList::ChapterPage::box_height},
@@ -562,6 +572,14 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             } else if (key == "time") {
                 if (const std::optional<long long> ms = parse_lap_time(v)) e.time_ms = *ms;
                 else bad("time = " + v + ": m:ss.xx or seconds");
+            } else if (key == "base_time") {
+                if (const std::optional<long long> ms = parse_lap_time(v)) e.base_ms = *ms;
+                else bad("base_time = " + v + ": m:ss.xx or seconds");
+            } else if (key == "kudos") {
+                char* end = nullptr;
+                const float k = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || k < 0) bad("kudos = " + v + ": a number, 0 or more");
+                else e.kudos = k;
             } else if (key == "opponents") {
                 e.opponents.clear();
                 for (std::string_view item : gt3r::split(v, ',')) {
@@ -589,6 +607,45 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             break;
         }
         case Block::None:
+        case Block::SetupPage: {
+            ModEventList::SetupPage& g = *out.setup_page;
+            using P = ModEventList::SetupPage;
+            static const std::map<std::string, std::string P::*> texts{
+                {"title", &P::title}, {"allowed", &P::allowed}, {"par", &P::par}, {"target", &P::target}, {"unit", &P::unit}, {"go", &P::go},
+                {"joker", &P::joker}, {"watch", &P::watch}, {"vs", &P::vs}, {"cpf_box", &P::cpf_box}, {"less", &P::less}, {"more", &P::more},
+                {"digits", &P::digits}};
+            static const std::map<std::string, int P::*> numbers{
+                {"logo_x", &P::logo_x}, {"logo_y", &P::logo_y}, {"title_x", &P::title_x}, {"title_y", &P::title_y}, {"badge_x", &P::badge_x},
+                {"badge_y", &P::badge_y}, {"cpf_x", &P::cpf_x}, {"cpf_y", &P::cpf_y}, {"vs_x", &P::vs_x}, {"vs_y", &P::vs_y},
+                {"car_x", &P::car_x}, {"car_y", &P::car_y}, {"car_width", &P::car_width}, {"car_height", &P::car_height},
+                {"watch_x", &P::watch_x}, {"watch_y", &P::watch_y}, {"watch_width", &P::watch_width}, {"watch_height", &P::watch_height},
+                {"watch_cx", &P::watch_cx}, {"allowed_y", &P::allowed_y}, {"par_y", &P::par_y}, {"centre_x", &P::centre_x},
+                {"target_y", &P::target_y}, {"digits_y", &P::digits_y}, {"unit_y", &P::unit_y}, {"less_x", &P::less_x}, {"less_y", &P::less_y},
+                {"more_x", &P::more_x}, {"more_y", &P::more_y}, {"joker_x", &P::joker_x}, {"joker_y", &P::joker_y}, {"go_x", &P::go_x},
+                {"go_y", &P::go_y}};
+            static const std::map<std::string, std::pair<float P::*, std::array<float, 2>>> fractions{
+                {"par_per_cpf", {&P::par_per_cpf, {0, 1}}}, {"step", {&P::step, {0.01f, 60}}}, {"digits_scale", {&P::digits_scale, {0.05f, 20}}},
+                {"car_yaw", {&P::car_yaw, {-360, 360}}}};
+            if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
+            else if (const auto i = numbers.find(key); i != numbers.end()) {
+                const std::optional<int> k = number(v);
+                if (!k || *k < -1280 || *k > 1280) warn(n, key + " = " + v + ": a number of pixels");
+                else g.*(i->second) = *k;
+            } else if (const auto f = fractions.find(key); f != fractions.end()) {
+                char* end = nullptr;
+                const float x = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || x < f->second.second[0] || x > f->second.second[1]) warn(n, key + " = " + v + ": a number");
+                else g.*(f->second.first) = x;
+            } else warn(n, key + " is not read");
+            break;
+        }
+        case Block::CarCpf: {
+            char* end = nullptr;
+            const float c = std::strtof(v.c_str(), &end);
+            if (end == v.c_str() || c < 0.1f || c > 100) warn(n, key + " = " + v + ": a CPF, 0.1 .. 100");
+            else out.car_cpf[key] = c;
+            break;
+        }
         case Block::Other: break;
         }
     }

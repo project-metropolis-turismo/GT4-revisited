@@ -27,6 +27,9 @@
 //   item_font = front/font.ini      ; the items' picture font, drawn at item_scale (default the font's own)
 //   item_x = 330, item_y = 200      ; (each its own line) the first item's left and top; item_step between them
 //   help_font = front/help.ini      ; the help text's font, centred on help_x, from help_y, lines within help_width
+//   kudos_mark = front/kinds/kudos.png ; optional: the Kudos count at the chapters' pages' top left: this picture at
+//   kudos_font = front/digits.ini   ; kudos_x, kudos_y (its own size), the count in kudos_font after it, one decimal
+//   kudos_x = 31, kudos_y = 47      ; (each its own line; kudos_scale its size, default the font's own)
 //   car_badges = front/badges       ; optional: a folder of cars' names as pictures, <car label>.png (white on clear):
 //                                   ; drawn for a car in the garage's slots and over an event's car; a car with none
 //                                   ; has its name written
@@ -95,6 +98,7 @@
 //   label_x = 65, label_y = 307     ; the chapter's label; the note right-aligned on note_x, from note_y
 //   icons_x = 67, icons_y = 342, icon_step = 54, icon_size = 41 ; the strip
 //   not_raced =, won =              ; an event's state
+//   locked = Kudos Needed           ; an event not open yet (the Kudos it needs after it; its icon dimmed)
 //   note_open =, note_won =         ; the note while the chapter is open, and once it is won
 //
 //   [event_page]                    ; optional: an event's own page (from its chapter's page): the car it is raced in (the
@@ -115,6 +119,24 @@
 //                                   ; (its first race's) drawn within route_x, route_y, route_width, route_height (default
 //                                   ; 228, 216, 240, 172), under the car, and on the introduction page
 //   backdrop_dim = 0                ; how much an event's `backdrop` is darkened, 0 .. 1 (default 0)
+//
+//   [setup_page]                    ; optional: between the event's page and its introduction, for an event with a time
+//                                   ; goal: the time allowed (the event's), the car's par and the player's target time,
+//                                   ; Left and Right taking `step` seconds off it or putting them back (from the par up
+//                                   ; to the time allowed); the race's goal is the target
+//   title = Setup                   ; the line by the kind's logo (title_x, title_y; the logo at logo_x, logo_y)
+//   allowed = Allowed Time, par = Par for Car, target = Target Time, unit = Secs, go = RACE, joker = NO JOKER ; words
+//   par_per_cpf = 0.06              ; the par: the event's base_time x (1 - par_per_cpf x (the car's CPF - 1))
+//   step = 0.1                      ; seconds a press takes off or puts back (held: faster)
+//   car_yaw = 40                    ; the car's turn ([event_page]'s camera otherwise)
+//   watch = front/kinds/watch.png, vs = .., cpf_box = .., less = .., more = .. ; optional pictures: the watch the two
+//                                   ; times are in, the word between the car and it, the box of the car's CPF, the arrows
+//   digits = front/digits.ini       ; the target's font (gold, digits_scale its size); the rest in [home]'s help font
+//   (and each place: car_x/_y/_width/_height, badge_x/_y, cpf_x/_y, vs_x/_y, watch_x/_y/_width/_height, allowed_y,
+//   par_y, target_y, digits_y, unit_y, less_x/_y, more_x/_y, joker_x/_y, go_x/_y, centre_x for the target's lines,
+//   watch_cx for the times'; default: as the game's own page)
+//
+//   [car_cpf]                       ; optional: each car's CPF (its performance, 1 .. ; 1 without one): <car label> = 1.2
 //
 //   [intro_page]                    ; optional: the page go opens before the race (with an [event_page]): the kind's logo
 //                                   ; and the title under it at the top left, the event's `area`, its laps and the weather,
@@ -154,6 +176,8 @@
 //   kind = hotlap                   ; optional: its [kind] (its pictures on the chapters' pages)
 //   where = Pacific Heights         ; optional: where it is raced, as its chapter's page says (default: its name)
 //   area = San Francisco, | Pacific Heights ; optional: the place on the introduction page (`|` between lines)
+//   base_time = 0:39.00             ; optional: the time the car's par is worked out from ([setup_page])
+//   kudos = 240                     ; optional: the Kudos the player must have won in the chapter to race it (default 0)
 //   backdrop = front/maps/pacific.png ; optional: the picture of its own pages (event, introduction) instead of [home]'s
 //   opponents = <car>:2, <car>:0    ; each opponent's car label and paint (its index, from 0), in grid order
 //   place = last                    ; optional: the player's start place, pole, last or 1 .. (default last)
@@ -163,6 +187,7 @@
 // value may end with a " ; comment".
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -192,6 +217,8 @@ struct ModEvent {
     int place = -1; // the player's start place: 0 the pole, -1 the back
     std::string kind, where; // its kind ([kind]'s id: its pictures) and where it is raced, as its chapter's page says
     std::string area, backdrop; // the place on its introduction page (`|` between lines); its pages' picture ("": [home]'s)
+    long long base_ms = 0;      // the time its par is worked out from (0: none)
+    float kudos = 0;            // the Kudos won in its chapter it needs
 };
 
 struct ModCarChallenge {
@@ -227,7 +254,9 @@ struct ModEventList {
         int w_lo = 0, w_hi = 0, h_lo = 0, h_hi = 0;
     };
     struct Home {
-        std::string picture, title, item_font, help_font, car_badges;
+        std::string picture, title, item_font, help_font, car_badges, kudos_mark, kudos_font;
+        int kudos_x = 31, kudos_y = 47;
+        float kudos_scale = 0;
         float dim = 0, item_scale = 0; // (item_scale 0: the font's own)
         std::optional<HomeLayer> item_color; // (none: white under the cursor, grey else)
         float shadow_x = 0, shadow_y = 0, shadow_a = 0, cursor_rate = 30;
@@ -267,7 +296,7 @@ struct ModEventList {
         int box_x = 121, box_y = 131, box_width = 399, box_height = 148;
         int label_x = 65, label_y = 307, note_x = 577, note_y = 297;
         int icons_x = 67, icons_y = 342, icon_step = 54, icon_size = 41;
-        std::string not_raced = "Not raced yet", won = "Won", note_open, note_won;
+        std::string not_raced = "Not raced yet", won = "Won", note_open, note_won, locked = "Kudos Needed";
     };
     std::optional<ChapterPage> chapter_page;
     // An event's own page ([event_page]), opened from its chapter's page: the car it is raced in, its kind's logo, its goal
@@ -293,6 +322,20 @@ struct ModEventList {
         int laps_x = 98, laps_y = 348, weather_x = 98, weather_y = 374, start_x = 318, start_y = 368;
     };
     std::optional<IntroPage> intro_page;
+    // The page where the player sets the time to beat ([setup_page]).
+    struct SetupPage {
+        std::string title = "Setup", allowed = "Allowed Time", par = "Par for Car", target = "Target Time", unit = "Secs", go = "RACE",
+                    joker = "NO JOKER";
+        std::string watch, vs, cpf_box, less, more, digits;
+        float par_per_cpf = 0.06f, step = 0.1f, digits_scale = 0, car_yaw = 40;
+        int logo_x = 32, logo_y = 60, title_x = 134, title_y = 86, badge_x = 22, badge_y = 140, cpf_x = 153, cpf_y = 205;
+        int vs_x = 290, vs_y = 200, car_x = 40, car_y = 215, car_width = 200, car_height = 140;
+        int watch_x = 330, watch_y = 92, watch_width = 256, watch_height = 256, watch_cx = 482, allowed_y = 166, par_y = 224;
+        int centre_x = 324, target_y = 302, digits_y = 333, unit_y = 386, less_x = 140, less_y = 330, more_x = 434, more_y = 330;
+        int joker_x = 128, joker_y = 403, go_x = 416, go_y = 403;
+    };
+    std::optional<SetupPage> setup_page;
+    std::map<std::string, float> car_cpf; // [car_cpf]: by car label
     int garage_slots = 0; // 0: no garage (the player picks any car)
     std::vector<ModCarChallenge> cars;
     std::vector<ModEventChapter> chapters;
