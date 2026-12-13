@@ -142,13 +142,20 @@
 //   [options_page]                  ; optional: the list's options (a home item `opens = options`), kept for the list
 //                                   ; ([quickrace_mod_options] <list>#<option>): scenery (the courses' visibility lists
 //                                   ; used, or all the scenery drawn: F7's switch, set while the list's pages are open) and
-//                                   ; hud (GT4's; the list's own not made yet: shown, not chosen). Up and Down move, Left
-//                                   ; and Right change, Triangle or back return.
+//                                   ; hud (GT4's; the list's own not made yet: shown, not chosen), in a table of rows (each
+//                                   ; an option's words, " - " and its value), Back its last row. Up and Down move; Cross on
+//                                   ; an option picks it (its value shaken): Left, Right, Up and Down then change the value,
+//                                   ; Cross keeps it, Triangle puts it back. Triangle or back return.
 //   picture = front/options.png     ; optional: its picture (else [home]'s), darkened by `dim`; title: the tab
 //   scenery = SCENERY, scenery_lists = VISIBLE ONLY, scenery_all = ALL ; the item and its values' words
 //   hud = HUD, hud_gt4 = GT4, hud_own = OWN, back = BACK
 //   help_scenery =, help_hud =, help_back = ; each item's help text (help_title: their gold line)
-//   item_x = 120, item_y = 200, item_step = 32, value_x = 330, value_step = 150 ; (each its own line) where they go
+//   table_x = 56, table_y = 93      ; (each its own line) the table's left and top, table_width wide, row_height a row
+//   table_width = 280, row_height = 24
+//   text_x = 64                     ; the rows' words' left
+//   row_scale = 0.8                 ; the rows' words: the items' font that much of its size
+//   help_x = 446, help_y = 258, help_width = 220 ; (each its own line) the help text's centre, top and width (else
+//                                   ; [home]'s)
 //
 //   [car_cpf]                       ; optional: each car's CPF (its performance, 1 .. ; 1 without one): <car label> = 1.2
 //
@@ -363,7 +370,9 @@ struct ModEventList {
         std::string title = "Options", picture, scenery = "SCENERY", scenery_lists = "VISIBLE ONLY", scenery_all = "ALL", hud = "HUD", hud_gt4 = "GT4",
                     hud_own = "OWN", back = "BACK", help_title, help_scenery, help_hud, help_back;
         float dim = -1; // (below 0: [home]'s)
-        int item_x = 120, item_y = 200, item_step = 32, value_x = 330, value_step = 150;
+        int table_x = 56, table_y = 93, table_width = 280, row_height = 24, text_x = 64;
+        int help_x = -1, help_y = -1, help_width = -1; // (below 0: [home]'s)
+        float row_scale = 0.8f;
     };
     std::optional<OptionsPage> options_page;
     std::map<std::string, float> car_cpf; // [car_cpf]: by car label

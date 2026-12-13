@@ -399,7 +399,8 @@ par, the kind of event and its chapter's `step` (a race lost or not finished cos
 race's. An event with `kudos` opens once the player has won that many Kudos in its chapter; the count is shown at the chapters' pages' top left
 (`[home]` `kudos_mark`, `kudos_font`). A home item with `opens = options`
 opens the list's `[options_page]`: whether the courses use their visibility lists or draw all their scenery (F7's
-switch, set while the list's pages are open, as the player left it) and its HUD, kept for the list. The keys and their
+switch, set while the list's pages are open, as the player left it) and its HUD, kept for the list: Cross picks an option,
+the arrows change its value, Cross keeps it and Triangle puts it back. The keys and their
 defaults are in `src/gt4r/formats/db/mod_quick_events.h`.
 
 ```

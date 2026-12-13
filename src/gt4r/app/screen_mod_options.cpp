@@ -1,9 +1,10 @@
 // Ours: a mod events list's options page ([options_page], formats/db/mod_quick_events.h), opened by a home item `opens =
-// options`: its picture (else the home page's), the tab, each option's label in the items' font with its values beside it
-// (the one chosen bright, the others dimmed; a value not made yet dimmed further and never chosen), Back under them, and
-// the help text of the item under the cursor, as the home page draws them. Up and Down move, Left and Right (or Cross)
-// change the option under the cursor, Cross on Back or Triangle returns. The options are kept for the list in config.ini
-// ([quickrace_mod_options] <list>#scenery = lists | all, <list>#hud = gt4 | own) and applied at once.
+// options`: its picture (else the home page's), the tab, a table of dark see-through rows framed in a lighter line, each an
+// option's words, " - " and its value in the items' font (a value not made yet dimmed), Back its last row, and the help
+// text of the row under the cursor. Up and Down move; Cross on an option picks it: its value shaken instead of its words,
+// the arrows then go through its values, Cross keeps the one shown (a value not made yet: refused) and Triangle puts the
+// one before back. Cross on Back or Triangle returns. The options are kept for the list in config.ini
+// ([quickrace_mod_options] <list>#scenery = lists | all, <list>#hud = gt4 | own) and applied once kept.
 
 #include "gt4r/app/app.h"
 #include "gt4r/app/mod_menu_draw.h"
@@ -57,7 +58,7 @@ public:
         if (!home_.item_font.empty() && items_font_.load(app.renderer(), *vfs, home_.item_font) && home_.item_scale > 0)
             items_font_.set_scale(home_.item_scale);
         if (!home_.help_font.empty()) help_font_.load(app.renderer(), *vfs, home_.help_font);
-        all_scenery_ = app.config().get(kOptionsSection, list_ + "#scenery").value_or("lists") == "all";
+        scenery_ = app.config().get(kOptionsSection, list_ + "#scenery").value_or("lists") == "all" ? 1 : 0;
     }
     ~ModOptionsScreen() override {
         if (picture_) SDL_DestroyTexture(picture_);
@@ -73,23 +74,30 @@ public:
         const auto beep = [&](const char* s) {
             if (audio::AppSound* sound = app.sound()) sound->menu().play(s);
         };
-        if (app.menu().pressed(PadButton::Triangle)) return beep("cancel"), app.pop();
-        const int was = cursor_;
-        if (app.menu().pressed(PadButton::Up)) cursor_ = (cursor_ + kItems - 1) % kItems, beep("cursor");
-        if (app.menu().pressed(PadButton::Down)) cursor_ = (cursor_ + 1) % kItems, beep("cursor");
-        if (cursor_ != was) help_since_ = 0;
-        const bool change = app.menu().pressed(PadButton::Left) || app.menu().pressed(PadButton::Right) ||
-                            (cursor_ != kBack && (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)));
-        if (cursor_ == kBack && (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start))) return beep("ok"), app.pop();
-        if (!change) return;
-        if (cursor_ == kScenery) {
-            all_scenery_ = !all_scenery_;
-            app.config().set(kOptionsSection, list_ + "#scenery", all_scenery_ ? "all" : "lists");
-            app.save_config();
-            apply_mod_options(app, list_);
-            beep("cursor");
+        const auto pressed = [&](PadButton b) { return app.menu().pressed(b); };
+        const bool ok = pressed(PadButton::Cross) || pressed(PadButton::Start);
+        if (editing_) {
+            // The value: the arrows go through it, Cross keeps it, Triangle puts the one before back.
+            if (pressed(PadButton::Triangle)) return value(cursor_) = before_, editing_ = false, beep("cancel");
+            if (ok) {
+                if (!made(cursor_, value(cursor_))) return beep("disable");
+                editing_ = false;
+                keep(app);
+                return beep("ok");
+            }
+            const int step = (pressed(PadButton::Right) || pressed(PadButton::Down)) - (pressed(PadButton::Left) || pressed(PadButton::Up));
+            if (step) value(cursor_) = (value(cursor_) + step + 2) % 2, beep("cursor");
+            return;
         }
-        if (cursor_ == kHud) beep("disable"); // (only the game's own HUD so far: the list's own is not made yet)
+        if (pressed(PadButton::Triangle)) return beep("cancel"), app.pop();
+        const int was = cursor_;
+        if (pressed(PadButton::Up)) cursor_ = (cursor_ + kItems - 1) % kItems, beep("cursor");
+        if (pressed(PadButton::Down)) cursor_ = (cursor_ + 1) % kItems, beep("cursor");
+        if (cursor_ != was) help_since_ = 0;
+        if (!ok) return;
+        if (cursor_ == kBack) return beep("ok"), app.pop();
+        before_ = value(cursor_), editing_ = true;
+        beep("ok");
     }
 
     void render(App&, Ui& ui) override {
@@ -104,21 +112,42 @@ public:
             SDL_RenderTexture(r, picture_, nullptr, &dst);
         }
         mod_menu::draw_tab(ui, r, help_font_, page_.title, x0, px, level, clock_);
-        const auto X = [&](int v) { return x0 + float(v) * px; };
-        const auto Y = [&](int i) { return float(page_.item_y + i * page_.item_step) * px; };
-        // An option: its label (shaken under the cursor), its values beside it, the chosen one bright.
-        const auto option = [&](int i, const std::string& label, const std::string& a, const std::string& b, int chosen, bool b_made) {
-            mod_menu::draw_item(r, items_font_, home_, label, X(page_.item_x), Y(i), px, level, cursor_ == i, clock_);
-            mod_menu::draw_item(r, items_font_, home_, a, X(page_.value_x), Y(i), px, level, false, clock_, chosen != 0);
-            mod_menu::draw_item(r, items_font_, home_, b, X(page_.value_x + page_.value_step), Y(i), px, b_made ? level : level * 0.45f, false, clock_,
-                                chosen != 1);
+        // The table: its rows see-through, a lighter line round it and between its rows, its corners cut.
+        const float tx = x0 + float(page_.table_x) * px, ty = float(page_.table_y) * px, tw = float(page_.table_width) * px,
+                    rh = float(page_.row_height) * px, th = rh * kItems;
+        const Color fill{42, 75, 82, u8(102 * level)}, edge{82, 117, 142, u8(102 * level)};
+        ui.fill(tx + px, ty + px, tw - 2 * px, th - 2 * px, fill);
+        ui.fill(tx + 2 * px, ty, tw - 4 * px, px, edge);
+        ui.fill(tx + 2 * px, ty + th - px, tw - 4 * px, px, edge);
+        ui.fill(tx, ty + 2 * px, px, th - 4 * px, edge);
+        ui.fill(tx + tw - px, ty + 2 * px, px, th - 4 * px, edge);
+        for (const float cx : {tx + px, tx + tw - 2 * px})
+            for (const float cy : {ty + px, ty + th - 2 * px}) ui.fill(cx, cy, px, px, edge);
+        for (int i = 1; i < kItems; ++i) ui.fill(tx + px, ty + rh * float(i) - px / 2, tw - 2 * px, px, edge);
+        // A row: its words (shaken under the cursor), then " - " and its value (shaken instead while it is being changed).
+        const float fp = px * page_.row_scale, fh = items_font_.ok() ? items_font_.height() * fp : 0;
+        const auto row = [&](int i, const std::string& words, const std::string* shown, bool shown_made) {
+            const float x = x0 + float(page_.text_x) * px, y = ty + rh * float(i) + (rh - fh) / 2;
+            const bool under = cursor_ == i;
+            mod_menu::draw_item(r, items_font_, home_, words, x, y, fp, level, under && !editing_, clock_);
+            if (!shown) return;
+            const std::string dash = " - ";
+            const float vx = x + items_font_.width(words, fp);
+            mod_menu::draw_item(r, items_font_, home_, dash, vx, y, fp, level, false, clock_);
+            mod_menu::draw_item(r, items_font_, home_, *shown, vx + items_font_.width(dash, fp), y, fp, level, under && editing_, clock_,
+                                !shown_made);
         };
-        option(kScenery, page_.scenery, page_.scenery_lists, page_.scenery_all, all_scenery_ ? 1 : 0, true);
-        option(kHud, page_.hud, page_.hud_gt4, page_.hud_own, 0, false);
-        mod_menu::draw_item(r, items_font_, home_, page_.back, X(page_.item_x), Y(kBack) + float(page_.item_step / 2) * px, px, level, cursor_ == kBack,
-                            clock_);
-        const std::string& help = cursor_ == kScenery ? page_.help_scenery : cursor_ == kHud ? page_.help_hud : page_.help_back;
-        mod_menu::draw_help(r, help_font_, home_, page_.help_title, help, x0, px, level, help_since_);
+        const std::string* scenery[] = {&page_.scenery_lists, &page_.scenery_all};
+        const std::string* hud[] = {&page_.hud_gt4, &page_.hud_own};
+        row(kScenery, page_.scenery, scenery[scenery_], true);
+        row(kHud, page_.hud, hud[hud_], made(kHud, hud_));
+        row(kBack, page_.back, nullptr, true);
+        db::ModEventList::Home help = home_;
+        if (page_.help_x >= 0) help.help_x = page_.help_x;
+        if (page_.help_y >= 0) help.help_y = page_.help_y;
+        if (page_.help_width >= 0) help.help_width = page_.help_width;
+        const std::string& text = cursor_ == kScenery ? page_.help_scenery : cursor_ == kHud ? page_.help_hud : page_.help_back;
+        mod_menu::draw_help(r, help_font_, help, page_.help_title, text, x0, px, level, help_since_);
     }
 
 private:
@@ -129,8 +158,19 @@ private:
     db::ModEventList::OptionsPage page_;
     SDL_Texture* picture_ = nullptr;
     PictureFont items_font_, help_font_;
-    bool all_scenery_ = false;
-    int cursor_ = 0;
+    int scenery_ = 0, hud_ = 0; // (scenery: 0 the lists, 1 all; hud: 0 GT4's, 1 the list's own)
+    int cursor_ = 0, before_ = 0;
+    bool editing_ = false;
+
+    int& value(int item) { return item == kHud ? hud_ : scenery_; }
+    static bool made(int item, int v) { return item != kHud || v == 0; } // (the list's own HUD not made yet)
+    // The value kept: saved for the list and applied.
+    void keep(App& app) {
+        app.config().set(kOptionsSection, list_ + "#scenery", scenery_ ? "all" : "lists");
+        app.config().set(kOptionsSection, list_ + "#hud", hud_ ? "own" : "gt4");
+        app.save_config();
+        apply_mod_options(app, list_);
+    }
     float in_ = 0, clock_ = 0, help_since_ = 0;
 };
 

@@ -249,7 +249,7 @@ TEST(mod_events_options_page) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
         "[home]\npicture = front/home.png\n[home_item]\nlabel = OPTIONS\nopens = options\n"
-        "[options_page]\npicture = front/options.png\ndim = 0.2\nscenery_all = EVERYTHING\nhelp_hud = Soon.\nvalue_x = 300\nnope = 1\n"
+        "[options_page]\npicture = front/options.png\ndim = 0.2\nscenery_all = EVERYTHING\nhelp_hud = Soon.\ntable_x = 300\nrow_scale = 0.75\nnope = 1\n"
         "[event]\ncourse = msr_a\n",
         "events/o.ini", &warnings);
     CHECK(l && l->home && l->home->items.size() == 1 && l->options_page);
@@ -257,7 +257,7 @@ TEST(mod_events_options_page) {
     if (l && l->options_page) {
         const db::ModEventList::OptionsPage& g = *l->options_page;
         CHECK(g.picture == "front/options.png" && g.dim > 0.19f && g.scenery_all == "EVERYTHING" && g.scenery == "SCENERY" && g.help_hud == "Soon.");
-        CHECK(g.value_x == 300 && g.item_x == 120 && g.hud_own == "OWN");
+        CHECK(g.table_x == 300 && g.row_height == 24 && g.row_scale > 0.74f && g.row_scale < 0.76f && g.help_x == -1 && g.hud_own == "OWN");
     }
     CHECK(warnings.size() == 1); // nope
 }

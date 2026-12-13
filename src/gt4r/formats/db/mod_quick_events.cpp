@@ -701,8 +701,9 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"title", &P::title}, {"picture", &P::picture}, {"scenery", &P::scenery}, {"scenery_lists", &P::scenery_lists},
                 {"scenery_all", &P::scenery_all}, {"hud", &P::hud}, {"hud_gt4", &P::hud_gt4}, {"hud_own", &P::hud_own}, {"back", &P::back},
                 {"help_title", &P::help_title}, {"help_scenery", &P::help_scenery}, {"help_hud", &P::help_hud}, {"help_back", &P::help_back}};
-            static const std::map<std::string, int P::*> numbers{{"item_x", &P::item_x}, {"item_y", &P::item_y}, {"item_step", &P::item_step},
-                                                                 {"value_x", &P::value_x}, {"value_step", &P::value_step}};
+            static const std::map<std::string, int P::*> numbers{
+                {"table_x", &P::table_x}, {"table_y", &P::table_y}, {"table_width", &P::table_width}, {"row_height", &P::row_height},
+                {"text_x", &P::text_x}, {"help_x", &P::help_x}, {"help_y", &P::help_y}, {"help_width", &P::help_width}};
             if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
             else if (const auto i = numbers.find(key); i != numbers.end()) {
                 const std::optional<int> k = number(v);
@@ -713,6 +714,11 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 const float d = std::strtof(v.c_str(), &end);
                 if (end == v.c_str() || d < 0 || d > 1) warn(n, "dim = " + v + ": 0 .. 1");
                 else g.dim = d;
+            } else if (key == "row_scale") {
+                char* end = nullptr;
+                const float d = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || d < 0.1f || d > 4) warn(n, "row_scale = " + v + ": 0.1 .. 4");
+                else g.row_scale = d;
             } else warn(n, key + " is not read");
             break;
         }
