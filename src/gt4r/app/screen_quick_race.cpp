@@ -226,7 +226,10 @@ public:
                 if (events_[i].kind == Kind::ModEvent && events_[i].id == "mod:" + only_list + "#" + event) {
                     pages_.clear(), event_ = int(i);
                     // (the player's target time, from the event's setup page, as its goal's time)
-                    if (goal_ms > 0 && events_[i].mod >= 0 && size_t(events_[i].mod) < mod_events_.size()) mod_events_[size_t(events_[i].mod)].time_ms = goal_ms;
+                    if (goal_ms > 0 && events_[i].mod >= 0 && size_t(events_[i].mod) < mod_events_.size()) {
+                        allowed_ms_[events_[i].mod] = mod_events_[size_t(events_[i].mod)].time_ms; // (its own, for its Kudos)
+                        mod_events_[size_t(events_[i].mod)].time_ms = goal_ms;
+                    }
                     open_setup();
                     direct_go_ = go; // (its race started at once, the screen left when it is over)
                     break;
@@ -515,7 +518,7 @@ private:
         for (const std::string& w : warnings) LOG_WARN("Mod events: %s", w.c_str());
         for (const db::ModEventList& l : lists) {
             const int li = int(mod_lists_.size());
-            mod_lists_.push_back({l.file, l.title, l.garage_slots, l.cars, l.chapters});
+            mod_lists_.push_back({l.file, l.title, l.garage_slots, l.cars, l.chapters, l.kudos, l.car_cpf});
             const std::string group = "Mods' events: " + l.title;
             Category garage{"Garage", group, {}};
             for (size_t k = 0; k < l.cars.size(); ++k) {
@@ -1336,11 +1339,36 @@ private:
             bool& b;
             ~Off() { b = false; }
         } off{mod_aids_};
-        start_grid(app, grid, [this, id, key, m](const menu::RaceResult& r) {
+        // Its Kudos ([kudos]; a time goal's): its own time allowed, the target (the goal's time here), the car's CPF.
+        const ModList& list = mod_lists_[size_t(e.list)];
+        std::optional<db::KudosRace> kudos;
+        if (list.kudos && (m.goal == db::ModEvent::Goal::Lap || m.goal == db::ModEvent::Goal::Average || m.goal == db::ModEvent::Goal::Time)) {
+            db::KudosRace k;
+            const auto own = allowed_ms_.find(e.mod);
+            k.allowed_ms = own != allowed_ms_.end() ? own->second : m.time_ms, k.target_ms = m.time_ms;
+            const auto c = list.car_cpf.find(grid.car.label);
+            k.cpf = c != list.car_cpf.end() ? c->second : 1.0f;
+            kudos = k;
+        }
+        const std::string kudos_key = list.file + "#kudos:" + m.id;
+        const std::optional<db::ModEventList::Kudos> rules = list.kudos;
+        start_grid(app, grid, [this, id, key, m, kudos, kudos_key, rules](const menu::RaceResult& r) {
             if (r.watched) return;
             const auto [won, said] = judge(m, r);
             mod_last_[id] = said;
             if (won) app_.config().set(kModEventsSection, key, "won"), app_.save_config();
+            if (kudos && rules) {
+                db::KudosRace k = *kudos;
+                k.finished = r.finished, k.won = won;
+                k.result_ms = m.goal == db::ModEvent::Goal::Lap ? r.best_lap_ms
+                              : m.goal == db::ModEvent::Goal::Average ? (m.laps > 0 ? (long long)r.time_ms / m.laps : 0)
+                                                                      : (long long)r.time_ms;
+                const float got = db::event_kudos(*rules, m, k);
+                char b[32];
+                std::snprintf(b, sizeof b, "%.1f", double(got));
+                app_.config().set(kModEventsSection, kudos_key, b), app_.save_config(); // (its last race's)
+                mod_last_[id] += std::string(", Kudos ") + b;
+            }
             LOG_INFO("Quick race: mod event %s, %s", id.c_str(), mod_last_[id].c_str());
         }, m.goal == db::ModEvent::Goal::Time ? s64(m.time_ms) : 0);
     }
@@ -1531,6 +1559,7 @@ private:
     std::unique_ptr<menu::Runtime> race_menus_; // the last race's
     // The mods' events (QuickEvent::mod), and each one's last result this visit by its id.
     std::vector<db::ModEvent> mod_events_;
+    std::map<int, long long> allowed_ms_; // by mod event: its own time allowed, its goal's time the player's target
     std::map<std::string, std::string> mod_last_;
     std::optional<Series> series_; // the series being run (Page::Series)
     struct ModList {
@@ -1538,6 +1567,8 @@ private:
         int slots = 0;
         std::vector<db::ModCarChallenge> cars;
         std::vector<db::ModEventChapter> chapters;
+        std::optional<db::ModEventList::Kudos> kudos; // ([kudos]: its events' races are worth Kudos)
+        std::map<std::string, float> car_cpf;
     };
     std::vector<ModList> mod_lists_;
     std::string only_group_, only_title_; // a front page's list: its categories' group, its title

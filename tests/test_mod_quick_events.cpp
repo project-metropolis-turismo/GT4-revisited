@@ -1,5 +1,6 @@
 // Mod events (formats/db/mod_events.*): a list file's chapters and events, what is left out, and the events/ folder read.
 
+#include <cmath>
 #include "test_framework.h"
 
 #include "gt4r/formats/db/mod_quick_events.h"
@@ -212,6 +213,36 @@ TEST(mod_events_kudos_and_setup) {
         CHECK(e.time_ms == 49200 && e.base_ms == 39000 && e.kudos == 240);
     }
     CHECK(warnings.size() == 2); // nope, bad_car
+}
+
+TEST(mod_events_kudos_formula) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[kudos]\npar_per_cpf = 0.0610465\nsteps = 25\nwide = 1\n[chapter]\nid = c1\nstep = 0\n"
+        "[event]\nid = e1\ncourse = msr_a\ngoal = lap\ntime = 0:49.20\nbase_time = 0:39.00\n"
+        "[event]\nid = e2\ncourse = msr_a\ngoal = time\ntime = 1:31.00\nbase_time = 1:13.00\nlaps = 3\n",
+        "events/k.ini", &warnings);
+    CHECK(l && l->kudos && l->chapters.size() == 1 && l->chapters[0].events.size() == 2);
+    CHECK(warnings.size() == 1); // wide
+    if (!l || !l->kudos || l->chapters.empty() || l->chapters[0].events.size() != 2) return;
+    const db::ModEventList::Kudos& k = *l->kudos;
+    const db::ModEvent& hot = l->chapters[0].events[0];
+    CHECK(hot.step == 0);
+    // A 43.0 lap on a 44.2 target, 49.2 allowed, the par 38.5 (CPF 1.2): S 0.5 and 0.4, 45 x 0.5 x 0.96.
+    db::KudosRace r{49200, 44200, 43000, 1.2f, true, true};
+    CHECK(std::fabs(db::event_kudos(k, hot, r) - 21.6f) < 0.01f);
+    // Far under the par both: 2 each, 200 x 0.48.
+    r.target_ms = r.result_ms = 20000;
+    CHECK(std::fabs(db::event_kudos(k, hot, r) - 96.0f) < 0.01f);
+    r.won = false;
+    CHECK(db::event_kudos(k, hot, r) == -25.0f);
+    r.finished = false;
+    CHECK(db::event_kudos(k, hot, r) == -50.0f);
+    // A timed run of 3 laps: the kind's 0.2 + 2 x 0.3 / 14.
+    const db::ModEvent& timed = l->chapters[0].events[1];
+    db::KudosRace t{91000, 91000, 73000, 1.0f, true, true};
+    // (its result at the par: 1; its target at the time allowed: 0; 50 x 0.243 x 0.96)
+    CHECK(std::fabs(db::event_kudos(k, timed, t) - 11.6f) < 0.01f);
 }
 
 TEST(mod_events_lap_time) {

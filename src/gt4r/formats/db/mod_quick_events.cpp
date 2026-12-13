@@ -52,6 +52,31 @@ std::string stem(const std::string& file) {
 
 } // namespace
 
+float event_kudos(const ModEventList::Kudos& k, const ModEvent& e, const KudosRace& race) {
+    // (in single floats, each figure cut to a tenth toward 0, as the game keeps them)
+    const auto tenth = [](float v) { return float(int(v * 10)) / 10; };
+    if (!race.finished) return k.abandoned;
+    if (!race.won) return k.lost;
+    const float allowed = float(race.allowed_ms), base = float(e.base_ms > 0 ? e.base_ms : race.allowed_ms);
+    const float par = base - base * k.par_per_cpf * (race.cpf - 1);
+    // A time's score: 0 at the time allowed, 1 at the par, up to 2 under it.
+    const auto score = [&](float t) {
+        if (t > par) return tenth(allowed > par ? (allowed - t) / (allowed - par) : 1.0f);
+        const float most = k.under_par * race.cpf / (1 + k.under_par_step * float(e.step) / 24) * (base / 60000);
+        return tenth(1 + std::min(most > 0 ? (par - t) / 1000 / most : 1.0f, 1.0f));
+    };
+    const float sum = tenth(k.per_result * score(float(race.result_ms)) + k.per_target * score(float(race.target_ms > 0 ? race.target_ms : race.allowed_ms)));
+    float kind = k.hotlap;
+    if (e.goal == ModEvent::Goal::Time) {
+        int laps = e.laps;
+        for (const ModEventRace& r : e.more) laps += r.laps;
+        laps = std::clamp(laps * (1 + int(e.more.size())), 1, std::max(1, k.timed_laps));
+        kind = k.timed_from + float(laps - 1) * (k.timed_to - k.timed_from) / float(std::max(1, k.timed_laps - 1));
+    }
+    const float step = k.step_from + float(e.step - 1) * (k.step_to - k.step_from) / float(std::max(1, k.steps));
+    return tenth(sum * kind * step);
+}
+
 std::optional<long long> parse_lap_time(const std::string& text) {
     const std::string t(trim(text));
     if (t.empty()) return std::nullopt;
@@ -102,7 +127,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
     out.file = file, out.title = stem(file);
 
     // The lines in order: [events], [chapter] and [event] start a block each; keys belong to the last one.
-    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, EventPage, IntroPage, SetupPage, CarCpf, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
+    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, EventPage, IntroPage, SetupPage, CarCpf, Kudos, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
     struct Pending {
         ModEvent e;
         int line = 0;
@@ -145,6 +170,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
         else {
             ModEventChapter& c = chapter();
             ++chapter_events;
+            p.e.step = c.step >= 0 ? c.step : int(out.chapters.size()) - 1;
             if (p.e.id.empty()) p.e.id = std::to_string(out.chapters.size()) + "." + std::to_string(chapter_events);
             c.events.push_back(std::move(p.e));
         }
@@ -189,6 +215,10 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 if (!out.setup_page) out.setup_page.emplace();
             } else if (name == "car_cpf")
                 block = Block::CarCpf;
+            else if (name == "kudos") {
+                block = Block::Kudos;
+                if (!out.kudos) out.kudos.emplace();
+            }
             else if (name == "home") {
                 block = Block::Home;
                 if (!out.home) out.home.emplace();
@@ -421,6 +451,11 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             if (key == "name") out.chapters.back().name = v;
             else if (key == "id") out.chapters.back().id = v;
             else if (key == "rank") out.chapters.back().rank = v;
+            else if (key == "step") {
+                const std::optional<int> k = number(v);
+                if (!k || *k < 0 || *k > 99) warn(n, "step = " + v + ": 0 .. 99");
+                else out.chapters.back().step = *k;
+            }
             else if (key == "label") out.chapters.back().label = v;
             break;
         case Block::Kind: {
@@ -644,6 +679,26 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             const float c = std::strtof(v.c_str(), &end);
             if (end == v.c_str() || c < 0.1f || c > 100) warn(n, key + " = " + v + ": a CPF, 0.1 .. 100");
             else out.car_cpf[key] = c;
+            break;
+        }
+        case Block::Kudos: {
+            using K = ModEventList::Kudos;
+            static const std::map<std::string, float K::*> fractions{
+                {"par_per_cpf", &K::par_per_cpf}, {"per_result", &K::per_result}, {"per_target", &K::per_target},
+                {"under_par", &K::under_par}, {"under_par_step", &K::under_par_step}, {"hotlap", &K::hotlap},
+                {"timed_from", &K::timed_from}, {"timed_to", &K::timed_to}, {"step_from", &K::step_from}, {"step_to", &K::step_to},
+                {"lost", &K::lost}, {"abandoned", &K::abandoned}};
+            static const std::map<std::string, int K::*> wholes{{"timed_laps", &K::timed_laps}, {"steps", &K::steps}};
+            if (const auto f = fractions.find(key); f != fractions.end()) {
+                char* end = nullptr;
+                const float x = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || x < -100000 || x > 100000) warn(n, key + " = " + v + ": a number");
+                else (*out.kudos).*(f->second) = x;
+            } else if (const auto w = wholes.find(key); w != wholes.end()) {
+                const std::optional<int> k = number(v);
+                if (!k || *k < 1 || *k > 1000) warn(n, key + " = " + v + ": 1 .. 1000");
+                else (*out.kudos).*(w->second) = *k;
+            } else warn(n, key + " is not read");
             break;
         }
         case Block::Other: break;

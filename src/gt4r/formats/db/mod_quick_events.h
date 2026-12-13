@@ -138,6 +138,10 @@
 //
 //   [car_cpf]                       ; optional: each car's CPF (its performance, 1 .. ; 1 without one): <car label> = 1.2
 //
+//   [kudos]                         ; optional: an event's race is worth Kudos (see ModEventList::Kudos): par_per_cpf,
+//                                   ; per_result, per_target, under_par, under_par_step, hotlap, timed_from, timed_to,
+//                                   ; timed_laps, step_from, step_to, steps, lost, abandoned (each its own line)
+//
 //   [intro_page]                    ; optional: the page go opens before the race (with an [event_page]): the kind's logo
 //                                   ; and the title under it at the top left, the event's `area`, its laps and the weather,
 //                                   ; the course's shape ([event_page] route_pictures) and the start item, which starts the
@@ -159,6 +163,7 @@
 //   name = Training
 //   rank = Training                 ; optional: the chapters page's gold line over its label ([chapters_page])
 //   label = Chapter 1               ; optional: its label on the chapters' pages (default: its name)
+//   step = 0                        ; optional: its place in the career, 0 the first ([kudos]; default its place here)
 //
 //   [event]
 //   id = training_04                ; optional: what the game keeps the event's result under (default: its place, "1.4")
@@ -218,6 +223,7 @@ struct ModEvent {
     std::string kind, where; // its kind ([kind]'s id: its pictures) and where it is raced, as its chapter's page says
     std::string area, backdrop; // the place on its introduction page (`|` between lines); its pages' picture ("": [home]'s)
     long long base_ms = 0;      // the time its par is worked out from (0: none)
+    int step = 0;               // its chapter's step ([chapter] step, else the chapter's place from 0)
     float kudos = 0;            // the Kudos won in its chapter it needs
 };
 
@@ -230,6 +236,7 @@ struct ModCarChallenge {
 
 struct ModEventChapter {
     std::string id, name;
+    int step = -1; // its place in the career, 0 the first ([kudos]; -1: its place in the list)
     std::string rank, label; // the chapters page's: a gold line over its label ("": none; the label "": its name)
     std::vector<ModEvent> events;
 };
@@ -336,6 +343,19 @@ struct ModEventList {
     };
     std::optional<SetupPage> setup_page;
     std::map<std::string, float> car_cpf; // [car_cpf]: by car label
+    // How an event's race is worth Kudos ([kudos]): a time S scored 0 at the time allowed, 1 at the car's par (its base time
+    // x (1 - par_per_cpf x (CPF - 1))), from 1 up to 2 under the par (the most `under_par` x CPF / (1 + under_par_step x
+    // step / 24) seconds a minute of the base time under it), each cut to a tenth; a race won is per_result x S(its time:
+    // the best lap, the laps' average, the race's) + per_target x S(the player's target), times the kind's (lap and
+    // average goals: `hotlap`; the time goal: from `timed_from` to `timed_to` over 1 .. `timed_laps` laps), times the
+    // step's (step_from + (step - 1) x (step_to - step_from) / steps), each cut to a tenth; a race finished but lost:
+    // `lost`; one not finished: `abandoned`. An event's Kudos are its last race's.
+    struct Kudos {
+        float par_per_cpf = 0.06f, per_result = 50, per_target = 50, under_par = 5, under_par_step = 4;
+        float hotlap = 0.5f, timed_from = 0.2f, timed_to = 0.5f, step_from = 1, step_to = 2, lost = -25, abandoned = -50;
+        int timed_laps = 15, steps = 25;
+    };
+    std::optional<Kudos> kudos;
     int garage_slots = 0; // 0: no garage (the player picks any car)
     std::vector<ModCarChallenge> cars;
     std::vector<ModEventChapter> chapters;
@@ -352,6 +372,16 @@ SeriesState series_state(const ModEvent& e, const std::vector<int>& points, int 
 
 // A lap time as a list writes it, "m:ss.xx" or seconds ("25.3"), in ms; nullopt when it is not one.
 std::optional<long long> parse_lap_time(const std::string& text);
+
+// An event's race's Kudos ([kudos]): `allowed_ms` its time allowed (its own), `target_ms` the player's target (0: the
+// time allowed), `result_ms` the race's time as its goal reads it (the best lap, the laps' average, the race's), `cpf` the
+// car's, `finished` and `won` how it went.
+struct KudosRace {
+    long long allowed_ms = 0, target_ms = 0, result_ms = 0;
+    float cpf = 1;
+    bool finished = false, won = false;
+};
+float event_kudos(const ModEventList::Kudos& k, const ModEvent& e, const KudosRace& race);
 
 // A list file's text. Events that cannot be run (no course, an unknown goal, a bad value) are left out, each with a line in
 // `warnings`; nullopt (and a line) when the file holds no event at all.

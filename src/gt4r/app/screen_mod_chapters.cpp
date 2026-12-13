@@ -104,21 +104,25 @@ protected:
             if (!chapter_won(k)) return false;
         return true;
     }
-    // The player's Kudos ([quickrace_mod_events] `<list>#kudos`), and those they had when chapter c opened (kept the first
-    // time it is seen open): an event opens once the Kudos won since reach its `kudos`.
-    float kudos() const { return std::strtof(app_.config().get(kEventsSection, list_ + "#kudos").value_or("0").c_str(), nullptr); }
-    float kudos_at_open(size_t c) {
-        if (c >= data_.chapters.size()) return 0;
-        const std::string key = list_ + "#kudos_at:" + data_.chapters[c].id;
-        if (const std::optional<std::string> v = app_.config().get(kEventsSection, key)) return std::strtof(v->c_str(), nullptr);
-        if (!chapter_open(c)) return kudos();
-        char b[32];
-        std::snprintf(b, sizeof b, "%.1f", kudos());
-        app_.config().set(kEventsSection, key, b);
-        app_.save_config();
-        return kudos();
+    // An event's Kudos (its last race's: [quickrace_mod_events] `<list>#kudos:<id>`; none: not raced for them), the
+    // player's (every event's), a chapter's; an event opens once its chapter's reach its `kudos`.
+    std::optional<float> event_kudos(const db::ModEvent& e) const {
+        const std::optional<std::string> v = app_.config().get(kEventsSection, list_ + "#kudos:" + e.id);
+        if (!v) return std::nullopt;
+        return std::strtof(v->c_str(), nullptr);
     }
-    bool event_open(size_t c, const db::ModEvent& e) { return chapter_open(c) && kudos() - kudos_at_open(c) + 1e-3f >= e.kudos; }
+    float chapter_kudos(size_t c) const {
+        float sum = 0;
+        if (c < data_.chapters.size())
+            for (const db::ModEvent& e : data_.chapters[c].events) sum += event_kudos(e).value_or(0.0f);
+        return sum;
+    }
+    float kudos() const {
+        float sum = 0;
+        for (size_t c = 0; c < data_.chapters.size(); ++c) sum += chapter_kudos(c);
+        return sum;
+    }
+    bool event_open(size_t c, const db::ModEvent& e) const { return chapter_open(c) && chapter_kudos(c) + 1e-3f >= e.kudos; }
     // The Kudos count at the page's top left ([home] kudos_mark, kudos_font): the mark, the count after it, one decimal.
     void draw_kudos(float x0, float px, float level) {
         if (home_.kudos_mark.empty() && !kudos_font_.ok()) return;
@@ -647,7 +651,16 @@ public:
                 const float room = bw - 32 * px, w = help_font_.width(where, px), k = w > room ? room / w : 1;
                 help_font_.draw(r, where, bx + 16 * px, by + 39 * px + help_font_.height() * px * (1 - std::max(0.75f, k)) / 2, px,
                                 {0.5f, 0.63f, 0.75f, level}, k, std::max(0.75f, k));
-                if (event_open(chapter_, e)) help_font_.draw(r, won(e) ? page_.won : page_.not_raced, bx + 16 * px, by + 89 * px, px, {0.63f, 0.63f, 0.63f, level});
+                if (event_open(chapter_, e)) {
+                    // (its state, and the Kudos its last race won)
+                    std::string state = won(e) ? page_.won : page_.not_raced;
+                    if (const std::optional<float> k = event_kudos(e)) {
+                        char b[48];
+                        std::snprintf(b, sizeof b, "%s%.1f Kudos", won(e) ? ", " : "", double(*k));
+                        state = (won(e) ? state : std::string()) + b;
+                    }
+                    help_font_.draw(r, state, bx + 16 * px, by + 89 * px, px, {0.63f, 0.63f, 0.63f, level});
+                }
                 else {
                     char b[64];
                     std::snprintf(b, sizeof b, "%s %.1f", page_.locked.c_str(), double(e.kudos));
