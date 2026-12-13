@@ -80,7 +80,7 @@
 //                                   ; next ones `step` higher each; drawn as the home page draws
 //   title =, mark = front/mark.png  ; optional: the tab; a picture at (mark_x, mark_y) from each label, gold
 //   x = 101, y = 298, step = 120, rank_dx = 4, rank_dy = -18, mark_x = 30, mark_y = -34 ; (each its own line)
-//   help_title =, help =, help_locked = ; the help text on an open chapter, and on one not open yet
+//   help_title =, help =, help_locked = ; optional: the help text on an open chapter, and on one not open yet
 //   welcome = Welcome | to the city ; optional: words shown alone, centred on the page from welcome_y, a line every
 //                                   ; welcome_step (default 198, 40; `|` between lines),
 //                                   ; each time the page opens, for welcome_time seconds (default 2) or until a button,

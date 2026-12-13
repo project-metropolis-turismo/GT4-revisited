@@ -63,7 +63,7 @@ inline void draw_tab(Ui& ui, SDL_Renderer* r, const PictureFont& font, const std
 // The copies the item under the cursor is drawn as, back to front: `copy(dw, dh, colour, shadow)` draws it wider by dw and
 // taller by dh (page pixels) about its centre in that colour, with its shadow or not; `item` its own colour.
 template <class Copy>
-void cursor_copies(const db::ModEventList::Home& home, float clock, SDL_FColor item, float level, const Copy& copy) {
+void cursor_copies(const db::ModEventList::Home& home, float clock, SDL_FColor item, float level, const Copy& copy, bool coloured = true) {
     // Sizes picked anew each 1/cursor_rate s, each from its own stream.
     const u32 tick = u32(clock * home.cursor_rate);
     u32 stream = 0;
@@ -76,6 +76,7 @@ void cursor_copies(const db::ModEventList::Home& home, float clock, SDL_FColor i
     }
     for (const db::ModEventList::HomeLayer& l : home.layers) {
         const float dw = pick(l.w_lo, l.w_hi), dh = pick(l.h_lo, l.h_hi);
+        if (!coloured && !l.item_color) continue; // (`coloured` false: the layers of the items' own colour alone)
         copy(dw, dh, l.item_color ? SDL_FColor{item.r, item.g, item.b, l.a * level} : SDL_FColor{l.r, l.g, l.b, l.a * level}, false);
     }
     copy(sw, sh, item, true);

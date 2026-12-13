@@ -443,13 +443,24 @@ public:
             // Brightened in and out over kWelcomeFade each.
             const float shown = page_.welcome_time - welcome_left_;
             const float a = level * std::clamp(std::min(shown, welcome_left_) / kWelcomeFade, 0.0f, 1.0f);
+            // Each line shaken as the item under the cursor is (its stretch, backing and ghost), without the coloured
+            // layers, each line its own way.
             float y = float(page_.welcome_y) * px;
+            int i = 0;
             for (std::string_view l : gt3r::split(page_.welcome, '|')) {
                 const std::string line(gt3r::trim(l));
-                const float lx = x0 + 320 * px - help_font_.width(line, px) / 2;
-                if (home_.help_shadow_a > 0)
-                    help_font_.draw(r, line, lx + home_.help_shadow_x * px, y + home_.help_shadow_y * px, px, {0, 0, 0, home_.help_shadow_a * a});
-                help_font_.draw(r, line, lx, y, px, {0.85f, 0.85f, 0.85f, a});
+                const float w = help_font_.width(line, px), h = help_font_.height() * px;
+                const float lx = x0 + 320 * px - w / 2;
+                const auto copy = [&](float dw, float dh, SDL_FColor c, bool shadow) {
+                    const float kx = (w + dw * px) / w, ky = (h + dh * px) / h;
+                    if (w <= 0 || h <= 0 || kx <= 0 || ky <= 0) return;
+                    const float left = lx - dw * px / 2, top = y - dh * px / 2;
+                    if (shadow && home_.help_shadow_a > 0)
+                        help_font_.draw(r, line, left + home_.help_shadow_x * px, top + home_.help_shadow_y * px, px,
+                                        {0, 0, 0, home_.help_shadow_a * c.a}, kx, ky);
+                    help_font_.draw(r, line, left, top, px, c, kx, ky);
+                };
+                mod_menu::cursor_copies(home_, clock_ + float(i++) * 37.0f, SDL_FColor{0.85f, 0.85f, 0.85f, a}, a, copy, false);
                 y += float(page_.welcome_step) * px;
             }
             return;
