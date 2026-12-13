@@ -740,8 +740,11 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"timed_from", &K::timed_from}, {"timed_to", &K::timed_to}, {"step_from", &K::step_from}, {"step_to", &K::step_to},
                 {"lost", &K::lost}, {"abandoned", &K::abandoned}, {"kind_base", &K::kind_base}, {"per_slide", &K::per_slide},
                 {"per_slide_point", &K::per_slide_point}, {"per_penalty", &K::per_penalty}, {"per_heavy", &K::per_heavy},
-                {"clean", &K::clean}, {"clean_race", &K::clean_race}};
-            static const std::map<std::string, int K::*> wholes{{"timed_laps", &K::timed_laps}, {"steps", &K::steps}};
+                {"clean", &K::clean}, {"clean_race", &K::clean_race}, {"slide_speed", &K::slide_speed}, {"full_speed", &K::full_speed},
+                {"slide_angle", &K::slide_angle}, {"slide_rate", &K::slide_rate}, {"wall_hit", &K::wall_hit}, {"hard_wall", &K::hard_wall},
+                {"car_hit", &K::car_hit}, {"hit_gap", &K::hit_gap}};
+            static const std::map<std::string, int K::*> wholes{{"timed_laps", &K::timed_laps}, {"steps", &K::steps}, {"wall_points", &K::wall_points},
+                                                                {"hard_points", &K::hard_points}, {"car_points", &K::car_points}};
             if (const auto f = fractions.find(key); f != fractions.end()) {
                 char* end = nullptr;
                 const float x = std::strtof(v.c_str(), &end);
@@ -751,6 +754,18 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 const std::optional<int> k = number(v);
                 if (!k || *k < 1 || *k > 1000) warn(n, key + " = " + v + ": 1 .. 1000");
                 else (*out.kudos).*(w->second) = *k;
+            } else if (key == "slide_levels") {
+                std::vector<float> levels;
+                bool ok = true;
+                for (std::string_view part : gt3r::split(v, ',')) {
+                    const std::string t(trim(part));
+                    char* end = nullptr;
+                    const float x = std::strtof(t.c_str(), &end);
+                    if (t.empty() || end == t.c_str() || *end || x <= 0 || (!levels.empty() && x <= levels.back())) ok = false;
+                    else levels.push_back(x);
+                }
+                if (!ok || levels.empty() || levels.size() > 20) warn(n, "slide_levels = " + v + ": rising numbers above 0");
+                else out.kudos->slide_levels = std::move(levels);
             } else warn(n, key + " is not read");
             break;
         }

@@ -370,3 +370,15 @@ TEST(mod_events_front_page) {
     const std::optional<db::ModEventList> m = db::parse_mod_events("[events]\ntitle_menu = maybe\n[event]\ncourse = msr_a\n", "events/x.ini", &warnings);
     CHECK(m && !m->title_menu && warnings.size() == 1);
 }
+
+TEST(mod_events_kudos_style_rules) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[kudos]\nslide_levels = 1, 3, 7\nslide_rate = 2.5\ncar_points = 5\nwall_hit = 1.5\n[kudos]\nslide_levels = 3, 1\n[event]\ncourse = msr_a\n",
+        "events/s.ini", &warnings);
+    CHECK(l && l->kudos);
+    if (!l || !l->kudos) return;
+    CHECK(l->kudos->slide_levels.size() == 3 && l->kudos->slide_levels[2] == 7.0f && l->kudos->slide_rate == 2.5f);
+    CHECK(l->kudos->car_points == 5 && l->kudos->wall_hit == 1.5f && l->kudos->hard_points == 2);
+    CHECK(warnings.size() == 1); // the falling levels
+}

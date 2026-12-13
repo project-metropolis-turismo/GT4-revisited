@@ -162,7 +162,10 @@
 //   [kudos]                         ; optional: an event's race is worth Kudos (see ModEventList::Kudos): par_per_cpf,
 //                                   ; per_result, per_target, under_par, under_par_step, kind_base, hotlap, timed_from,
 //                                   ; timed_to, timed_laps, step_from, step_to, steps, per_slide, per_slide_point,
-//                                   ; per_penalty, per_heavy, clean, clean_race, lost, abandoned (each its own line)
+//                                   ; per_penalty, per_heavy, clean, clean_race, lost, abandoned; how the race counts
+//                                   ; slides and hits (race/style_count.h): slide_speed, full_speed, slide_angle,
+//                                   ; slide_rate, slide_levels (a list), wall_hit, hard_wall, car_hit, hit_gap,
+//                                   ; wall_points, hard_points, car_points (each its own line)
 //
 //   [intro_page]                    ; optional: the page go opens before the race (with an [event_page]): the kind's logo
 //                                   ; and the title under it at the top left, the event's `area`, its laps and the weather,
@@ -392,6 +395,10 @@ struct ModEventList {
         float kind_base = 1, hotlap = 0.5f, timed_from = 0.2f, timed_to = 0.5f, step_from = 1, step_to = 2, lost = -25, abandoned = -50;
         float per_slide = 1, per_slide_point = 1, per_penalty = -0.5f, per_heavy = -10, clean = 10, clean_race = 20;
         int timed_laps = 15, steps = 25;
+        // How the race counts them (race/style_count.h: its rules, each the same name here; slide_levels a list).
+        float slide_speed = 8.94f, full_speed = 44.7f, slide_angle = 0.05f, slide_rate = 4, wall_hit = 1, hard_wall = 8, car_hit = 0.1f, hit_gap = 0.5f;
+        std::vector<float> slide_levels{0.5f, 2, 6, 11, 17};
+        int wall_points = 1, hard_points = 2, car_points = 4;
     };
     std::optional<Kudos> kudos;
     int garage_slots = 0; // 0: no garage (the player picks any car)

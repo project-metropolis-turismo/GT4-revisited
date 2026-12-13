@@ -517,6 +517,9 @@ struct RaceResult;
 namespace net {
 struct OnlineRace;
 }
+namespace race {
+struct CarState;
+}
 
 struct RaceStart {
     std::string course; // a course file's name ("tsukuba")
@@ -539,6 +542,9 @@ struct RaceStart {
     std::vector<int> grid_slots;
     // Called with each run's result as the race gives it to the menus (menu::RaceResult; Quick race's mod events).
     std::function<void(const menu::RaceResult&)> on_result;
+    // Called with the player's car after each step of the race itself (not the start's countdown, not past the line, not
+    // watched or replayed) and the step's seconds (Quick race's mod events: the race's style and penalties).
+    std::function<void(const race::CarState&, float)> on_player_step;
     // A car challenge (with a free run's sequence): the player's run ends at its first lap at or under this (ms; 0 none).
     s64 target_lap_ms = 0;
     // The player's driving aids whatever the sequence's own (Quick race's mod events): 0 none, 1 the TCS, 2 the TCS and ASM;

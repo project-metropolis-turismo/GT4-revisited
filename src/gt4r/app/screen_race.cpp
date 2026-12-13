@@ -4111,7 +4111,7 @@ public:
             // play through Gran Turismo mode, license tests included).
             if (const char* e = SDL_getenv("GT4R_AUTODRIVE"); e && *e == '1') setup_.auto_drive = true;
             menus_ = chosen->menus, sequence_ = chosen->sequence, attract_ = chosen->attract;
-            on_result_ = chosen->on_result;
+            on_result_ = chosen->on_result, on_player_step_ = chosen->on_player_step;
             setup_.sequence = chosen->sequence;
             if (chosen->online) {
                 const Setup env = setup_from_env(); // (a scripted run: `drive`, `view`, `skip`, `hud`, `pit`)
@@ -4732,7 +4732,12 @@ public:
         for (int n = 0; n < due; ++n) {
             // (the Race Monitor up: its speed's steps a frame, RaceBase::vf74 0x389A48 with vf30's scale from 0x3D8B00)
             const int steps = race_->viewing() ? race_->view().speed() : monitor_ && race_->watched() && !race_->replaying() ? monitor_speed_ : 1;
-            for (int k = steps; k-- > 0;) race_->step(player_input_, setup_.auto_drive || spectator_ || (setup_.auto_after > 0 && race_->run_steps() >= size_t(setup_.auto_after)));
+            for (int k = steps; k-- > 0;) {
+                race_->step(player_input_, setup_.auto_drive || spectator_ || (setup_.auto_after > 0 && race_->run_steps() >= size_t(setup_.auto_after)));
+                if (on_player_step_ && !race_->watched() && !race_->replaying() && race_->flow().hold_left() == 0 && !race_->flow().player_finished() &&
+                    !race_->world().cars().empty())
+                    on_player_step_(race_->world().cars()[0], kStep);
+            }
             if (const sim::Session* session = race_->world().session(); session && playing()) feedback_.step(input::car_feel(*session, 0), float(kStep));
         }
         if (playing()) feedback_.frame(app.input(), 0, input::FeedbackOptions::from(controllers_.port[0], wheel_.wheel), dt);
@@ -7257,6 +7262,7 @@ private:
     bool touch_look_ = false; // a finger on the on-screen controls' open screen looks around (read_controls)
     bool attract_ = false; // a recorded race the title's time-out plays (RaceStart::attract)
     std::function<void(const menu::RaceResult&)> on_result_; // RaceStart::on_result
+    std::function<void(const race::CarState&, float)> on_player_step_; // RaceStart::on_player_step
     bool replay_paused_ = false; // a replay held still (Select)
     std::unique_ptr<RacePhotoPause> photo_; // the photo pause (Select in the Replay Theater and the photo drive)
     mutable gt3r::UiRect free_photo_hint_; // where its hint was drawn this frame (none: not shown)

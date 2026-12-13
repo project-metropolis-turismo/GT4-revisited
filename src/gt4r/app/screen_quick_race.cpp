@@ -42,6 +42,7 @@
 #include "gt4r/audio/sound_driver.h"
 #include "gt4r/formats/db/mod_courses.h"
 #include "gt4r/formats/db/mod_quick_events.h"
+#include "gt4r/race/style_count.h"
 #include "gt4r/formats/db/race_events.h"
 #include "gt4r/formats/db/race_labels.h"
 #include "gt4r/menu/game.h"
@@ -1052,7 +1053,8 @@ private:
     }
 
     // A race of the custom race's kind: `custom`'s course, laps, cars and the player's place; `on_result` given each run's result.
-    void start_grid(App& app, CustomRace custom, std::function<void(const menu::RaceResult&)> on_result, s64 time_limit_ms = 0) {
+    void start_grid(App& app, CustomRace custom, std::function<void(const menu::RaceResult&)> on_result, s64 time_limit_ms = 0,
+                    std::function<void(const race::CarState&, float)> on_step = {}) {
         if (custom.course.empty() || !cars_->find(custom.car.label)) return;
         app.course_ahead().want(app.vfs(), app.gpu(), custom.course);
         try {
@@ -1090,7 +1092,7 @@ private:
             custom.place = std::min(custom.place, n);
             s.grid_slots = custom.grid_slots();
             if (mod_aids_) s.aids = aids_;
-            s.on_result = std::move(on_result), s.time_limit_ms = time_limit_ms;
+            s.on_result = std::move(on_result), s.time_limit_ms = time_limit_ms, s.on_player_step = std::move(on_step);
             LOG_INFO("Quick race: custom race at %s, %d laps, %s and %d opponents, the player %d", q.course.c_str(), q.laps, q.car.c_str(), n, s.grid_slots[0] + 1);
             std::unique_ptr<Screen> race = make_race_screen(app, s);
             race_menus_ = std::move(rt);
@@ -1352,7 +1354,18 @@ private:
         }
         const std::string kudos_key = list.file + "#kudos:" + m.id;
         const std::optional<db::ModEventList::Kudos> rules = list.kudos;
-        start_grid(app, grid, [this, id, key, m, kudos, kudos_key, rules](const menu::RaceResult& r) {
+        // The race's style and penalties, counted step by step (race/style_count.h, by the list's [kudos]).
+        std::shared_ptr<race::StyleCount> style;
+        if (kudos && rules) {
+            race::StyleRules sr;
+            sr.slide_speed = rules->slide_speed, sr.full_speed = rules->full_speed, sr.slide_angle = rules->slide_angle, sr.slide_rate = rules->slide_rate;
+            sr.levels = rules->slide_levels, sr.wall_hit = rules->wall_hit, sr.hard_wall = rules->hard_wall, sr.car_hit = rules->car_hit;
+            sr.hit_gap = rules->hit_gap, sr.wall_points = rules->wall_points, sr.hard_points = rules->hard_points, sr.car_points = rules->car_points;
+            style = std::make_shared<race::StyleCount>(std::move(sr));
+        }
+        std::function<void(const race::CarState&, float)> on_step;
+        if (style) on_step = [style](const race::CarState& c, float dt) { style->step(c, dt); };
+        start_grid(app, grid, [this, id, key, m, kudos, kudos_key, rules, style](const menu::RaceResult& r) {
             if (r.watched) return;
             const auto [won, said] = judge(m, r);
             mod_last_[id] = said;
@@ -1363,14 +1376,20 @@ private:
                 k.result_ms = m.goal == db::ModEvent::Goal::Lap ? r.best_lap_ms
                               : m.goal == db::ModEvent::Goal::Average ? (m.laps > 0 ? (long long)r.time_ms / m.laps : 0)
                                                                       : (long long)r.time_ms;
-                const float got = db::event_kudos(*rules, m, k);
+                if (style) {
+                    style->finish();
+                    k.slides = style->slides(), k.slide_points = style->slide_points(), k.penalty_points = style->penalty_points();
+                }
+                const db::KudosParts parts = db::event_kudos_parts(*rules, m, k);
                 char b[32];
-                std::snprintf(b, sizeof b, "%.1f", double(got));
+                std::snprintf(b, sizeof b, "%.1f", double(parts.total));
                 app_.config().set(kModEventsSection, kudos_key, b), app_.save_config(); // (its last race's)
                 mod_last_[id] += std::string(", Kudos ") + b;
+                LOG_INFO("Quick race: Kudos skill %.1f, style %.1f (%d slides, %d points), penalty %.1f (%d points)", double(parts.skill),
+                         double(parts.style), k.slides, k.slide_points, double(parts.penalty), k.penalty_points);
             }
             LOG_INFO("Quick race: mod event %s, %s", id.c_str(), mod_last_[id].c_str());
-        }, m.goal == db::ModEvent::Goal::Time ? s64(m.time_ms) : 0);
+        }, m.goal == db::ModEvent::Goal::Time ? s64(m.time_ms) : 0, on_step);
     }
 
     // ---- A series: a mod event of several races (or of the points goal), run one after another --------------------------
