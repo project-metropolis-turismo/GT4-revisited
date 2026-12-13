@@ -4153,7 +4153,8 @@ public:
                 // A championship entered again after it was left: the field it raced (its entrants kept in the save).
                 menu::RaceRequest grid_q = q;
                 if (sequence_ == "championship") menu::resumed_championship_field(*menus_, grid_q);
-                draw_grid(app, setup_, grid_q);
+                if (chosen->alone) setup_.cars = 1, setup_.opponents.clear(); // (no field drawn from the race's own pool)
+                else draw_grid(app, setup_, grid_q);
                 if (!chosen->grid_slots.empty() && chosen->grid_slots.size() == setup_.opponents.size() + 1) setup_.grid_slots = chosen->grid_slots;
                 // A kept championship taken up again lines up by its entrants' cars; a new one in its drawn order
                 // (menu::championship_start_places).

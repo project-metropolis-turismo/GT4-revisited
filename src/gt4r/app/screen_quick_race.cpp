@@ -1093,6 +1093,7 @@ private:
             s.grid_slots = custom.grid_slots();
             if (mod_aids_) s.aids = aids_;
             s.on_result = std::move(on_result), s.time_limit_ms = time_limit_ms, s.on_player_step = std::move(on_step);
+            s.alone = n == 0;
             LOG_INFO("Quick race: custom race at %s, %d laps, %s and %d opponents, the player %d", q.course.c_str(), q.laps, q.car.c_str(), n, s.grid_slots[0] + 1);
             std::unique_ptr<Screen> race = make_race_screen(app, s);
             race_menus_ = std::move(rt);

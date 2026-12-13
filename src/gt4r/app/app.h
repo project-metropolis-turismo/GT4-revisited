@@ -552,6 +552,9 @@ struct RaceStart {
     int aids = -1;
     // A race to finish within a time (a mod event's goal "time"): the player's run ends once the race clock passes it (ms; 0 none).
     s64 time_limit_ms = 0;
+    // The player's car alone on the course, whatever field the race's own entry would draw (Quick race's mod events without
+    // opponents: a lap or time goal's run).
+    bool alone = false;
 };
 std::unique_ptr<Screen> make_race_screen(App& app, const RaceStart& start);
 // Settings -> Cameras: the camera editor (engine app/camera_editor.h) over a moment of a race on the course and with the car of
