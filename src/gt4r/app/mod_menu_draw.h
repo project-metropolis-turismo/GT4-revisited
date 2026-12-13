@@ -1,13 +1,13 @@
 #pragma once
 
-// Ours: what a mod events list's home and garage pages draw alike ([home], formats/db/mod_events.h): the tab at the top
+// Ours: what a mod events list's home and garage pages draw alike ([home], formats/db/mod_quick_events.h): the tab at the top
 // left, an item in the items' picture font (the one under the cursor stretched, backed and layered, drawn anew
 // cursor_rate times a second), and the help text by the cursor (a gold first line, then the text wrapped and centred),
 // brightened in help_delay after the cursor brought it.
 
 #include "gt4r/app/picture_font.h"
 #include "gt4r/app/app.h"
-#include "gt4r/formats/db/mod_events.h"
+#include "gt4r/formats/db/mod_quick_events.h"
 #include "vfs/vfs.h"
 
 #include <SDL3/SDL_render.h>

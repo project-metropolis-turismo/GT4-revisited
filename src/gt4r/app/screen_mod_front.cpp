@@ -1,4 +1,4 @@
-// Ours: a mod events list's front page (title_menu = yes, formats/db/mod_events.h), opened from its entry on the title menu
+// Ours: a mod events list's front page (title_menu = yes, formats/db/mod_quick_events.h), opened from its entry on the title menu
 // (app/title_entry.h): the list's picture (front_picture) brightened in from black over half a second, its music
 // (front_music) looping; Cross or Start opens its home page (make_mod_home_screen) or else the list (make_mod_list_screen),
 // with its own music (menu_music) if any; Triangle darkens out and goes back to the
@@ -11,7 +11,7 @@
 #include "base/log.h"
 #include "formats/png_reader.h"
 #include "gt4r/audio/sound_driver.h"
-#include "gt4r/formats/db/mod_events.h"
+#include "gt4r/formats/db/mod_quick_events.h"
 #include "vfs/vfs.h"
 
 #include <SDL3/SDL_render.h>

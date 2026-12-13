@@ -1,0 +1,616 @@
+#include "gt4r/formats/db/mod_quick_events.h"
+
+#include "base/config.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+
+namespace gt4r::db {
+
+namespace {
+
+using gt3r::to_lower;
+using gt3r::trim;
+
+// A value without a trailing " ; comment" / " # comment".
+std::string value_text(std::string_view v) {
+    for (size_t i = 1; i < v.size(); ++i)
+        if ((v[i] == ';' || v[i] == '#') && (v[i - 1] == ' ' || v[i - 1] == '\t')) {
+            v = v.substr(0, i);
+            break;
+        }
+    return std::string(trim(v));
+}
+
+// A course or car label: lower-case letters, digits and underscores.
+bool valid_label(const std::string& l) {
+    if (l.empty() || l.size() > 31) return false;
+    for (char c : l)
+        if (!(std::islower(static_cast<unsigned char>(c)) || std::isdigit(static_cast<unsigned char>(c)) || c == '_')) return false;
+    return true;
+}
+
+// A whole number, nothing else on it.
+std::optional<int> number(const std::string& v) {
+    if (v.empty()) return std::nullopt;
+    char* end = nullptr;
+    const long n = std::strtol(v.c_str(), &end, 10);
+    if (!end || *end != '\0' || n < -1000000 || n > 1000000) return std::nullopt;
+    return int(n);
+}
+
+std::string stem(const std::string& file) {
+    std::string s = file.substr(file.rfind('/') == std::string::npos ? 0 : file.rfind('/') + 1);
+    if (s.size() > 4 && s.compare(s.size() - 4, 4, ".ini") == 0) s.resize(s.size() - 4);
+    return s;
+}
+
+} // namespace
+
+std::optional<long long> parse_lap_time(const std::string& text) {
+    const std::string t(trim(text));
+    if (t.empty()) return std::nullopt;
+    const size_t colon = t.find(':');
+    const std::string min = colon == std::string::npos ? "" : t.substr(0, colon), sec = colon == std::string::npos ? t : t.substr(colon + 1);
+    char* end = nullptr;
+    long m = 0;
+    if (!min.empty()) {
+        m = std::strtol(min.c_str(), &end, 10);
+        if (!end || *end || m < 0) return std::nullopt;
+    }
+    const double s = std::strtod(sec.c_str(), &end);
+    if (!end || *end || sec.empty() || s < 0 || (!min.empty() && s >= 60)) return std::nullopt;
+    const long long ms = (long long)m * 60000 + (long long)(s * 1000 + 0.5);
+    return ms > 0 ? std::optional<long long>(ms) : std::nullopt;
+}
+
+bool is_series(const ModEvent& e) { return !e.more.empty() || e.goal == ModEvent::Goal::Points; }
+
+int series_points(int place) {
+    static constexpr int kPoints[] = {10, 6, 4, 3, 2, 1};
+    return place >= 0 && place < 6 ? kPoints[place] : 0;
+}
+
+SeriesState series_state(const ModEvent& e, const std::vector<int>& points, int left, int cars) {
+    if (points.empty()) return SeriesState::Open;
+    const int mine = points[0], most = series_points(0), least = series_points(std::max(0, cars - 1));
+    left = std::max(0, left);
+    if (e.goal == ModEvent::Goal::Points) {
+        if (mine >= e.points) return SeriesState::Won;
+        return mine + most * left < e.points ? SeriesState::Lost : SeriesState::Open;
+    }
+    // The most points: ahead of every opponent even should the player take the least of each race left and they the most;
+    // lost once one is sure to stay level or ahead.
+    bool won = true;
+    for (size_t i = 1; i < points.size(); ++i) {
+        if (points[i] + least * left >= mine + most * left) return SeriesState::Lost;
+        if (mine + least * left <= points[i] + most * left) won = false;
+    }
+    return won ? SeriesState::Won : SeriesState::Open;
+}
+
+std::optional<ModEventList> parse_mod_events(std::string_view text, const std::string& file, std::vector<std::string>* warnings) {
+    const auto warn = [&](int line, const std::string& m) {
+        if (warnings) warnings->push_back(file + (line > 0 ? ":" + std::to_string(line) : std::string()) + ": " + m);
+    };
+    ModEventList out;
+    out.file = file, out.title = stem(file);
+
+    // The lines in order: [events], [chapter] and [event] start a block each; keys belong to the last one.
+    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, EventPage, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
+    struct Pending {
+        ModEvent e;
+        int line = 0;
+        bool bad = false;
+        std::string why;
+    };
+    std::optional<Pending> event;
+    struct PendingCar {
+        ModCarChallenge c;
+        int line = 0;
+        std::string why;
+    };
+    std::optional<PendingCar> car;
+    const auto close_car = [&] {
+        if (!car) return;
+        PendingCar& p = *car;
+        if (p.why.empty() && p.c.label.empty()) p.why = "no car";
+        if (p.why.empty() && p.c.course.empty()) p.why = "no course";
+        if (p.why.empty() && p.c.target_ms <= 0) p.why = "no time";
+        if (!p.why.empty()) warn(p.line, "car challenge left out: " + p.why);
+        else out.cars.push_back(std::move(p.c));
+        car.reset();
+    };
+    int n = 0, chapter_events = 0;
+    const auto chapter = [&]() -> ModEventChapter& {
+        if (out.chapters.empty()) out.chapters.push_back({});
+        return out.chapters.back();
+    };
+    const auto close_event = [&] {
+        if (!event) return;
+        Pending& p = *event;
+        if (!p.bad && p.e.course.empty()) p.bad = true, p.why = "no course";
+        if (!p.bad && p.e.goal != ModEvent::Goal::Win && p.e.goal != ModEvent::Goal::Points && p.e.time_ms <= 0) p.bad = true, p.why = "a goal with no time";
+        if (!p.bad && p.e.goal == ModEvent::Goal::Points && p.e.points <= 0) p.bad = true, p.why = "the points goal with no points";
+        if (!p.bad && !p.e.more.empty() && (p.e.goal == ModEvent::Goal::Lap || p.e.goal == ModEvent::Goal::Average))
+            p.bad = true, p.why = "a lap or average goal over several races";
+        for (ModEventRace& r : p.e.more)
+            if (r.laps <= 0) r.laps = p.e.laps; // (the event's laps, wherever they were given)
+        if (p.bad) warn(p.line, "event left out: " + p.why);
+        else {
+            ModEventChapter& c = chapter();
+            ++chapter_events;
+            if (p.e.id.empty()) p.e.id = std::to_string(out.chapters.size()) + "." + std::to_string(chapter_events);
+            c.events.push_back(std::move(p.e));
+        }
+        event.reset();
+    };
+    for (std::string_view raw : gt3r::split(text, '\n')) {
+        ++n;
+        const std::string_view line = trim(raw);
+        if (line.empty() || line[0] == ';' || line[0] == '#') continue;
+        if (line.front() == '[') {
+            const size_t close = line.find(']');
+            if (close == std::string_view::npos) {
+                warn(n, "a section's name without its ]");
+                continue;
+            }
+            const std::string name = to_lower(trim(line.substr(1, close - 1)));
+            close_event();
+            close_car();
+            if (name == "events") block = Block::List;
+            else if (name == "garage") block = Block::Garage;
+            else if (name == "garage_page") {
+                block = Block::GaragePage;
+                if (!out.garage_page) out.garage_page.emplace();
+            }
+            else if (name == "kind") {
+                block = Block::Kind;
+                out.kinds.push_back({});
+            } else if (name == "chapters_page") {
+                block = Block::ChaptersPage;
+                if (!out.chapters_page) out.chapters_page.emplace();
+            } else if (name == "chapter_page") {
+                block = Block::ChapterPage;
+                if (!out.chapter_page) out.chapter_page.emplace();
+            } else if (name == "event_page") {
+                block = Block::EventPage;
+                if (!out.event_page) out.event_page.emplace();
+            }
+            else if (name == "home") {
+                block = Block::Home;
+                if (!out.home) out.home.emplace();
+            } else if (name == "home_item") {
+                block = Block::HomeItem;
+                if (!out.home) out.home.emplace();
+                out.home->items.push_back({});
+            }
+            else if (name == "car") {
+                block = Block::Car;
+                car = PendingCar{};
+                car->line = n;
+            }
+            else if (name == "chapter") {
+                block = Block::Chapter, chapter_events = 0;
+                out.chapters.push_back({});
+            } else if (name == "event") {
+                block = Block::Event;
+                event = Pending{};
+                event->line = n;
+            } else {
+                block = Block::Other;
+                warn(n, "[" + name + "] is not read");
+            }
+            continue;
+        }
+        const size_t eq = line.find('=');
+        if (eq == std::string_view::npos) continue;
+        const std::string key = to_lower(trim(line.substr(0, eq))), v = value_text(line.substr(eq + 1));
+        switch (block) {
+        case Block::List:
+            if (key == "title") out.title = v;
+            else if (key == "title_menu") {
+                const std::string b = to_lower(v);
+                if (b == "yes" || b == "1" || b == "true") out.title_menu = true;
+                else if (b == "no" || b == "0" || b == "false") out.title_menu = false;
+                else warn(n, "title_menu = " + v + ": yes or no");
+            } else if (key == "front_picture") out.front_picture = v;
+            else if (key == "front_music") out.front_music = v;
+            else if (key == "menu_music") out.menu_music = v;
+            else if (key == "front_text") out.front_text = v;
+            else if (key == "front_font") out.front_font = v;
+            else if (key == "front_text_blink") {
+                float on = 0, off = 0, lead = 0;
+                const int got = std::sscanf(v.c_str(), "%f , %f , %f", &on, &off, &lead);
+                if (got < 2 || on <= 0 || off <= 0 || on > 60 || off > 60 || lead < 0 || lead > 60)
+                    warn(n, "front_text_blink = " + v + ": seconds shown, seconds hidden[, seconds into the cycle]");
+                else out.front_text_on = on, out.front_text_off = off, out.front_text_lead = lead;
+            } else if (key == "front_text_after") {
+                char* end = nullptr;
+                const float f = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || f < 0 || f > 60) warn(n, "front_text_after = " + v + ": seconds");
+                else out.front_text_after = f;
+            } else if (key == "front_text_y") {
+                const std::optional<int> y = number(v);
+                if (!y || *y < 0 || *y > 480) warn(n, "front_text_y = " + v + ": 0 .. 480");
+                else out.front_text_y = *y;
+            }
+            else warn(n, key + " is not read");
+            break;
+        case Block::Home: {
+            ModEventList::Home& h = *out.home;
+            const auto whole = [&](int& to, int lo, int hi) {
+                const std::optional<int> k = number(v);
+                if (!k || *k < lo || *k > hi) warn(n, key + " = " + v + ": " + std::to_string(lo) + " .. " + std::to_string(hi));
+                else to = *k;
+            };
+            // A colour read in 0 .. 255, kept in 0 .. 1.
+            const auto rgb = [](ModEventList::HomeLayer& c) {
+                for (float* f : {&c.r, &c.g, &c.b}) {
+                    if (*f < 0 || *f > 255) return false;
+                    *f /= 255;
+                }
+                return true;
+            };
+            const auto sizes = [](const ModEventList::HomeLayer& c) {
+                return c.w_lo <= c.w_hi && c.h_lo <= c.h_hi && std::abs(c.w_lo) <= 640 && std::abs(c.w_hi) <= 640 &&
+                       std::abs(c.h_lo) <= 480 && std::abs(c.h_hi) <= 480;
+            };
+            const auto fraction = [&](float& to, float lo, float hi) {
+                char* end = nullptr;
+                const float f = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || f < lo || f > hi) warn(n, key + " = " + v + ": a number");
+                else to = f;
+            };
+            if (key == "picture") h.picture = v;
+            else if (key == "title") h.title = v;
+            else if (key == "item_font") h.item_font = v;
+            else if (key == "help_font") h.help_font = v;
+            else if (key == "car_badges") h.car_badges = v;
+            else if (key == "dim") fraction(h.dim, 0, 1);
+            else if (key == "item_scale") fraction(h.item_scale, 0.1f, 8);
+            else if (key == "item_color") {
+                ModEventList::HomeLayer c;
+                if (std::sscanf(v.c_str(), "%f , %f , %f", &c.r, &c.g, &c.b) != 3 || !rgb(c))
+                    warn(n, "item_color = " + v + ": red, green, blue (0 .. 255)");
+                else h.item_color = c;
+            } else if (key == "item_shadow") {
+                float x = 0, y = 0, a = 0;
+                if (std::sscanf(v.c_str(), "%f , %f , %f", &x, &y, &a) != 3 || std::fabs(x) > 64 || std::fabs(y) > 64 || a < 0 || a > 1)
+                    warn(n, "item_shadow = " + v + ": pixels right, pixels down, opacity (0 .. 1)");
+                else h.shadow_x = x, h.shadow_y = y, h.shadow_a = a;
+            } else if (key == "help_shadow") {
+                float x = 0, y = 0, a = 0;
+                if (std::sscanf(v.c_str(), "%f , %f , %f", &x, &y, &a) != 3 || std::fabs(x) > 64 || std::fabs(y) > 64 || a < 0 || a > 1)
+                    warn(n, "help_shadow = " + v + ": pixels right, pixels down, opacity (0 .. 1)");
+                else h.help_shadow_x = x, h.help_shadow_y = y, h.help_shadow_a = a;
+            } else if (key == "help_delay") fraction(h.help_delay, 0, 10);
+            else if (key == "help_fade") fraction(h.help_fade, 0, 10);
+            else if (key == "cursor_rate") fraction(h.cursor_rate, 1, 240);
+            else if (key == "cursor_stretch") {
+                ModEventList::HomeLayer s;
+                if (std::sscanf(v.c_str(), "%d , %d , %d , %d", &s.w_lo, &s.w_hi, &s.h_lo, &s.h_hi) != 4 || !sizes(s))
+                    warn(n, "cursor_stretch = " + v + ": least and most wider, least and most taller (pixels)");
+                else h.stretch = s;
+            } else if (key == "cursor_backing") {
+                ModEventList::HomeLayer c;
+                if (std::sscanf(v.c_str(), "%f , %f , %f , %f", &c.r, &c.g, &c.b, &c.a) != 4 || !rgb(c) || c.a < 0 || c.a > 1)
+                    warn(n, "cursor_backing = " + v + ": red, green, blue (0 .. 255), opacity (0 .. 1)");
+                else h.backing = c;
+            } else if (key == "cursor_layer") {
+                ModEventList::HomeLayer c;
+                const bool item = to_lower(v).rfind("item", 0) == 0;
+                const int got = item ? std::sscanf(v.c_str() + 4, " , %f , %d , %d , %d , %d", &c.a, &c.w_lo, &c.w_hi, &c.h_lo, &c.h_hi)
+                                     : std::sscanf(v.c_str(), "%f , %f , %f , %f , %d , %d , %d , %d", &c.r, &c.g, &c.b, &c.a, &c.w_lo, &c.w_hi, &c.h_lo, &c.h_hi);
+                c.item_color = item;
+                if (got != (item ? 5 : 8) || (!item && !rgb(c)) || c.a < 0 || c.a > 1 || !sizes(c) || h.layers.size() >= 16)
+                    warn(n, "cursor_layer = " + v + ": red, green, blue (0 .. 255) or item, opacity (0 .. 1), least and most wider, "
+                            "least and most taller (pixels); 16 at most");
+                else h.layers.push_back(c);
+            }
+            else if (key == "item_x") whole(h.item_x, -640, 1280);
+            else if (key == "item_y") whole(h.item_y, -480, 960);
+            else if (key == "item_step") whole(h.item_step, 1, 480);
+            else if (key == "help_x") whole(h.help_x, -640, 1280);
+            else if (key == "help_y") whole(h.help_y, -480, 960);
+            else if (key == "help_width") whole(h.help_width, 10, 1280);
+            else warn(n, key + " is not read");
+            break;
+        }
+        case Block::HomeItem: {
+            ModEventList::HomeItem& it = out.home->items.back();
+            if (key == "label") it.label = v;
+            else if (key == "opens") {
+                const std::string o = to_lower(v);
+                if (o == "events" || o == "garage" || o == "back") it.opens = o;
+                else warn(n, "opens = " + v + ": events, garage or back");
+            } else if (key == "help_title") it.help_title = v;
+            else if (key == "help") it.help = v;
+            else warn(n, key + " is not read");
+            break;
+        }
+        case Block::Garage:
+            if (key == "slots") {
+                const std::optional<int> k = number(v);
+                if (!k || *k < 1 || *k > 99) warn(n, "slots = " + v + ": 1 .. 99");
+                else out.garage_slots = *k;
+            } else
+                warn(n, key + " is not read");
+            break;
+        case Block::GaragePage: {
+            ModEventList::GaragePage& g = *out.garage_page;
+            const auto whole = [&](int& to, int lo, int hi) {
+                const std::optional<int> k = number(v);
+                if (!k || *k < lo || *k > hi) warn(n, key + " = " + v + ": " + std::to_string(lo) + " .. " + std::to_string(hi));
+                else to = *k;
+            };
+            const auto fraction = [&](float& to, float lo, float hi) {
+                char* end = nullptr;
+                const float f = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || f < lo || f > hi) warn(n, key + " = " + v + ": a number");
+                else to = f;
+            };
+            static const std::map<std::string, std::string ModEventList::GaragePage::*> texts{
+                {"title", &ModEventList::GaragePage::title}, {"slots_title", &ModEventList::GaragePage::slots_title},
+                {"empty", &ModEventList::GaragePage::empty}, {"back", &ModEventList::GaragePage::back},
+                {"help_car_title", &ModEventList::GaragePage::help_car_title}, {"help_car", &ModEventList::GaragePage::help_car},
+                {"help_empty_title", &ModEventList::GaragePage::help_empty_title}, {"help_empty", &ModEventList::GaragePage::help_empty},
+                {"help_back_title", &ModEventList::GaragePage::help_back_title}, {"help_back", &ModEventList::GaragePage::help_back}};
+            static const std::map<std::string, std::pair<int ModEventList::GaragePage::*, std::array<int, 2>>> numbers{
+                {"slots_x", {&ModEventList::GaragePage::slots_x, {-640, 1280}}}, {"slots_y", {&ModEventList::GaragePage::slots_y, {-480, 960}}},
+                {"slots_width", {&ModEventList::GaragePage::slots_width, {10, 1280}}}, {"slot_step", {&ModEventList::GaragePage::slot_step, {4, 480}}},
+                {"label_x", {&ModEventList::GaragePage::label_x, {-640, 1280}}}, {"label_dy", {&ModEventList::GaragePage::label_dy, {-240, 240}}},
+                {"back_y", {&ModEventList::GaragePage::back_y, {-480, 960}}}, {"badge_width", {&ModEventList::GaragePage::badge_width, {1, 640}}},
+                {"badge_height", {&ModEventList::GaragePage::badge_height, {1, 480}}}, {"car_x", {&ModEventList::GaragePage::car_x, {-640, 1280}}},
+                {"car_y", {&ModEventList::GaragePage::car_y, {-480, 960}}}, {"car_width", {&ModEventList::GaragePage::car_width, {10, 1280}}},
+                {"car_height", {&ModEventList::GaragePage::car_height, {10, 960}}}};
+            static const std::map<std::string, std::pair<float ModEventList::GaragePage::*, std::array<float, 2>>> fractions{
+                {"car_yaw", {&ModEventList::GaragePage::car_yaw, {-360, 360}}}, {"car_distance", {&ModEventList::GaragePage::car_distance, {1, 50}}},
+                {"car_eye", {&ModEventList::GaragePage::car_eye, {-10, 20}}}, {"car_fov", {&ModEventList::GaragePage::car_fov, {5, 120}}},
+                {"car_spin", {&ModEventList::GaragePage::car_spin, {-360, 360}}}, {"car_swing", {&ModEventList::GaragePage::car_swing, {0, 10}}},
+                {"car_swing_yaw", {&ModEventList::GaragePage::car_swing_yaw, {-360, 360}}},
+                {"car_swing_near", {&ModEventList::GaragePage::car_swing_near, {0.1f, 4}}}};
+            if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
+            else if (const auto i = numbers.find(key); i != numbers.end()) whole(g.*(i->second.first), i->second.second[0], i->second.second[1]);
+            else if (const auto f = fractions.find(key); f != fractions.end()) fraction(g.*(f->second.first), f->second.second[0], f->second.second[1]);
+            else warn(n, key + " is not read");
+            break;
+        }
+        case Block::Car: {
+            PendingCar& p = *car;
+            const auto bad = [&](const std::string& why) {
+                if (p.why.empty()) p.why = why;
+            };
+            if (key == "car") {
+                p.c.label = to_lower(v);
+                if (!valid_label(p.c.label)) bad("the car " + v + " is not a label");
+            } else if (key == "paint") {
+                const std::optional<int> k = number(v);
+                if (!k || *k < 0) bad("paint = " + v + ": a number from 0");
+                else p.c.paint = *k;
+            } else if (key == "course") {
+                p.c.course = to_lower(v);
+                if (!valid_label(p.c.course)) bad("the course " + v + " is not a label");
+            } else if (key == "time") {
+                if (const std::optional<long long> ms = parse_lap_time(v)) p.c.target_ms = *ms;
+                else bad("time = " + v + ": m:ss.xx or seconds");
+            } else if (key == "open")
+                p.c.open = to_lower(v) == "start" ? std::string() : v;
+            else
+                warn(n, key + " is not read");
+            break;
+        }
+        case Block::Chapter:
+            if (key == "name") out.chapters.back().name = v;
+            else if (key == "id") out.chapters.back().id = v;
+            else if (key == "rank") out.chapters.back().rank = v;
+            else if (key == "label") out.chapters.back().label = v;
+            break;
+        case Block::Kind: {
+            ModEventList::Kind& k = out.kinds.back();
+            if (key == "id") k.id = to_lower(v);
+            else if (key == "icon") k.icon = v;
+            else if (key == "logo") k.logo = v;
+            else warn(n, key + " is not read");
+            break;
+        }
+        case Block::EventPage: {
+            ModEventList::EventPage& g = *out.event_page;
+            using P = ModEventList::EventPage;
+            static const std::map<std::string, std::string P::*> texts{
+                {"title", &P::title}, {"change_car", &P::change_car}, {"practice", &P::practice}, {"go", &P::go},
+                {"help_change_car", &P::help_change_car}, {"help_practice", &P::help_practice}, {"goal_win", &P::goal_win},
+                {"goal_series", &P::goal_series}, {"goal_lap", &P::goal_lap}, {"goal_average", &P::goal_average},
+                {"goal_time", &P::goal_time}, {"goal_points", &P::goal_points}};
+            static const std::map<std::string, int P::*> numbers{
+                {"car_x", &P::car_x}, {"car_y", &P::car_y}, {"car_width", &P::car_width}, {"car_height", &P::car_height},
+                {"name_x", &P::name_x}, {"name_y", &P::name_y}, {"logo_x", &P::logo_x}, {"logo_y", &P::logo_y},
+                {"text_x", &P::text_x}, {"text_y", &P::text_y}, {"text_width", &P::text_width}, {"items_x", &P::items_x},
+                {"items_y", &P::items_y}, {"item_step", &P::item_step}, {"badge_width", &P::badge_width}, {"badge_height", &P::badge_height}};
+            static const std::map<std::string, std::pair<float P::*, std::array<float, 2>>> fractions{
+                {"car_yaw", {&P::car_yaw, {-360, 360}}}, {"car_distance", {&P::car_distance, {1, 50}}},
+                {"car_eye", {&P::car_eye, {-10, 20}}}, {"car_fov", {&P::car_fov, {5, 120}}}};
+            if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
+            else if (const auto i = numbers.find(key); i != numbers.end()) {
+                const std::optional<int> k = number(v);
+                if (!k || *k < -1280 || *k > 1280) warn(n, key + " = " + v + ": a number of pixels");
+                else g.*(i->second) = *k;
+            } else if (const auto f = fractions.find(key); f != fractions.end()) {
+                char* end = nullptr;
+                const float x = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || x < f->second.second[0] || x > f->second.second[1]) warn(n, key + " = " + v + ": a number");
+                else g.*(f->second.first) = x;
+            } else warn(n, key + " is not read");
+            break;
+        }
+        case Block::ChaptersPage:
+        case Block::ChapterPage: {
+            const auto whole = [&](int& to) {
+                const std::optional<int> k = number(v);
+                if (!k || *k < -1280 || *k > 1280) warn(n, key + " = " + v + ": a number of pixels");
+                else to = *k;
+            };
+            if (block == Block::ChaptersPage) {
+                ModEventList::ChaptersPage& g = *out.chapters_page;
+                static const std::map<std::string, std::string ModEventList::ChaptersPage::*> texts{
+                    {"title", &ModEventList::ChaptersPage::title}, {"mark", &ModEventList::ChaptersPage::mark},
+                    {"help_title", &ModEventList::ChaptersPage::help_title}, {"help", &ModEventList::ChaptersPage::help},
+                    {"help_locked", &ModEventList::ChaptersPage::help_locked}, {"welcome", &ModEventList::ChaptersPage::welcome}};
+                static const std::map<std::string, int ModEventList::ChaptersPage::*> numbers{
+                    {"x", &ModEventList::ChaptersPage::x}, {"y", &ModEventList::ChaptersPage::y}, {"step", &ModEventList::ChaptersPage::step},
+                    {"rank_dx", &ModEventList::ChaptersPage::rank_dx}, {"rank_dy", &ModEventList::ChaptersPage::rank_dy},
+                    {"mark_x", &ModEventList::ChaptersPage::mark_x}, {"mark_y", &ModEventList::ChaptersPage::mark_y},
+                    {"welcome_y", &ModEventList::ChaptersPage::welcome_y}, {"welcome_step", &ModEventList::ChaptersPage::welcome_step}};
+                if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
+                else if (const auto i = numbers.find(key); i != numbers.end()) whole(g.*(i->second));
+                else if (key == "welcome_time") {
+                    char* end = nullptr;
+                    const float f = std::strtof(v.c_str(), &end);
+                    if (end == v.c_str() || f < 0 || f > 60) warn(n, key + " = " + v + ": seconds, 0 .. 60");
+                    else g.welcome_time = f;
+                } else warn(n, key + " is not read");
+            } else {
+                ModEventList::ChapterPage& g = *out.chapter_page;
+                static const std::map<std::string, std::string ModEventList::ChapterPage::*> texts{
+                    {"title", &ModEventList::ChapterPage::title}, {"done_mark", &ModEventList::ChapterPage::done_mark},
+                    {"not_raced", &ModEventList::ChapterPage::not_raced}, {"won", &ModEventList::ChapterPage::won},
+                    {"note_open", &ModEventList::ChapterPage::note_open}, {"note_won", &ModEventList::ChapterPage::note_won}};
+                static const std::map<std::string, int ModEventList::ChapterPage::*> numbers{
+                    {"box_x", &ModEventList::ChapterPage::box_x}, {"box_y", &ModEventList::ChapterPage::box_y},
+                    {"box_width", &ModEventList::ChapterPage::box_width}, {"box_height", &ModEventList::ChapterPage::box_height},
+                    {"label_x", &ModEventList::ChapterPage::label_x}, {"label_y", &ModEventList::ChapterPage::label_y},
+                    {"note_x", &ModEventList::ChapterPage::note_x}, {"note_y", &ModEventList::ChapterPage::note_y},
+                    {"icons_x", &ModEventList::ChapterPage::icons_x}, {"icons_y", &ModEventList::ChapterPage::icons_y},
+                    {"icon_step", &ModEventList::ChapterPage::icon_step}, {"icon_size", &ModEventList::ChapterPage::icon_size}};
+                if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
+                else if (const auto i = numbers.find(key); i != numbers.end()) whole(g.*(i->second));
+                else warn(n, key + " is not read");
+            }
+            break;
+        }
+        case Block::Event: {
+            Pending& p = *event;
+            ModEvent& e = p.e;
+            const auto bad = [&](const std::string& why) {
+                if (!p.bad) p.bad = true, p.why = why;
+            };
+            if (key == "id") e.id = v;
+            else if (key == "name") e.name = v;
+            else if (key == "kind") e.kind = to_lower(v);
+            else if (key == "where") e.where = v;
+            else if (key == "course") {
+                e.course = to_lower(v);
+                if (!valid_label(e.course)) bad("the course " + v + " is not a label (lower-case letters, digits, _)");
+            } else if (key == "laps") {
+                const std::optional<int> laps = number(v);
+                if (!laps || *laps < 1 || *laps > 99) bad("laps = " + v + ": 1 .. 99");
+                else e.laps = *laps;
+            } else if (key == "goal") {
+                const std::string g = to_lower(v);
+                if (g == "win") e.goal = ModEvent::Goal::Win;
+                else if (g == "lap") e.goal = ModEvent::Goal::Lap;
+                else if (g == "average") e.goal = ModEvent::Goal::Average;
+                else if (g == "time") e.goal = ModEvent::Goal::Time;
+                else if (g == "points") e.goal = ModEvent::Goal::Points;
+                else bad("the goal " + v + " is not one the game runs (win, lap, average, time, points)");
+            } else if (key == "points") {
+                const std::optional<int> k = number(v);
+                if (!k || *k < 1) bad("points = " + v + ": a number from 1");
+                else e.points = *k;
+            } else if (key == "race") {
+                const std::vector<std::string_view> parts = gt3r::split(v, ',');
+                ModEventRace r;
+                r.course = to_lower(trim(parts.empty() ? std::string_view() : parts[0]));
+                r.laps = 0;
+                if (!valid_label(r.course)) bad("race = " + v + ": the course is not a label");
+                else if (parts.size() > 2) bad("race = " + v + ": a course and its laps");
+                else if (parts.size() == 2) {
+                    const std::optional<int> laps = number(std::string(trim(parts[1])));
+                    if (!laps || *laps < 1 || *laps > 99) bad("race = " + v + ": laps 1 .. 99");
+                    else r.laps = *laps;
+                }
+                e.more.push_back(std::move(r));
+            } else if (key == "time") {
+                if (const std::optional<long long> ms = parse_lap_time(v)) e.time_ms = *ms;
+                else bad("time = " + v + ": m:ss.xx or seconds");
+            } else if (key == "opponents") {
+                e.opponents.clear();
+                for (std::string_view item : gt3r::split(v, ',')) {
+                    const std::string t(trim(item));
+                    if (t.empty()) continue;
+                    ModEventCar c;
+                    const size_t colon = t.find(':');
+                    c.label = to_lower(trim(std::string_view(t).substr(0, colon)));
+                    if (colon != std::string::npos) {
+                        const std::optional<int> paint = number(std::string(trim(std::string_view(t).substr(colon + 1))));
+                        if (!paint || *paint < 0) bad("the opponent " + t + ": a paint is a number from 0");
+                        else c.paint = *paint;
+                    }
+                    if (!valid_label(c.label)) bad("the opponent " + t + " is not a car label");
+                    e.opponents.push_back(std::move(c));
+                }
+            } else if (key == "place") {
+                const std::string p2 = to_lower(v);
+                if (p2 == "last") e.place = -1;
+                else if (p2 == "pole" || p2 == "first") e.place = 0;
+                else if (const std::optional<int> k = number(p2); k && *k >= 1) e.place = *k - 1;
+                else bad("place = " + v + ": pole, last or 1 ..");
+            } else
+                warn(n, key + " is not read");
+            break;
+        }
+        case Block::None:
+        case Block::Other: break;
+        }
+    }
+    close_event();
+    close_car();
+    // A chapter's id: its place unless given.
+    for (size_t i = 0; i < out.chapters.size(); ++i)
+        if (out.chapters[i].id.empty()) out.chapters[i].id = std::to_string(i + 1);
+    // A chapter's name: the list's for the one before any [chapter]; a chapter without events goes.
+    for (size_t i = 0; i < out.chapters.size(); ++i)
+        if (out.chapters[i].name.empty()) out.chapters[i].name = out.chapters.size() == 1 ? out.title : "Chapter " + std::to_string(i + 1);
+    out.chapters.erase(std::remove_if(out.chapters.begin(), out.chapters.end(), [](const ModEventChapter& c) { return c.events.empty(); }), out.chapters.end());
+    // A home page's items: those with a label and somewhere to go; a home page without any goes.
+    if (out.home) {
+        auto& items = out.home->items;
+        const size_t before = items.size();
+        items.erase(std::remove_if(items.begin(), items.end(), [](const ModEventList::HomeItem& i) { return i.label.empty() || i.opens.empty(); }), items.end());
+        if (items.size() != before) warn(0, std::to_string(before - items.size()) + " home item(s) without a label or `opens` left out");
+        if (items.empty()) out.home.reset();
+    }
+    // A car opened by a chapter the list does not hold: open at the start.
+    for (ModCarChallenge& c : out.cars)
+        if (!c.open.empty() && std::none_of(out.chapters.begin(), out.chapters.end(), [&](const ModEventChapter& ch) { return ch.id == c.open; })) c.open.clear();
+    if (out.chapters.empty() && out.cars.empty()) {
+        warn(0, "no event the game can run");
+        return std::nullopt;
+    }
+    return out;
+}
+
+std::vector<ModEventList> read_mod_events(const std::function<std::vector<std::string>(const std::string&)>& list,
+                                          const std::function<std::optional<std::string>(const std::string&)>& read,
+                                          std::vector<std::string>* warnings) {
+    std::vector<std::string> files = list("events/");
+    if (files.empty()) files = list("events");
+    std::sort(files.begin(), files.end());
+    files.erase(std::unique(files.begin(), files.end()), files.end());
+    std::vector<ModEventList> out;
+    for (const std::string& f : files) {
+        if (f.size() <= 4 || to_lower(f.substr(f.size() - 4)) != ".ini") continue;
+        const std::string path = "events/" + f;
+        const std::optional<std::string> text = read(path);
+        if (!text) continue;
+        if (std::optional<ModEventList> l = parse_mod_events(*text, path, warnings)) out.push_back(std::move(*l));
+    }
+    return out;
+}
+
+} // namespace gt4r::db

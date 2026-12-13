@@ -1,4 +1,4 @@
-// Ours: a mod events list's chapters as pages of their own ([chapters_page], [chapter_page], formats/db/mod_events.h),
+// Ours: a mod events list's chapters as pages of their own ([chapters_page], [chapter_page], formats/db/mod_quick_events.h),
 // opened from its home page (app/screen_mod_home.cpp) by an item that opens the events. The home page's picture and look
 // (its fonts, its cursor's layers, its help text's timing: app/mod_menu_draw.h).
 //
@@ -29,7 +29,7 @@
 #include "base/config.h"
 #include "gt4r/audio/app_sound.h"
 #include "gt4r/audio/sound_driver.h"
-#include "gt4r/formats/db/mod_events.h"
+#include "gt4r/formats/db/mod_quick_events.h"
 #include "vfs/vfs.h"
 
 #include <SDL3/SDL_render.h>

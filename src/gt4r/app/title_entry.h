@@ -1,6 +1,6 @@
 #pragma once
 // Ours: a mod's entry on the title menu (the project arcade's TopRoot): a mod events list with `title_menu = yes`
-// (formats/db/mod_events.h) adds a line of its title under Gran Turismo Mode, which opens the list's front page
+// (formats/db/mod_quick_events.h) adds a line of its title under Gran Turismo Mode, which opens the list's front page
 // (app/screen_mod_front.cpp). The line is a copy of Gran Turismo Mode's (its label's font, its place in the list, how it
 // dims and lights with the focus: its actors copied too), its text the list's title; Accept on it is taken before the page's script hears it.
 // Used by the menus (app/screen_menu_viewer.cpp) before the keys reach the page and before it is drawn.

@@ -1,293 +1,114 @@
 #pragma once
 
-// Mod events: lists of events a mod adds (docs/PLAYING.md "Mods' events"). A mod's files/events/ folder holds one text file
-// per list, events/<name>.ini, its chapters and their events in order:
+// Mod events: championships and races the mods add to Gran Turismo mode, mods/<id>/events/*.ini in GT3 Revisited's format
+// (docs/PLAYING.md "Mod events"). The file layer lists the files (gt3r::Vfs::kModCarsList); gt3r::data::parse_mod_event reads
+// them.
 //
-//   [events]
-//   title = Street Racing           ; the list's name in Quick race
-//   title_menu = yes                ; optional: an entry of that name on the game's title menu, under Gran Turismo Mode,
-//                                   ; which opens the list's front page (default no)
-//   front_picture = front/title.png ; optional: the front page's picture, a PNG in the mod's files (640 x 480 or so)
-//   front_music = front/menu.wav    ; optional: its music, a WAV, FLAC, Ogg or MP3 in the mod's files, looping at its own
-//                                   ; loop points
-//   menu_music = front/list.wav     ; optional: the music of the list's own pages, opened from the front page (as front_music)
-//   front_text = PRESS START        ; optional: a line on the front page, pulsing, in front_font (or the app's letters)
-//   front_font = front/font.ini     ; optional: a picture font for it (app/screen_mod_front.cpp: [font] picture, height;
-//                                   ; [glyphs] code = x, y, width)
-//   front_text_y = 380              ; optional: the line's top on the 640 x 480 page (default 380)
-//   front_text_blink = 1.33, 0.67, 0.25 ; optional: shown and hidden that many seconds in turn (default: a soft pulse),
-//                                   ; the cycle that far in (seconds) as the page opens
-//   front_text_after = 0.75         ; optional: the line not before that many seconds after the page opens (default:
-//                                   ; once the page has brightened in)
-//
-//   [home]                          ; optional: a home page, opened by Start on the front page (app/screen_mod_home.cpp)
-//   picture = front/home.png        ; its picture (640 x 480), darkened by `dim` (0 .. 1, default 0)
-//   title = Home                    ; optional: the tab at its top left
-//   item_font = front/font.ini      ; the items' picture font, drawn at item_scale (default the font's own)
-//   item_x = 330, item_y = 200      ; (each its own line) the first item's left and top; item_step between them
-//   help_font = front/help.ini      ; the help text's font, centred on help_x, from help_y, lines within help_width
-//   car_badges = front/badges       ; optional: a folder of cars' names as pictures, <car label>.png (white on clear):
-//                                   ; drawn for a car in the garage's slots and over an event's car; a car with none
-//                                   ; has its name written
-//   help_delay = 0.5, help_fade = 0.5 ; optional: a new help text (the cursor moved) shown after that many seconds, then
-//                                   ; brightened in over that many (default 0, 0: at once)
-//   help_shadow = 2, 2, 0.5         ; optional: a black copy of the help text that many pixels right and down, that opaque
-//   item_color = 192, 192, 192      ; optional: the items' colour, 0 .. 255 (default: white under the cursor, grey else)
-//   item_shadow = 2, 2, 0.85        ; optional: a black copy of each item that many pixels right and down, that opaque
-//   cursor_rate = 30                ; optional: the item under the cursor drawn anew that many times a second (default 30)
-//   cursor_stretch = 2, 13, -3, 8   ; optional: the item under the cursor stretched about its centre each time, wider by
-//                                   ; between the first two (pixels), taller by between the last two (default 0: still)
-//   cursor_backing = 0, 0, 0, 0.36  ; optional: a copy of it in that colour and opacity just behind it, as stretched,
-//                                   ; with the shadow
-//   cursor_layer = 128, 0, 0, 0.8, -60, 59, -25, 24 ; optional, any number: copies of it behind it, the first the
-//                                   ; farthest, each its own colour (or `item`, the items') and opacity, stretched about
-//                                   ; its centre each time by its own sizes, picked between (width) and (height) as above
-//   [home_item]                     ; one per item, in order
-//   label = STREET RACING
-//   opens = events                  ; events (the list's chapters), garage (its garage), back (the front page)
-//   help_title = Street Racing      ; optional: the help text's first line, yellow
-//   help = Race the career's ...    ; the help text, wrapped
-//
-//   [garage]                        ; optional: the player races the list's events in the cars of its garage
-//   slots = 3                       ; how many cars it holds
-//
-//   [garage_page]                   ; optional: the garage's own page (app/screen_mod_garage.cpp), opened by a home item
-//                                   ; `opens = garage`: its slots in a panel under a gold line, the car of the slot under
-//                                   ; the cursor drawn turning beside them, Back under them; drawn as the home page draws
-//   title = Your Garage             ; optional: the tab at its top left
-//   slots_title = GARAGE SLOTS      ; optional: the gold line over the panel
-//   slots_x = 350, slots_y = 147    ; (each its own line) the panel's left and top; slots_width wide, slot_step a slot
-//   label_x = 360, label_dy = 5     ; the slots' labels' left, and how far below their slot's top
-//   badge_width = 128, badge_height = 20 ; (each its own line) a car's badge in its slot (centred on it): that size
-//   empty = Empty                   ; an empty slot's label
-//   back = BACK, back_y = 357       ; (each its own line) the item under the slots, back to the home page
-//   car_x = 0, car_y = 110          ; (each its own line) the car's picture's place on the page: car_width x car_height
-//   car_yaw = 40                    ; the car turned that many degrees from facing the camera (its right side shown)
-//   car_distance = 5.5, car_eye = 1.2, car_fov = 30 ; the camera's distance (m), height (m) and view (degrees, high)
-//   car_spin = 0                    ; degrees a second it keeps turning (0: still once in)
-//   car_swing = 1, car_swing_yaw = -25, car_swing_near = 0.8 ; a car coming in: from that many degrees more and that
-//                                   ; much of the distance to its place, over that many seconds, slowing down
-//   help_car = ..., help_empty = ..., help_back = ... ; the help text by the cursor (help_car_title ... their first lines)
-//
-//   [kind]                          ; optional, any number: a kind of event's pictures on the chapters' pages
-//   id = hotlap                     ; the events' `kind`
-//   icon = front/kinds/hl.png       ; in a chapter's strip of events
-//   logo = front/kinds/hotlap.png   ; over the event in its box
-//
-//   [chapters_page]                 ; optional: the list's chapters as a page of their own (app/screen_mod_chapters.cpp),
-//                                   ; opened by a home item `opens = events`: each chapter's label (its [chapter] `label`,
-//                                   ; else its name) and over it its `rank` in gold, the one under the cursor at (x, y), the
-//                                   ; next ones `step` higher each; drawn as the home page draws
-//   title =, mark = front/mark.png  ; optional: the tab; a picture at (mark_x, mark_y) from each label, gold
-//   x = 101, y = 298, step = 120, rank_dx = 4, rank_dy = -18, mark_x = 30, mark_y = -34 ; (each its own line)
-//   help_title =, help =, help_locked = ; optional: the help text on an open chapter, and on one not open yet
-//   welcome = Welcome | to the city ; optional: words shown alone, centred on the page from welcome_y, a line every
-//                                   ; welcome_step (default 198, 40; `|` between lines),
-//                                   ; each time the page opens, for welcome_time seconds (default 2) or until a button,
-//                                   ; before the chapters come in
-//
-//   [chapter_page]                  ; optional: a chapter's page: its events as a strip of icons ([kind] icon), the one under
-//                                   ; the cursor's logo, `where` and state in a box over them, the chapter's label and a note
-//   title =, done_mark = front/tick.png ; optional: the tab; a picture over a won event's icon
-//   box_x = 121, box_y = 131, box_width = 399, box_height = 148 ; (each its own line) the box
-//   label_x = 65, label_y = 307     ; the chapter's label; the note right-aligned on note_x, from note_y
-//   icons_x = 67, icons_y = 342, icon_step = 54, icon_size = 41 ; the strip
-//   not_raced =, won =              ; an event's state
-//   note_open =, note_won =         ; the note while the chapter is open, and once it is won
-//
-//   [event_page]                    ; optional: an event's own page (from its chapter's page): the car it is raced in (the
-//                                   ; garage's driven car), its name, the kind's logo, the goal in words (or the help of the
-//                                   ; item under the cursor), and the items: change_car (the garage's page), practice (the
-//                                   ; race alone, not counted), go (the race)
-//   title =                         ; optional: the tab
-//   change_car =, practice =, go =  ; the items' labels; help_change_car =, help_practice = their help
-//   goal_win =, goal_series =, goal_lap =, goal_average =, goal_time =, goal_points = ; the goal's words ({laps}, {time},
-//                                   ; {points}, {races} put in; default: ours)
-//   car_x =, car_y =, car_width =, car_height =, name_x =, name_y = ; (each its own line) the car's picture and its name
-//   badge_width =, badge_height =   ; the car's badge at name_x, name_y: that size (default 256 x 64); without one, its
-//                                   ; name without its maker and year, within car_width
-//   car_yaw =, car_distance =, car_eye =, car_fov = ; the car's camera, as [garage_page]'s
-//   logo_x =, logo_y =, text_x =, text_y =, text_width = ; the logo and the text, centred on their x
-//   items_x =, items_y =, item_step = ; the items
-//
-//   [car]                           ; a car challenge: the car won by a lap under a time on a course, as many laps as it takes
-//   car = <car>                     ; the car's label
-//   course = msr_fishermans_03
-//   time = 0:25.00                  ; the lap to beat: m:ss.xx, or seconds
-//   open = start                    ; when the challenge opens: start, or the id of the chapter whose events must all be won
-//
-//   [chapter]
-//   id = ch01                       ; optional (default: its place, 1 ..), what a car's open names
-//   name = Training
-//   rank = Training                 ; optional: the chapters page's gold line over its label ([chapters_page])
-//   label = Chapter 1               ; optional: its label on the chapters' pages (default: its name)
-//
-//   [event]
-//   id = training_04                ; optional: what the game keeps the event's result under (default: its place, "1.4")
-//   name = Pacific Heights sprint   ; optional (default: the course's name)
-//   course = msr_pacific_16         ; a course label, the disc's or a mod's
-//   laps = 3                        ; optional, 1 .. 99 (default 3)
-//   race = msr_financial_32, 4      ; optional, repeats: a further race of the event, its course and laps (default: the
-//                                   ; event's laps). An event of several races is a series, run one race after another
-//   goal = win                      ; optional: win (finish first; the default), lap (a lap under the time), average (the
-//                                   ; laps' average under it) or time (the race finished within it: the run ends there);
-//                                   ; points (at least `points` over the races). Over several races: win is the most points,
-//                                   ; time the races' total within the time; lap and average are a single race's
-//   time = 1:13.00                  ; the goal's time (lap, average, time): m:ss.xx, or seconds
-//   points = 14                     ; the goal's points (points): a race gives 10, 6, 4, 3, 2 and 1 to its first six
-//   kind = hotlap                   ; optional: its [kind] (its pictures on the chapters' pages)
-//   where = Pacific Heights         ; optional: where it is raced, as its chapter's page says (default: its name)
-//   opponents = <car>:2, <car>:0    ; each opponent's car label and paint (its index, from 0), in grid order
-//   place = last                    ; optional: the player's start place, pole, last or 1 .. (default last)
-//
-// [car], [chapter] and [event] repeat; an [event] before any [chapter] goes into a chapter named after the list. A car whose
-// opening chapter is not in the list (a list of a few routes) opens at the start. Keys and the goal are read in any case; a
-// value may end with a " ; comment".
+// What the database adds: a RACE row for each race, cloned from a base race of the disc (the file's `base` when the disc has
+// it, else the first race of the hall's first series: the Sunday Cup's, the Clubman Cup's, the GT All Stars') with the
+// course, laps, field size, prizes, entry rules and the drivers' pace, tire wear and catch-up written over it, labelled
+// `<series>_<count><round>` (`<series>_00NN` for single races, `<series>_<CC>NN` with its own `<series>_<CC>00` for a
+// championship of `CC` races, as `race_util.ad` and `series_race_count` read the count from those two digits), and the race's
+// pool of opponents (RACES/<35><row>, entries of ENEMY_CARS rows): the race's own lineup, else the file's [field]; a car
+// label there is the car as sold (an ENEMY_CARS row of the car and its own DEFAULT_PARTS set, no settings), an ENEMY_CARS
+// label that opponent of the disc, `tune:<name>` the car with the parts the [tune:<name>] section names (a DEFAULT_PARTS set
+// of its own); without any, the base race's pool. The menus list the series on a league page (menu/mod_event_lists.cpp).
 
-#include <functional>
+#include "game/data/mod_event_def.h"
+#include "gt4r/formats/db/specdb.h"
+
+#include <map>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace gt4r::db {
 
-struct ModEventCar {
-    std::string label;
-    int paint = 0;
+// The hall a file's `league` lists the event in: "extreme" names the Extreme Hall, "professional" (or a GT3 Revisited file's
+// "r/pro/pro") the Professional Hall, anything else ("r/beginner/beginner", "r/amateur/amateur", none) the Beginner Hall.
+enum class ModEventHall { Beginner, Professional, Extreme };
+ModEventHall mod_event_hall(const std::string& league);
+
+struct ModEventStatus {
+    std::string mod, file, series, error; // error empty: loaded
+    std::vector<std::string> warnings;
+    bool loaded() const { return error.empty(); }
 };
 
-struct ModEventRace {
-    std::string course;
-    int laps = 3;
+struct ModEventSeries {
+    std::string series, mod, title, description;
+    std::string league;              // the file's league page ("r/beginner/beginner"), as written
+    std::string item;                // the code the league's list gets: the championship's, else the first race's
+    std::string picture, icon;       // host PNG paths (optional): flyer (640x285) and league ticket (296x132)
+    std::string flyer_disc;          // stand-in disc flyer ("piece/event_flyer/am_sunday.img") for size and fallback
+    std::vector<std::string> races;  // the race codes, in order
+    bool championship = false;
+    std::vector<int> points;         // a championship's points by place (1st first); empty: the program's
+    std::vector<std::pair<std::string, int>> prize_cars; // GENERIC_CAR label, paint (-1: any): the first given for a win
 };
 
-struct ModEvent {
-    enum class Goal { Win, Lap, Average, Time, Points };
-    std::string id, name, course; // `course` and `laps`: its first race
-    int laps = 3;
-    std::vector<ModEventRace> more; // the races after the first (a series)
-    Goal goal = Goal::Win;
-    long long time_ms = 0; // the goal's time (Lap, Average, Time)
-    int points = 0;        // the goal's points (Points)
-    std::vector<ModEventCar> opponents;
-    int place = -1; // the player's start place: 0 the pole, -1 the back
-    std::string kind, where; // its kind ([kind]'s id: its pictures) and where it is raced, as its chapter's page says
+// What a race of a mod event asks of the race itself beyond its RACE row.
+struct ModRaceRules {
+    int start = -1; // -1 the course's start, 0 a standing start, 1 a rolling start
+    int grid = 0;   // 0 the game's grid; 1 the opponents in their pool's order from the front
+    int place = 0;  // 0 the player behind the opponents; 1 on pole
 };
 
-struct ModCarChallenge {
-    std::string label, course;
-    int paint = 0;
-    long long target_ms = 0; // the lap to beat
-    std::string open;        // the chapter id whose events open it ("": at the start)
+class ModEvents {
+public:
+    // The series of the files the list names ("<mod id>\t<host path>" lines); `db` is read for the base races, courses and
+    // ENEMY_CARS rows.
+    static ModEvents build(SpecDb& db, std::string_view list);
+
+    const std::vector<ModEventSeries>& series() const { return series_; }
+    const std::vector<ModEventStatus>& statuses() const { return statuses_; }
+    bool empty() const { return series_.empty(); }
+
+    void extend(const std::string& table, Table& t) const;
+    void extend(const std::string& table, Labels& l) const;
+    std::optional<Bytes> race_file(u32 race_row) const;
+    std::optional<ModPicture> picture(std::string_view path) const;
+    // A race code's (a race's or its championship's) series and rules; none for a code not of a mod event.
+    const ModEventSeries* series_of(const std::string& code) const;
+    const ModRaceRules* rules(const std::string& race) const;
+
+private:
+    std::vector<ModEventSeries> series_;
+    std::vector<ModEventStatus> statuses_;
+    std::vector<std::pair<u32, Bytes>> rows_;
+    std::vector<std::pair<u32, Bytes>> allow_rows_, enemy_rows_, parts_rows_;
+    std::vector<std::pair<std::string, u32>> labels_, enemy_labels_, parts_labels_;
+    std::map<u32, Bytes> pools_;
+    std::map<std::string, ModRaceRules> rules_;
 };
 
-struct ModEventChapter {
-    std::string id, name;
-    std::string rank, label; // the chapters page's: a gold line over its label ("": none; the label "": its name)
-    std::vector<ModEvent> events;
+// What the Event creator (app/screen_event_creator.cpp) writes and offers.
+
+// The `league` a hall is written as: "r/beginner/beginner", "professional", "extreme".
+const char* mod_event_league(ModEventHall h);
+// A file name made from a title: lower-case letters, digits and '_', at most 32 ("event" for none).
+std::string mod_event_id(const std::string& title);
+
+// The tune shops' parts a tune may name, by category in the shops' order: each item ("nat_2", "tir_r3") and its stage's name.
+struct ModTuneCategory {
+    std::string name;                                       // "NA tuning"
+    std::vector<std::pair<std::string, std::string>> items; // item, stage ("Stage 2", "Racing R3")
 };
+const std::vector<ModTuneCategory>& mod_tune_categories();
+// Whether car `car` (a GENERIC_CAR label) has the part the item names (its CARS file lists it; tires front and rear).
+bool mod_tune_item_fits(SpecDb& db, const std::string& car, const std::string& item);
 
-struct ModEventList {
-    std::string file;  // its path (events/<name>.ini)
-    std::string title;
-    bool title_menu = false;          // an entry on the title menu
-    std::string front_picture, front_music; // the front page's, paths in the mod's files ("": none)
-    std::string menu_music;                 // the list's pages', opened from the front page ("": the front page's goes on)
-    std::string front_text, front_font;     // the front page's line and its font ("": none, the app's letters)
-    int front_text_y = 380;
-    float front_text_on = 0, front_text_off = 0, front_text_lead = 0; // front_text_blink (on 0: the soft pulse)
-    float front_text_after = -1;                                       // (-1: once the page is in)
-    struct HomeItem {
-        std::string label, opens, help_title, help;
-    };
-    // A copy of the item under the cursor ([home] cursor_layer, cursor_backing).
-    struct HomeLayer {
-        float r = 0, g = 0, b = 0, a = 1; // 0 .. 1
-        bool item_color = false;          // the items' colour instead
-        int w_lo = 0, w_hi = 0, h_lo = 0, h_hi = 0;
-    };
-    struct Home {
-        std::string picture, title, item_font, help_font, car_badges;
-        float dim = 0, item_scale = 0; // (item_scale 0: the font's own)
-        std::optional<HomeLayer> item_color; // (none: white under the cursor, grey else)
-        float shadow_x = 0, shadow_y = 0, shadow_a = 0, cursor_rate = 30;
-        float help_delay = 0, help_fade = 0, help_shadow_x = 0, help_shadow_y = 0, help_shadow_a = 0;
-        HomeLayer stretch;                    // the item's own stretch (its colour unused)
-        std::optional<HomeLayer> backing;     // just behind it, as stretched
-        std::vector<HomeLayer> layers;        // behind it, the first the farthest
-        int item_x = 330, item_y = 200, item_step = 25, help_x = 167, help_y = 150, help_width = 260;
-        std::vector<HomeItem> items;
-    };
-    std::optional<Home> home; // [home] and its [home_item]s
-    struct GaragePage {
-        std::string title = "Your Garage", slots_title = "GARAGE SLOTS", empty = "Empty", back = "BACK";
-        int slots_x = 350, slots_y = 147, slots_width = 240, slot_step = 30, label_x = 360, label_dy = 5, back_y = 357, badge_width = 128, badge_height = 20;
-        int car_x = 0, car_y = 110, car_width = 340, car_height = 260;
-        float car_yaw = 40, car_distance = 5.5f, car_eye = 1.2f, car_fov = 30, car_spin = 0;
-        float car_swing = 1, car_swing_yaw = -25, car_swing_near = 0.8f;
-        std::string help_car_title, help_car, help_empty_title, help_empty, help_back_title, help_back;
-    };
-    std::optional<GaragePage> garage_page; // [garage_page]
-    // A kind of event's pictures on the chapters' pages ([kind]): its icon in a chapter's strip, its logo over the event.
-    struct Kind {
-        std::string id, icon, logo;
-    };
-    std::vector<Kind> kinds;
-    // The chapters page ([chapters_page]) and a chapter's page ([chapter_page]), opened by a home item `opens = events`.
-    struct ChaptersPage {
-        std::string title, mark; // the tab ("": none); a picture by each chapter's label ("": none)
-        int x = 101, y = 298, step = 120, rank_dx = 4, rank_dy = -18, mark_x = 30, mark_y = -34;
-        std::string help_title, help, help_locked, welcome;
-        int welcome_y = 198, welcome_step = 40;
-        float welcome_time = 2;
-    };
-    std::optional<ChaptersPage> chapters_page;
-    struct ChapterPage {
-        std::string title, done_mark; // the tab ("": none); a picture over a won event's icon ("": none)
-        int box_x = 121, box_y = 131, box_width = 399, box_height = 148;
-        int label_x = 65, label_y = 307, note_x = 577, note_y = 297;
-        int icons_x = 67, icons_y = 342, icon_step = 54, icon_size = 41;
-        std::string not_raced = "Not raced yet", won = "Won", note_open, note_won;
-    };
-    std::optional<ChapterPage> chapter_page;
-    // An event's own page ([event_page]), opened from its chapter's page: the car it is raced in, its kind's logo, its goal
-    // (or the help of the item under the cursor) and Change car, Practice, Continue.
-    struct EventPage {
-        std::string title, change_car = "CHANGE CAR", practice = "PRACTICE", go = "CONTINUE";
-        std::string help_change_car, help_practice;
-        // The goal's text by goal ({laps}, {time}, {points}, {races} put in); "": ours (app/screen_mod_chapters.cpp).
-        std::string goal_win, goal_series, goal_lap, goal_average, goal_time, goal_points;
-        int car_x = 40, car_y = 200, car_width = 260, car_height = 160, name_x = 40, name_y = 150, badge_width = 256, badge_height = 64;
-        int logo_x = 465, logo_y = 138, text_x = 450, text_y = 180, text_width = 300;
-        int items_x = 322, items_y = 318, item_step = 25;
-        float car_yaw = 40, car_distance = 5.5f, car_eye = 1.2f, car_fov = 30;
-    };
-    std::optional<EventPage> event_page;
-    int garage_slots = 0; // 0: no garage (the player picks any car)
-    std::vector<ModCarChallenge> cars;
-    std::vector<ModEventChapter> chapters;
-};
+// A PNG scaled to cover w x h (cropped to its shape, centered) and written as a PNG; nullopt when it is not a PNG read here.
+std::optional<Bytes> mod_event_picture(ByteSpan png, int w, int h, std::string* error = nullptr);
+constexpr int kModEventPictureW = 640, kModEventPictureH = 285; // the banner, as the event's page shows it
+constexpr int kModEventIconW = 296, kModEventIconH = 132;       // the ticket, as the hall's page shows it
 
-// A series (an event of several races, or of the points goal): run race after race, won or lost once the rest cannot change it.
-inline int series_races(const ModEvent& e) { return 1 + int(e.more.size()); }
-bool is_series(const ModEvent& e);
-// The points of a race's place (0 the first): 10, 6, 4, 3, 2, 1, then none.
-int series_points(int place);
-// Where a series of the Win or Points goal stands: `points` by entry (0 the player), `left` races to go, `cars` in each race.
-enum class SeriesState { Open, Won, Lost };
-SeriesState series_state(const ModEvent& e, const std::vector<int>& points, int left, int cars);
+// The event as a mod of its own, a .zip the Mods page installs: <id>/mod.ini, <id>/events/<id>.ini and its pictures
+// (<id>/pictures/<id>.png, <id>_icon.png) when given.
+Bytes mod_event_zip(gt3r::data::ModEventDef def, const std::string& id, const std::optional<Bytes>& picture,
+                    const std::optional<Bytes>& icon);
 
-// A lap time as a list writes it, "m:ss.xx" or seconds ("25.3"), in ms; nullopt when it is not one.
-std::optional<long long> parse_lap_time(const std::string& text);
-
-// A list file's text. Events that cannot be run (no course, an unknown goal, a bad value) are left out, each with a line in
-// `warnings`; nullopt (and a line) when the file holds no event at all.
-std::optional<ModEventList> parse_mod_events(std::string_view text, const std::string& file, std::vector<std::string>* warnings = nullptr);
-
-// Every list in events/ (`list` names a folder's files, `read` a file's bytes as text), sorted by file name.
-std::vector<ModEventList> read_mod_events(const std::function<std::vector<std::string>(const std::string&)>& list,
-                                          const std::function<std::optional<std::string>(const std::string&)>& read,
-                                          std::vector<std::string>* warnings = nullptr);
+// The events of a mod's folder (<dir>/events/*.ini) that read, by title; those that do not go to *failed ("<file>: <why>").
+std::vector<gt3r::data::ModEventDef> read_mod_event_folder(const std::string& dir, std::vector<std::string>* failed = nullptr);
 
 } // namespace gt4r::db

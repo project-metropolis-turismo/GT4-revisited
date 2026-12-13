@@ -12,7 +12,7 @@
 //
 // The last choices are kept in config.ini [quickrace] (`event`, `car`, `paint`, `mt`, `level`, `laps`, `run`).
 //
-// The mods' events (formats/db/mod_events.h): each list's chapters, each event raced as a custom race on its course with its
+// The mods' events (formats/db/mod_quick_events.h): each list's chapters, each event raced as a custom race on its course with its
 // opponents and laps and the player's choice of car. An event won (the player first across the line) is kept in config.ini
 // [quickrace_mod_events] under `<list file>#<event id>`. A list with a garage: its Garage page holds its car challenges (a
 // free run in the car, ended at the first lap under the time), each open from the start or once a chapter's events are all
@@ -41,7 +41,7 @@
 #include "base/log.h"
 #include "gt4r/audio/sound_driver.h"
 #include "gt4r/formats/db/mod_courses.h"
-#include "gt4r/formats/db/mod_events.h"
+#include "gt4r/formats/db/mod_quick_events.h"
 #include "gt4r/formats/db/race_events.h"
 #include "gt4r/formats/db/race_labels.h"
 #include "gt4r/menu/game.h"
@@ -50,6 +50,7 @@
 #include "gt4r/menu/runtime.h"
 #include "gt4r/menu/save_editor.h"
 #include "gt4r/race/drive_camera.h"
+#include "gt4r/save/host_files.h"
 #include "gt4r/script/vm.h"
 
 #include "app/text_keyboard.h"
@@ -1120,13 +1121,7 @@ private:
         rt->boot();
         menu::hold_every_license(*rt); // (nothing to unlock: an event that asks for a license offers A-spec)
         // The player's options (the view, the units, the sound's volumes) as the data folder keeps them, read only.
-        if (std::FILE* f = std::fopen((app.save_dir() + "/gt4r-options.txt").c_str(), "rb")) {
-            std::string t;
-            char buf[4096];
-            for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) t.append(buf, n);
-            std::fclose(f);
-            rt->game().options_from_text(t);
-        }
+        if (const std::optional<std::string> t = host::read_text(app.save_dir() + "gt4r-options.txt")) rt->game().options_from_text(*t);
         // The first view: the one the last race was left in ([cameras] last_view, kept by every race), as in the player's game.
         if (const std::string last = app.config().get("cameras", "last_view").value_or(""); !last.empty())
             rt->game().options["view_type"] = std::string(race::DriveCamera::option(std::atoi(last.c_str())));

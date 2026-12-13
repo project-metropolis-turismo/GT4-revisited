@@ -1,4 +1,4 @@
-// Ours: a mod events list's home page ([home], formats/db/mod_events.h), opened by Start on its front page
+// Ours: a mod events list's home page ([home], formats/db/mod_quick_events.h), opened by Start on its front page
 // (app/screen_mod_front.cpp). Its picture (darkened by `dim`) brightened in, a tab with its title at the top left, its
 // items one under another in their picture font, and beside them the help text of the item the cursor is on (a yellow
 // first line, then the text wrapped and centred). The items in item_color (else white under the cursor, grey else),
@@ -18,7 +18,7 @@
 #include "base/log.h"
 #include "gt4r/audio/app_sound.h"
 #include "gt4r/audio/sound_driver.h"
-#include "gt4r/formats/db/mod_events.h"
+#include "gt4r/formats/db/mod_quick_events.h"
 #include "vfs/vfs.h"
 
 #include <SDL3/SDL_render.h>

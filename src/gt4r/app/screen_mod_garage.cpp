@@ -1,4 +1,4 @@
-// Ours: a mod events list's garage page ([garage_page], formats/db/mod_events.h), opened from its home page
+// Ours: a mod events list's garage page ([garage_page], formats/db/mod_quick_events.h), opened from its home page
 // (app/screen_mod_home.cpp) by an item that opens the garage. The home page's picture and look (its fonts, its cursor's
 // layers, its help text's timing: app/mod_menu_draw.h), a tab with the page's title, a gold line over a panel of the
 // garage's slots ([garage] slots), each with its car's name (in the help text's font: every letter and figure) or
@@ -20,7 +20,7 @@
 #include "base/config.h"
 #include "gt4r/audio/app_sound.h"
 #include "gt4r/audio/sound_driver.h"
-#include "gt4r/formats/db/mod_events.h"
+#include "gt4r/formats/db/mod_quick_events.h"
 #include "vfs/vfs.h"
 
 #include <SDL3/SDL_render.h>
