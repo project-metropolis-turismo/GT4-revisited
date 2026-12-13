@@ -134,15 +134,34 @@ protected:
         if (audio::AppSound* sound = app_.sound()) sound->menu().play(s);
     }
     // The page: black, the home page's picture dimmed; returns its pixels to the screen's, its left and its fade.
-    void backdrop(Ui& ui, float& px, float& x0, float& level) {
+    // The page's picture: `own` (an event's backdrop, darkened by own_dim) when it is read, else [home]'s.
+    void backdrop(Ui& ui, float& px, float& x0, float& level, const std::string& own = {}, float own_dim = 0) {
         px = float(Ui::kHeight) / 480.0f, x0 = (ui.width() - 640 * px) / 2, level = std::clamp(in_ / kFadeIn, 0.0f, 1.0f);
         ui.fill(0, 0, ui.width(), Ui::kHeight, {0, 0, 0});
-        if (picture_) {
-            const float c = level * (1 - home_.dim);
-            SDL_SetTextureColorModFloat(picture_, c, c, c), SDL_SetTextureAlphaModFloat(picture_, 1);
+        SDL_Texture* t = own.empty() ? nullptr : picture(own);
+        const float dim = t ? own_dim : home_.dim;
+        if (!t) t = picture_;
+        if (t) {
+            const float c = level * (1 - dim);
+            SDL_SetTextureColorModFloat(t, c, c, c), SDL_SetTextureAlphaModFloat(t, 1);
             const SDL_FRect dst{x0, 0, 640 * px, 480 * px};
-            SDL_RenderTexture(app_.renderer(), picture_, nullptr, &dst);
+            SDL_RenderTexture(app_.renderer(), t, nullptr, &dst);
         }
+    }
+    // The shape of an event's (first) course ([event_page] route_pictures), fitted and centred in the page's route box.
+    void draw_route(const db::ModEvent& e, float x0, float px, float level) {
+        if (!data_.event_page || data_.event_page->route_pictures.empty() || !app_.vfs()) return;
+        const db::ModEventList::EventPage& p = *data_.event_page;
+        const std::string path = p.route_pictures + "/" + e.course + ".png";
+        if (!pictures_.count(path) && !app_.vfs()->exists(path)) pictures_[path] = nullptr; // (none: not looked for again, not logged)
+        SDL_Texture* t = picture(path);
+        float w = 0, h = 0;
+        if (!t || !SDL_GetTextureSize(t, &w, &h) || w <= 0 || h <= 0) return;
+        const float k = std::min(float(p.route_width) / w, float(p.route_height) / h);
+        const SDL_FRect d{x0 + (float(p.route_x) + (float(p.route_width) - w * k) / 2) * px, (float(p.route_y) + (float(p.route_height) - h * k) / 2) * px,
+                          w * k * px, h * k * px};
+        SDL_SetTextureColorModFloat(t, 1, 1, 1), SDL_SetTextureAlphaModFloat(t, level);
+        SDL_RenderTexture(app_.renderer(), t, nullptr, &d);
     }
     // A picture at its own size (page pixels) from (x, y), tinted.
     void draw_picture(SDL_Texture* t, float x, float y, float px, SDL_FColor c, float k = 1) {
@@ -195,6 +214,73 @@ std::string goal_words(const db::ModEventList::EventPage& p, const db::ModEvent&
     return series ? fill(pick(p.goal_series, "Win the series: {races} races, the most points."), e) : fill(pick(p.goal_win, "Win the race: {laps} laps."), e);
 }
 
+// The page before an event's race ([intro_page]): the kind's logo and the title under it, where the event is raced, its laps
+// and the weather, the course's shape, and the start item; once the race is over, the event's page again.
+class ModIntroScreen : public ModChapterBase {
+public:
+    ModIntroScreen(App& app, std::string list, std::string music, size_t chapter, size_t event)
+        : ModChapterBase(app, std::move(list), std::move(music)), chapter_(chapter), event_(event) {
+        if (data_.intro_page) page_ = *data_.intro_page;
+    }
+
+    void update(App& app, double dt) override {
+        step(app, dt);
+        const db::ModEvent* e = event();
+        if (!e || went_ || app.menu().pressed(PadButton::Triangle)) return app.pop(); // (back from the race: the event's page)
+        if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
+            beep("ok");
+            went_ = true;
+            app.push(make_mod_list_screen(app, list_, music_, false, e->id, ModListGo::Race));
+        }
+    }
+
+    void render(App&, Ui& ui) override {
+        const db::ModEvent* e = event();
+        float px = 1, x0 = 0, level = 0;
+        backdrop(ui, px, x0, level, e ? e->backdrop : std::string(), data_.event_page ? data_.event_page->backdrop_dim : 0.0f);
+        if (!e) return;
+        SDL_Renderer* r = app_.renderer();
+        const auto X = [&](int v) { return x0 + float(v) * px; };
+        const auto Y = [&](int v) { return float(v) * px; };
+        draw_route(*e, x0, px, level);
+        if (const db::ModEventList::Kind* k = kind_of(*e))
+            if (SDL_Texture* logo = picture(k->logo)) draw_picture(logo, X(page_.logo_x), Y(page_.logo_y), px, {1, 1, 1, level});
+        if (help_font_.ok()) {
+            // A line with its shadow; a label then its value in gold.
+            const auto line = [&](const std::string& t, float x, float y, SDL_FColor c) {
+                if (home_.help_shadow_a > 0)
+                    help_font_.draw(r, t, x + home_.help_shadow_x * px, y + home_.help_shadow_y * px, px, {0, 0, 0, home_.help_shadow_a * c.a});
+                help_font_.draw(r, t, x, y, px, c);
+            };
+            const SDL_FColor white{0.9f, 0.9f, 0.9f, level}, gold{kGold.r, kGold.g, kGold.b, level};
+            const auto pair = [&](const std::string& label, const std::string& value, int x, int y) {
+                const std::string head = label.empty() ? std::string() : label + " ";
+                line(head, X(x), Y(y), white);
+                line(value, X(x) + help_font_.width(head, px), Y(y), gold);
+            };
+            line(page_.title, X(page_.title_x), Y(page_.title_y), white);
+            int y = page_.area_y;
+            for (std::string_view l : gt3r::split(e->area.empty() ? (e->where.empty() ? e->name : e->where) : e->area, '|')) {
+                line(std::string(gt3r::trim(l)), X(page_.area_x), Y(y), white);
+                y += page_.area_step;
+            }
+            pair(page_.laps, std::to_string(e->laps), page_.laps_x, page_.laps_y);
+            pair(page_.weather, page_.weather_value, page_.weather_x, page_.weather_y);
+        }
+        mod_menu::draw_item(r, items_font_, home_, page_.start, X(page_.start_x), Y(page_.start_y), px, level, true, clock_);
+    }
+
+private:
+    const db::ModEvent* event() const {
+        if (chapter_ >= data_.chapters.size() || event_ >= data_.chapters[chapter_].events.size()) return nullptr;
+        return &data_.chapters[chapter_].events[event_];
+    }
+
+    db::ModEventList::IntroPage page_;
+    size_t chapter_ = 0, event_ = 0;
+    bool went_ = false; // (the race started: back on this page, it is over)
+};
+
 class ModEventScreen : public ModChapterBase {
 public:
     ModEventScreen(App& app, std::string list, std::string music, size_t chapter, size_t event)
@@ -220,18 +306,20 @@ public:
         if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
             beep("ok");
             if (cursor_ == 0) return app.push(make_mod_garage_screen(app, list_, music_, true));
+            if (cursor_ == 2 && data_.intro_page) return app.push(std::make_unique<ModIntroScreen>(app, list_, music_, chapter_, event_));
             app.push(make_mod_list_screen(app, list_, music_, false, event()->id, cursor_ == 1 ? ModListGo::Practice : ModListGo::Race));
         }
     }
 
     void render(App&, Ui& ui) override {
         float px = 1, x0 = 0, level = 0;
-        backdrop(ui, px, x0, level);
-        SDL_Renderer* r = app_.renderer();
         const db::ModEvent* e = event();
+        backdrop(ui, px, x0, level, e ? e->backdrop : std::string(), page_.backdrop_dim);
+        SDL_Renderer* r = app_.renderer();
         if (!e) return;
         const auto X = [&](int v) { return x0 + float(v) * px; };
         const auto Y = [&](int v) { return float(v) * px; };
+        draw_route(*e, x0, px, level); // (under the car)
         mod_menu::draw_tab(ui, r, help_font_, page_.title, x0, px, level);
         // The car it is raced in, its name over it.
         if (const std::optional<PickedCar> car = driven()) {

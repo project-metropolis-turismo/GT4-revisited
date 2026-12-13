@@ -102,7 +102,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
     out.file = file, out.title = stem(file);
 
     // The lines in order: [events], [chapter] and [event] start a block each; keys belong to the last one.
-    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, EventPage, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
+    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, EventPage, IntroPage, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
     struct Pending {
         ModEvent e;
         int line = 0;
@@ -181,6 +181,9 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             } else if (name == "event_page") {
                 block = Block::EventPage;
                 if (!out.event_page) out.event_page.emplace();
+            } else if (name == "intro_page") {
+                block = Block::IntroPage;
+                if (!out.intro_page) out.intro_page.emplace();
             }
             else if (name == "home") {
                 block = Block::Home;
@@ -426,15 +429,16 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"title", &P::title}, {"change_car", &P::change_car}, {"practice", &P::practice}, {"go", &P::go},
                 {"help_change_car", &P::help_change_car}, {"help_practice", &P::help_practice}, {"goal_win", &P::goal_win},
                 {"goal_series", &P::goal_series}, {"goal_lap", &P::goal_lap}, {"goal_average", &P::goal_average},
-                {"goal_time", &P::goal_time}, {"goal_points", &P::goal_points}};
+                {"goal_time", &P::goal_time}, {"goal_points", &P::goal_points}, {"route_pictures", &P::route_pictures}};
             static const std::map<std::string, int P::*> numbers{
+                {"route_x", &P::route_x}, {"route_y", &P::route_y}, {"route_width", &P::route_width}, {"route_height", &P::route_height},
                 {"car_x", &P::car_x}, {"car_y", &P::car_y}, {"car_width", &P::car_width}, {"car_height", &P::car_height},
                 {"name_x", &P::name_x}, {"name_y", &P::name_y}, {"logo_x", &P::logo_x}, {"logo_y", &P::logo_y},
                 {"text_x", &P::text_x}, {"text_y", &P::text_y}, {"text_width", &P::text_width}, {"items_x", &P::items_x},
                 {"items_y", &P::items_y}, {"item_step", &P::item_step}, {"badge_width", &P::badge_width}, {"badge_height", &P::badge_height}};
             static const std::map<std::string, std::pair<float P::*, std::array<float, 2>>> fractions{
                 {"car_yaw", {&P::car_yaw, {-360, 360}}}, {"car_distance", {&P::car_distance, {1, 50}}},
-                {"car_eye", {&P::car_eye, {-10, 20}}}, {"car_fov", {&P::car_fov, {5, 120}}}};
+                {"car_eye", {&P::car_eye, {-10, 20}}}, {"car_fov", {&P::car_fov, {5, 120}}}, {"backdrop_dim", {&P::backdrop_dim, {0, 1}}}};
             if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
             else if (const auto i = numbers.find(key); i != numbers.end()) {
                 const std::optional<int> k = number(v);
@@ -445,6 +449,24 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 const float x = std::strtof(v.c_str(), &end);
                 if (end == v.c_str() || x < f->second.second[0] || x > f->second.second[1]) warn(n, key + " = " + v + ": a number");
                 else g.*(f->second.first) = x;
+            } else warn(n, key + " is not read");
+            break;
+        }
+        case Block::IntroPage: {
+            ModEventList::IntroPage& g = *out.intro_page;
+            using P = ModEventList::IntroPage;
+            static const std::map<std::string, std::string P::*> texts{
+                {"title", &P::title}, {"start", &P::start}, {"laps", &P::laps}, {"weather", &P::weather}, {"weather_value", &P::weather_value}};
+            static const std::map<std::string, int P::*> numbers{
+                {"logo_x", &P::logo_x}, {"logo_y", &P::logo_y}, {"title_x", &P::title_x}, {"title_y", &P::title_y},
+                {"area_x", &P::area_x}, {"area_y", &P::area_y}, {"area_step", &P::area_step}, {"laps_x", &P::laps_x},
+                {"laps_y", &P::laps_y}, {"weather_x", &P::weather_x}, {"weather_y", &P::weather_y}, {"start_x", &P::start_x},
+                {"start_y", &P::start_y}};
+            if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
+            else if (const auto i = numbers.find(key); i != numbers.end()) {
+                const std::optional<int> k = number(v);
+                if (!k || *k < -1280 || *k > 1280) warn(n, key + " = " + v + ": a number of pixels");
+                else g.*(i->second) = *k;
             } else warn(n, key + " is not read");
             break;
         }
@@ -503,6 +525,8 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             else if (key == "name") e.name = v;
             else if (key == "kind") e.kind = to_lower(v);
             else if (key == "where") e.where = v;
+            else if (key == "area") e.area = v;
+            else if (key == "backdrop") e.backdrop = v;
             else if (key == "course") {
                 e.course = to_lower(v);
                 if (!valid_label(e.course)) bad("the course " + v + " is not a label (lower-case letters, digits, _)");

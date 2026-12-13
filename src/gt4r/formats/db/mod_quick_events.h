@@ -110,6 +110,20 @@
 //   car_yaw =, car_distance =, car_eye =, car_fov = ; the car's camera, as [garage_page]'s
 //   logo_x =, logo_y =, text_x =, text_y =, text_width = ; the logo and the text, centred on their x
 //   items_x =, items_y =, item_step = ; the items
+//   route_pictures = front/routes   ; optional: a folder of courses' shapes as pictures, <course label>.png: the event's
+//                                   ; (its first race's) drawn within route_x, route_y, route_width, route_height (default
+//                                   ; 228, 216, 240, 172), under the car, and on the introduction page
+//   backdrop_dim = 0                ; how much an event's `backdrop` is darkened, 0 .. 1 (default 0)
+//
+//   [intro_page]                    ; optional: the page go opens before the race (with an [event_page]): the kind's logo
+//                                   ; and the title under it at the top left, the event's `area`, its laps and the weather,
+//                                   ; the course's shape ([event_page] route_pictures) and the start item, which starts the
+//                                   ; race; once it is over, the event's page again
+//   title = Introduction            ; optional: the line under the logo, at title_x, title_y
+//   start = START RACE              ; the item
+//   laps = Laps -, weather = Weather -, weather_value = Clear ; (each its own line) the lines' words, a space, their values in gold
+//   logo_x =, logo_y =, title_x =, title_y =, area_x =, area_y =, area_step =, laps_x =, laps_y =, weather_x =,
+//   weather_y =, start_x =, start_y = ; (each its own line) where each goes (default: as the game's own page)
 //
 //   [car]                           ; a car challenge: the car won by a lap under a time on a course, as many laps as it takes
 //   car = <car>                     ; the car's label
@@ -138,6 +152,8 @@
 //   points = 14                     ; the goal's points (points): a race gives 10, 6, 4, 3, 2 and 1 to its first six
 //   kind = hotlap                   ; optional: its [kind] (its pictures on the chapters' pages)
 //   where = Pacific Heights         ; optional: where it is raced, as its chapter's page says (default: its name)
+//   area = San Francisco, | Pacific Heights ; optional: the place on the introduction page (`|` between lines)
+//   backdrop = front/maps/pacific.png ; optional: the picture of its own pages (event, introduction) instead of [home]'s
 //   opponents = <car>:2, <car>:0    ; each opponent's car label and paint (its index, from 0), in grid order
 //   place = last                    ; optional: the player's start place, pole, last or 1 .. (default last)
 //
@@ -174,6 +190,7 @@ struct ModEvent {
     std::vector<ModEventCar> opponents;
     int place = -1; // the player's start place: 0 the pole, -1 the back
     std::string kind, where; // its kind ([kind]'s id: its pictures) and where it is raced, as its chapter's page says
+    std::string area, backdrop; // the place on its introduction page (`|` between lines); its pages' picture ("": [home]'s)
 };
 
 struct ModCarChallenge {
@@ -263,8 +280,18 @@ struct ModEventList {
         int logo_x = 465, logo_y = 138, text_x = 450, text_y = 180, text_width = 300;
         int items_x = 322, items_y = 318, item_step = 25;
         float car_yaw = 40, car_distance = 5.5f, car_eye = 1.2f, car_fov = 30;
+        std::string route_pictures; // a folder of <course label>.png ("": none)
+        int route_x = 228, route_y = 216, route_width = 240, route_height = 172;
+        float backdrop_dim = 0;
     };
     std::optional<EventPage> event_page;
+    // The page before an event's race ([intro_page]), opened by its event page's go.
+    struct IntroPage {
+        std::string title = "Introduction", start = "START RACE", laps = "Laps -", weather = "Weather -", weather_value = "Clear";
+        int logo_x = 32, logo_y = 60, title_x = 66, title_y = 86, area_x = 33, area_y = 296, area_step = 23;
+        int laps_x = 98, laps_y = 348, weather_x = 98, weather_y = 374, start_x = 318, start_y = 368;
+    };
+    std::optional<IntroPage> intro_page;
     int garage_slots = 0; // 0: no garage (the player picks any car)
     std::vector<ModCarChallenge> cars;
     std::vector<ModEventChapter> chapters;

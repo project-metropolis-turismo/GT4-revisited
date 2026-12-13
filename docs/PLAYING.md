@@ -388,7 +388,10 @@ stand as a strip of icons (each `[kind]`'s `icon` by the event's `kind`, a tick 
 and the box over the strip shows the event's `logo`, `where` it is raced and whether it is won; Cross opens the event's
 own page. With an `[event_page]`, that is a page of its own: the car you race it in (the garage page's driven car)
 under its name, the kind's logo and the goal in words, then Change car (the garage page), Practice (the event's first
-race alone, the result not kept) and Continue (the race). The keys and their defaults are in
+race alone, the result not kept) and Continue (the race). An event's `backdrop` is the picture of its pages, and
+`route_pictures` a folder of the courses' shapes drawn on them. With an `[intro_page]`, Continue opens one more page
+first: the kind's logo, where the event is raced (its `area`), its laps and the weather, the course's shape and the item
+that starts the race; once the race is over, the event's page is back. The keys and their defaults are in
 `src/gt4r/formats/db/mod_quick_events.h`.
 
 ```

@@ -167,7 +167,9 @@ TEST(mod_events_event_page) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
         "[event_page]\ntitle = Event\ngo = RACE\nhelp_practice = Alone.\ngoal_lap = Under {time}.\ncar_x = 30\ncar_yaw = 25\n"
-        "items_y = 320\ncar_fov = 500\nnope = 1\nbadge_height = 48\n[event]\nid = e1\ncourse = msr_a\n",
+        "items_y = 320\ncar_fov = 500\nnope = 1\nbadge_height = 48\nroute_pictures = front/routes\nroute_x = 200\nbackdrop_dim = 0.2\n"
+        "[intro_page]\nstart = GO\nlaps = Laps:\nlaps_y = 350\nwide = 1\n"
+        "[event]\nid = e1\ncourse = msr_a\narea = San Francisco, | Pacific Heights\nbackdrop = front/maps/pacific.png\n",
         "events/p.ini", &warnings);
     CHECK(l && l->event_page);
     if (l && l->event_page) {
@@ -175,8 +177,15 @@ TEST(mod_events_event_page) {
         CHECK(p.title == "Event" && p.go == "RACE" && p.practice == "PRACTICE" && p.help_practice == "Alone." && p.goal_lap == "Under {time}.");
         CHECK(p.car_x == 30 && p.car_yaw == 25 && p.items_y == 320 && p.car_fov == 30);
         CHECK(p.badge_width == 256 && p.badge_height == 48);
+        CHECK(p.route_pictures == "front/routes" && p.route_x == 200 && p.route_width == 240 && p.backdrop_dim > 0.19f);
     }
-    CHECK(warnings.size() == 2); // car_fov, nope
+    CHECK(l && l->intro_page);
+    if (l && l->intro_page)
+        CHECK(l->intro_page->start == "GO" && l->intro_page->laps == "Laps:" && l->intro_page->laps_y == 350 && l->intro_page->weather == "Weather -"
+              && l->intro_page->title == "Introduction");
+    if (l && l->chapters.size() == 1 && l->chapters[0].events.size() == 1)
+        CHECK(l->chapters[0].events[0].area == "San Francisco, | Pacific Heights" && l->chapters[0].events[0].backdrop == "front/maps/pacific.png");
+    CHECK(warnings.size() == 3); // car_fov, nope, wide
 }
 
 TEST(mod_events_lap_time) {
