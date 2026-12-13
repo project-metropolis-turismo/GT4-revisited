@@ -298,12 +298,14 @@ public:
         const auto X = [&](int v) { return x0 + float(v) * px; };
         const auto Y = [&](int v) { return float(v) * px; };
         draw_route(*e, x0, px, level);
-        // The logo and the title under it shaken as greetings (the game's titles at a page's top left).
+        // The kind's logo and the title under it, still (only the tabs' titles shake).
         if (const db::ModEventList::Kind* k = kind_of(*e))
             if (SDL_Texture* logo = picture(k->logo)) {
                 float w = 0, h = 0;
                 SDL_GetTextureSize(logo, &w, &h);
-                mod_menu::draw_greeting_picture(r, logo, X(page_.logo_x), Y(page_.logo_y), w * px, h * px, px, {1, 1, 1, 1}, level, clock_, 7);
+                SDL_SetTextureColorModFloat(logo, 1, 1, 1), SDL_SetTextureAlphaModFloat(logo, level);
+                const SDL_FRect d{X(page_.logo_x), Y(page_.logo_y), w * px, h * px};
+                SDL_RenderTexture(r, logo, nullptr, &d);
             }
         if (help_font_.ok()) {
             // A line with its shadow; a label then its value in gold.
@@ -318,8 +320,7 @@ public:
                 line(head, X(x), Y(y), white);
                 line(value, X(x) + help_font_.width(head, px), Y(y), gold);
             };
-            mod_menu::draw_greeting(r, help_font_, page_.title, X(page_.title_x) + help_font_.width(page_.title, px) / 2, Y(page_.title_y), px,
-                                    {0.9f, 0.9f, 0.9f, 1}, level, clock_, 8, home_.help_shadow_x, home_.help_shadow_y, home_.help_shadow_a);
+            line(page_.title, X(page_.title_x), Y(page_.title_y), {0.9f, 0.9f, 0.9f, level});
             int y = page_.area_y;
             for (std::string_view l : gt3r::split(e->area.empty() ? (e->where.empty() ? e->name : e->where) : e->area, '|')) {
                 line(std::string(gt3r::trim(l)), X(page_.area_x), Y(y), white);
@@ -419,16 +420,22 @@ public:
             std::snprintf(b, sizeof b, "%.1f", double(ms) / 1000);
             return std::string(b);
         };
-        // The kind's logo and the title by it, shaken.
+        // The kind's logo and the title by it, still.
         if (const db::ModEventList::Kind* k = kind_of(*e))
             if (SDL_Texture* logo = picture(k->logo)) {
                 float w = 0, h = 0;
                 SDL_GetTextureSize(logo, &w, &h);
-                mod_menu::draw_greeting_picture(r, logo, X(page_.logo_x), Y(page_.logo_y), w * px, h * px, px, {1, 1, 1, 1}, level, clock_, 7);
+                SDL_SetTextureColorModFloat(logo, 1, 1, 1), SDL_SetTextureAlphaModFloat(logo, level);
+                const SDL_FRect d{X(page_.logo_x), Y(page_.logo_y), w * px, h * px};
+                SDL_RenderTexture(r, logo, nullptr, &d);
             }
         if (help_font_.ok())
-            mod_menu::draw_greeting(r, help_font_, page_.title, X(page_.title_x) + help_font_.width(page_.title, px) / 2, Y(page_.title_y), px,
-                                    {0.9f, 0.9f, 0.9f, 1}, level, clock_, 8, home_.help_shadow_x, home_.help_shadow_y, home_.help_shadow_a);
+            {
+            if (home_.help_shadow_a > 0)
+                help_font_.draw(r, page_.title, X(page_.title_x) + home_.help_shadow_x * px, Y(page_.title_y) + home_.help_shadow_y * px, px,
+                                {0, 0, 0, home_.help_shadow_a * level});
+            help_font_.draw(r, page_.title, X(page_.title_x), Y(page_.title_y), px, {0.9f, 0.9f, 0.9f, level});
+        }
         // The car: its picture, its badge (else its name), its CPF in its box.
         if (const std::optional<PickedCar> car = driven()) {
             CarPreview::Pose pose;

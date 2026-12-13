@@ -74,9 +74,10 @@ void greeting_copies(float clock, u32 seed, float fade, const Copy& copy) {
 }
 
 // A line of words as a greeting, centred on cx, its top at y (screen pixels), in colour c (its alpha times the copies'),
-// its shadow (page pixels right and down, opacity) under the line itself.
+// its shadow (page pixels right and down, opacity) under the line itself, or under each copy (`shadow_all`, times its opacity).
 inline void draw_greeting(SDL_Renderer* r, const PictureFont& font, const std::string& text, float cx, float y, float px, SDL_FColor c,
-                          float fade, float clock, u32 seed, float shadow_x = 0, float shadow_y = 0, float shadow_a = 0) {
+                          float fade, float clock, u32 seed, float shadow_x = 0, float shadow_y = 0, float shadow_a = 0,
+                          bool shadow_all = false) {
     const float w = font.width(text, px), h = font.height() * px;
     if (!font.ok() || w <= 0 || h <= 0) return;
     const float cy = y + h / 2;
@@ -84,7 +85,7 @@ inline void draw_greeting(SDL_Renderer* r, const PictureFont& font, const std::s
         const float cw = w + dw * px, ch = (h + dh * px) * open;
         if (cw <= 0 || ch <= 0 || a <= 0) return;
         const float kx = cw / w, ky = ch / h, left = cx - cw / 2, top = cy - ch / 2;
-        if (last && shadow_a > 0) font.draw(r, text, left + shadow_x * px, top + shadow_y * px, px, {0, 0, 0, shadow_a * a * c.a}, kx, ky);
+        if ((last || shadow_all) && shadow_a > 0) font.draw(r, text, left + shadow_x * px, top + shadow_y * px, px, {0, 0, 0, shadow_a * a * c.a}, kx, ky);
         font.draw(r, text, left, top, px, {c.r, c.g, c.b, a * c.a}, kx, ky);
     });
 }
@@ -103,16 +104,29 @@ inline void draw_greeting_picture(SDL_Renderer* r, SDL_Texture* t, float x, floa
     });
 }
 
-// The tab with `title` at the page's top left; `x0` the page's left on the screen, `px` its pixels to the screen's. Its
-// words shaken as a greeting at the page's `clock` (seconds; below 0: still).
+// The tab with `title` at the page's top left; `x0` the page's left on the screen, `px` its pixels to the screen's. A dark
+// see-through box 28 px tall from y 48, running on from the page's left edge to 48 px past the words, framed 1 px with its
+// right corners cut; the words grey from x 32, centred on y 64, each copy with a black shadow 4 px right and down (90 % of
+// its opacity). The words shaken as a greeting at the page's `clock` (seconds; below 0: still).
 inline void draw_tab(Ui& ui, SDL_Renderer* r, const PictureFont& font, const std::string& title, float x0, float px, float level,
                      float clock = -1) {
     if (title.empty() || !font.ok()) return;
-    const float w = font.width(title, px) + 28 * px, h = font.height() * px + 6 * px;
-    ui.fill(x0 + 14 * px, 46 * px, w, h, Color{40, 40, 44, u8(200 * level)});
-    ui.fill(x0 + 14 * px, 46 * px + h - 2 * px, w, 2 * px, Color{110, 110, 118, u8(220 * level)});
-    if (clock < 0) font.draw(r, title, x0 + 28 * px, 49 * px, px, {0.92f, 0.92f, 0.92f, level});
-    else draw_greeting(r, font, title, x0 + 28 * px + font.width(title, px) / 2, 49 * px, px, {0.92f, 0.92f, 0.92f, 1}, level, clock, 9);
+    const float tw = font.width(title, px), th = font.height() * px;
+    const float bx = x0, by = 48 * px, bw = tw + 48 * px, bh = 28 * px;
+    const Color fill{24, 32, 40, u8(102 * level)}, edge{40, 48, 48, u8(102 * level)};
+    ui.fill(bx, by + px, bw - px, bh - 2 * px, fill);
+    ui.fill(bx, by, bw - 2 * px, px, edge);
+    ui.fill(bx, by + bh - px, bw - 2 * px, px, edge);
+    ui.fill(bx + bw - px, by + 2 * px, px, bh - 4 * px, edge);
+    ui.fill(bx + bw - 2 * px, by + px, px, px, edge);
+    ui.fill(bx + bw - 2 * px, by + bh - 2 * px, px, px, edge);
+    const SDL_FColor grey{160.0f / 255, 160.0f / 255, 160.0f / 255, 1};
+    const float tx = x0 + 32 * px, ty = 64 * px - th / 2;
+    if (clock < 0) {
+        font.draw(r, title, tx + 4 * px, ty + 4 * px, px, {0, 0, 0, 0.9f * level});
+        font.draw(r, title, tx, ty, px, {grey.r, grey.g, grey.b, level});
+    } else
+        draw_greeting(r, font, title, tx + tw / 2, ty, px, grey, level, clock, 9, 4, 4, 0.9f, true);
 }
 
 // The copies the item under the cursor is drawn as, back to front: `copy(dw, dh, colour, shadow)` draws it wider by dw and
