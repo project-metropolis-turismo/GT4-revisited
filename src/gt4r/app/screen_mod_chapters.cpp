@@ -96,12 +96,20 @@ protected:
     static std::string label_of(const db::ModEventChapter& c) { return c.label.empty() ? c.name : c.label; }
     // The car the list's events are raced in: its garage page's driven car (config.ini [quickrace_mod_garage]
     // `<list>#drive`), else its garage's first; none without a garage.
+    // Cars the catalog no longer has (or never had) are left out, as the garage page and the race leave them out.
     std::optional<PickedCar> driven() const {
+        std::shared_ptr<CarCatalog> cars;
+        try {
+            cars = CarCatalog::of(app_);
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
         std::vector<PickedCar> g;
         for (std::string_view item : gt3r::split(app_.config().get("quickrace_mod_garage", list_).value_or(""), ',')) {
             const std::string t(gt3r::trim(item));
             const size_t colon = t.find(':');
-            if (!t.empty()) g.push_back({t.substr(0, colon), colon == std::string::npos ? 0 : std::atoi(t.c_str() + colon + 1)});
+            PickedCar c{t.substr(0, colon), colon == std::string::npos ? 0 : std::atoi(t.c_str() + colon + 1)};
+            if (!c.label.empty() && cars && cars->find(c.label)) g.push_back(c);
         }
         if (g.empty()) return std::nullopt;
         const std::string d = app_.config().get("quickrace_mod_garage", list_ + "#drive").value_or("");
