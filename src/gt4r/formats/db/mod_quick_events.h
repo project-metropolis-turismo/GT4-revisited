@@ -84,8 +84,9 @@
 //   help_title =, help =, help_locked = ; optional: the help text on an open chapter, and on one not open yet
 //   welcome = Welcome | to the city ; optional: words shown alone, centred on the page from welcome_y, a line every
 //                                   ; welcome_step (default 198, 40; `|` between lines),
-//                                   ; each time the page opens, for welcome_time seconds (default 2) or until a button,
-//                                   ; before the chapters come in
+//                                   ; each time the page opens, until any button (or for welcome_time seconds, when above
+//                                   ; 0), before the chapters come in; each line shaken as a greeting
+//                                   ; (app/mod_menu_draw.h draw_greeting)
 //
 //   [chapter_page]                  ; optional: a chapter's page: its events as a strip of icons ([kind] icon), the one under
 //                                   ; the cursor's logo, `where` and state in a box over them, the chapter's label and a note
@@ -258,7 +259,7 @@ struct ModEventList {
         int x = 101, y = 298, step = 120, rank_dx = 4, rank_dy = -18, mark_x = 30, mark_y = -34;
         std::string help_title, help, help_locked, welcome;
         int welcome_y = 198, welcome_step = 40;
-        float welcome_time = 2;
+        float welcome_time = 0; // (0: until a button)
     };
     std::optional<ChaptersPage> chapters_page;
     struct ChapterPage {

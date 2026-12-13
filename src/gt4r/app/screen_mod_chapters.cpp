@@ -495,18 +495,19 @@ public:
         for (size_t c = 0; c < data_.chapters.size(); ++c)
             if (chapter_open(c)) cursor_ = int(c);
         glide_ = float(cursor_) - 1.5f; // (the chapters come in from below)
-        if (!page_.welcome.empty() && help_font_.ok()) welcome_left_ = page_.welcome_time;
+        welcome_ = !page_.welcome.empty() && help_font_.ok();
+        welcome_left_ = page_.welcome_time;
         LOG_INFO("Chapters page of %s: %zu chapters", list_.c_str(), data_.chapters.size());
     }
 
     void update(App& app, double dt) override {
         step(app, dt);
-        // The welcome first, alone (a button cuts it short, Triangle goes back); the chapters come in after it.
-        if (welcome_left_ > 0) {
-            if (app.menu().pressed(PadButton::Triangle)) return app.pop();
-            welcome_left_ -= float(dt);
-            if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) welcome_left_ = 0;
-            if (welcome_left_ <= 0) welcome_left_ = 0, glide_ = float(cursor_) - 1.5f, help_since_ = 0;
+        // The welcome first, alone, until any button (or welcome_time seconds, when it has one); the chapters come in after it.
+        if (welcome_) {
+            welcome_since_ += float(dt);
+            bool any = false;
+            for (size_t b = 0; b < gt3r::kPadButtonCount; ++b) any = any || app.menu().pressed(PadButton(b));
+            if (any || (welcome_left_ > 0 && welcome_since_ >= welcome_left_)) welcome_ = false, glide_ = float(cursor_) - 1.5f, help_since_ = 0;
             return;
         }
         glide_ += (float(cursor_) - glide_) * std::min(1.0f, float(dt) * 9);
@@ -527,28 +528,14 @@ public:
         float px = 1, x0 = 0, level = 0;
         backdrop(ui, px, x0, level);
         SDL_Renderer* r = app_.renderer();
-        if (welcome_left_ > 0) {
-            // Brightened in and out over kWelcomeFade each.
-            const float shown = page_.welcome_time - welcome_left_;
-            const float a = level * std::clamp(std::min(shown, welcome_left_) / kWelcomeFade, 0.0f, 1.0f);
-            // Each line shaken as the item under the cursor is (its stretch, backing and ghost), without the coloured
-            // layers, each line its own way.
+        if (welcome_) {
+            // Each line its own greeting, opened over kWelcomeOpen as the game's own.
+            const float fade = std::clamp(welcome_since_ / kWelcomeOpen, 0.0f, 1.0f);
             float y = float(page_.welcome_y) * px;
-            int i = 0;
+            u32 seed = 1;
             for (std::string_view l : gt3r::split(page_.welcome, '|')) {
-                const std::string line(gt3r::trim(l));
-                const float w = help_font_.width(line, px), h = help_font_.height() * px;
-                const float lx = x0 + 320 * px - w / 2;
-                const auto copy = [&](float dw, float dh, SDL_FColor c, bool shadow) {
-                    const float kx = (w + dw * px) / w, ky = (h + dh * px) / h;
-                    if (w <= 0 || h <= 0 || kx <= 0 || ky <= 0) return;
-                    const float left = lx - dw * px / 2, top = y - dh * px / 2;
-                    if (shadow && home_.help_shadow_a > 0)
-                        help_font_.draw(r, line, left + home_.help_shadow_x * px, top + home_.help_shadow_y * px, px,
-                                        {0, 0, 0, home_.help_shadow_a * c.a}, kx, ky);
-                    help_font_.draw(r, line, left, top, px, c, kx, ky);
-                };
-                mod_menu::cursor_copies(home_, clock_ + float(i++) * 37.0f, SDL_FColor{0.85f, 0.85f, 0.85f, a}, a, copy, false);
+                mod_menu::draw_greeting(r, help_font_, std::string(gt3r::trim(l)), x0 + 320 * px, y, px, {0.85f, 0.85f, 0.85f, level}, fade,
+                                        welcome_since_, seed++, home_.help_shadow_x, home_.help_shadow_y, home_.help_shadow_a);
                 y += float(page_.welcome_step) * px;
             }
             return;
@@ -581,10 +568,11 @@ public:
     }
 
 private:
-    static constexpr float kWelcomeFade = 0.4f; // (seconds)
+    static constexpr float kWelcomeOpen = 1.0f; // (seconds)
     db::ModEventList::ChaptersPage page_;
     SDL_Texture* mark_ = nullptr;
-    float welcome_left_ = 0; // (seconds; 0: the chapters shown)
+    bool welcome_ = false;                       // (the welcome shown, not yet the chapters)
+    float welcome_left_ = 0, welcome_since_ = 0; // (welcome_time: 0, until a button; seconds it has been shown)
     int cursor_ = 0;
     float glide_ = 0;
 };

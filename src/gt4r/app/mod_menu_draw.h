@@ -82,6 +82,37 @@ void cursor_copies(const db::ModEventList::Home& home, float clock, SDL_FColor i
     copy(sw, sh, item, true);
 }
 
+// A line of words drawn as a greeting (centred on cx, its top at y, screen pixels): redrawn each 1/60 s, behind it 16 faint
+// copies stretched about its centre by their own random sizes (-25 .. 24 px wider, -15 .. 14 px taller; four of each
+// opacity 0, 6, 12 and 18 %), one at 25 % only taller or shorter (-25 .. 24 px), then the line itself at 90 % (-5 .. 4 px
+// taller), opened from nothing as `fade` goes 0 .. 1. `seed` sets the line's own randomness (each line shakes its own way).
+inline void draw_greeting(SDL_Renderer* r, const PictureFont& font, const std::string& text, float cx, float y, float px, SDL_FColor c,
+                          float fade, float clock, u32 seed, float shadow_x = 0, float shadow_y = 0, float shadow_a = 0) {
+    const float w = font.width(text, px), h = font.height() * px;
+    if (!font.ok() || w <= 0 || h <= 0 || fade <= 0) return;
+    const u32 tick = u32(clock * 60);
+    u32 stream = seed * 64;
+    const auto pick = [&](int lo, int hi) { return float(lo + std::min(hi - lo, int(noise(tick, ++stream) * float(hi - lo + 1)))); };
+    const float cy = y + h / 2;
+    // A copy dw wider and dh taller (page pixels), its height times `open`, about the line's centre.
+    const auto copy = [&](float dw, float dh, float a, float open, bool shadow) {
+        const float cw = w + dw * px, ch = (h + dh * px) * open;
+        if (cw <= 0 || ch <= 0 || a <= 0) return;
+        const float kx = cw / w, ky = ch / h, left = cx - cw / 2, top = cy - ch / 2;
+        if (shadow && shadow_a > 0) font.draw(r, text, left + shadow_x * px, top + shadow_y * px, px, {0, 0, 0, shadow_a * a}, kx, ky);
+        font.draw(r, text, left, top, px, {c.r, c.g, c.b, a}, kx, ky);
+    };
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j) {
+            const float dw = pick(-25, 24), dh = pick(-15, 14);
+            copy(dw, dh, float(i) / 5 * 0.3f * fade * c.a, 1, false);
+        }
+    const float w1 = pick(-1, 0), h1 = pick(-25, 24);
+    copy(w1, h1, 0.25f * fade * c.a, 1, false);
+    const float w2 = pick(-1, 0), h2 = pick(-5, 4);
+    copy(w2, h2, 0.9f * fade * c.a, fade, true);
+}
+
 // A picture (an icon) in a w x h box from (x, y) on the screen, as an item: under the cursor drawn as its copies.
 inline void draw_picture_item(SDL_Renderer* r, SDL_Texture* t, const db::ModEventList::Home& home, float x, float y, float w, float h, float px,
                               SDL_FColor color, bool under, float clock) {
