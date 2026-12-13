@@ -228,21 +228,27 @@ TEST(mod_events_kudos_formula) {
     const db::ModEventList::Kudos& k = *l->kudos;
     const db::ModEvent& hot = l->chapters[0].events[0];
     CHECK(hot.step == 0);
-    // A 43.0 lap on a 44.2 target, 49.2 allowed, the par 38.5 (CPF 1.2): S 0.5 and 0.4, 45 x 0.5 x 0.96.
+    // A 43.0 lap on a 44.2 target, 49.2 allowed, the par 38.5 (CPF 1.2): S 0.5 and 0.4, 45 x 1.5 x 0.96; clean: 10 x 1.2 x 0.96.
     db::KudosRace r{49200, 44200, 43000, 1.2f, true, true};
-    CHECK(std::fabs(db::event_kudos(k, hot, r) - 21.6f) < 0.01f);
-    // Far under the par both: 2 each, 200 x 0.48.
+    CHECK(std::fabs(db::event_kudos(k, hot, r) - 76.2f) < 0.01f); // (64.7 in single floats, as the game)
+    // The game's own race (its results page): a 45.373 best lap on the 49.2 target, 6 slides worth 9, 8 penalty points:
+    // skill 15 x 1.5 x 0.96 = 21.6, style 15 x 1.2 x 0.96 = 17.2, penalty -4 x 1.2 x 0.96 = -4.6, 34.2 in all.
+    db::KudosRace g{49200, 49200, 45373, 1.2f, true, true, 6, 9, 8, 0};
+    const db::KudosParts p = db::event_kudos_parts(k, hot, g);
+    CHECK(std::fabs(p.skill - 21.6f) < 0.01f && std::fabs(p.style - 17.2f) < 0.01f && std::fabs(p.penalty + 4.6f) < 0.01f);
+    CHECK(std::fabs(p.total - 34.2f) < 0.01f);
+    // Far under the par both: 2 each, 200 x 1.44, and clean.
     r.target_ms = r.result_ms = 20000;
-    CHECK(std::fabs(db::event_kudos(k, hot, r) - 96.0f) < 0.01f);
+    CHECK(std::fabs(db::event_kudos(k, hot, r) - (288.0f + 11.5f)) < 0.01f);
     r.won = false;
     CHECK(db::event_kudos(k, hot, r) == -25.0f);
     r.finished = false;
     CHECK(db::event_kudos(k, hot, r) == -50.0f);
-    // A timed run of 3 laps: the kind's 0.2 + 2 x 0.3 / 14.
+    // A timed run of 3 laps: the kind's 1 + 0.2 + 2 x 0.3 / 14.
     const db::ModEvent& timed = l->chapters[0].events[1];
     db::KudosRace t{91000, 91000, 73000, 1.0f, true, true};
-    // (its result at the par: 1; its target at the time allowed: 0; 50 x 0.243 x 0.96)
-    CHECK(std::fabs(db::event_kudos(k, timed, t) - 11.6f) < 0.01f);
+    // (its result at the par: 1; its target at the time allowed: 0; 50 x 1.243 x 0.96 = 59.6; clean 10 x 0.96 = 9.5 in single floats)
+    CHECK(std::fabs(db::event_kudos(k, timed, t) - 69.1f) < 0.01f);
 }
 
 TEST(mod_events_options_page) {

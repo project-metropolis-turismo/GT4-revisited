@@ -52,11 +52,12 @@ std::string stem(const std::string& file) {
 
 } // namespace
 
-float event_kudos(const ModEventList::Kudos& k, const ModEvent& e, const KudosRace& race) {
+KudosParts event_kudos_parts(const ModEventList::Kudos& k, const ModEvent& e, const KudosRace& race) {
     // (in single floats, each figure cut to a tenth toward 0, as the game keeps them)
     const auto tenth = [](float v) { return float(int(v * 10)) / 10; };
-    if (!race.finished) return k.abandoned;
-    if (!race.won) return k.lost;
+    KudosParts out;
+    if (!race.finished) return out.total = k.abandoned, out;
+    if (!race.won) return out.total = k.lost, out;
     const float allowed = float(race.allowed_ms), base = float(e.base_ms > 0 ? e.base_ms : race.allowed_ms);
     const float par = base - base * k.par_per_cpf * (race.cpf - 1);
     // A time's score: 0 at the time allowed, 1 at the par, up to 2 under it.
@@ -66,16 +67,25 @@ float event_kudos(const ModEventList::Kudos& k, const ModEvent& e, const KudosRa
         return tenth(1 + std::min(most > 0 ? (par - t) / 1000 / most : 1.0f, 1.0f));
     };
     const float sum = tenth(k.per_result * score(float(race.result_ms)) + k.per_target * score(float(race.target_ms > 0 ? race.target_ms : race.allowed_ms)));
-    float kind = k.hotlap;
+    float kind = k.kind_base + k.hotlap;
     if (e.goal == ModEvent::Goal::Time) {
         int laps = e.laps;
         for (const ModEventRace& r : e.more) laps += r.laps;
         laps = std::clamp(laps * (1 + int(e.more.size())), 1, std::max(1, k.timed_laps));
-        kind = k.timed_from + float(laps - 1) * (k.timed_to - k.timed_from) / float(std::max(1, k.timed_laps - 1));
+        kind = k.kind_base + k.timed_from + float(laps - 1) * (k.timed_to - k.timed_from) / float(std::max(1, k.timed_laps - 1));
     }
     const float step = k.step_from + float(e.step - 1) * (k.step_to - k.step_from) / float(std::max(1, k.steps));
-    return tenth(sum * kind * step);
+    out.skill = tenth(sum * kind * step);
+    out.style = tenth((float(race.slides) * k.per_slide + float(race.slide_points) * k.per_slide_point) * race.cpf * step);
+    const bool clean = race.penalty_points <= 0 && race.heavy_penalties <= 0;
+    const float penalty = clean ? (e.goal == ModEvent::Goal::Win ? k.clean_race : k.clean)
+                                : float(race.penalty_points) * k.per_penalty + float(race.heavy_penalties) * k.per_heavy;
+    out.penalty = tenth(penalty * race.cpf * step);
+    out.total = tenth(out.skill + out.style + out.penalty);
+    return out;
 }
+
+float event_kudos(const ModEventList::Kudos& k, const ModEvent& e, const KudosRace& race) { return event_kudos_parts(k, e, race).total; }
 
 std::optional<long long> parse_lap_time(const std::string& text) {
     const std::string t(trim(text));
@@ -728,7 +738,9 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"par_per_cpf", &K::par_per_cpf}, {"per_result", &K::per_result}, {"per_target", &K::per_target},
                 {"under_par", &K::under_par}, {"under_par_step", &K::under_par_step}, {"hotlap", &K::hotlap},
                 {"timed_from", &K::timed_from}, {"timed_to", &K::timed_to}, {"step_from", &K::step_from}, {"step_to", &K::step_to},
-                {"lost", &K::lost}, {"abandoned", &K::abandoned}};
+                {"lost", &K::lost}, {"abandoned", &K::abandoned}, {"kind_base", &K::kind_base}, {"per_slide", &K::per_slide},
+                {"per_slide_point", &K::per_slide_point}, {"per_penalty", &K::per_penalty}, {"per_heavy", &K::per_heavy},
+                {"clean", &K::clean}, {"clean_race", &K::clean_race}};
             static const std::map<std::string, int K::*> wholes{{"timed_laps", &K::timed_laps}, {"steps", &K::steps}};
             if (const auto f = fractions.find(key); f != fractions.end()) {
                 char* end = nullptr;

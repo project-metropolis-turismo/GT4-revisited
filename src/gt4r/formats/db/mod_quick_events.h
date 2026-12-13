@@ -160,8 +160,9 @@
 //   [car_cpf]                       ; optional: each car's CPF (its performance, 1 .. ; 1 without one): <car label> = 1.2
 //
 //   [kudos]                         ; optional: an event's race is worth Kudos (see ModEventList::Kudos): par_per_cpf,
-//                                   ; per_result, per_target, under_par, under_par_step, hotlap, timed_from, timed_to,
-//                                   ; timed_laps, step_from, step_to, steps, lost, abandoned (each its own line)
+//                                   ; per_result, per_target, under_par, under_par_step, kind_base, hotlap, timed_from,
+//                                   ; timed_to, timed_laps, step_from, step_to, steps, per_slide, per_slide_point,
+//                                   ; per_penalty, per_heavy, clean, clean_race, lost, abandoned (each its own line)
 //
 //   [intro_page]                    ; optional: the page go opens before the race (with an [event_page]): the kind's logo
 //                                   ; and the title under it at the top left, the event's `area`, its laps and the weather,
@@ -380,12 +381,16 @@ struct ModEventList {
     // x (1 - par_per_cpf x (CPF - 1))), from 1 up to 2 under the par (the most `under_par` x CPF / (1 + under_par_step x
     // step / 24) seconds a minute of the base time under it), each cut to a tenth; a race won is per_result x S(its time:
     // the best lap, the laps' average, the race's) + per_target x S(the player's target), times the kind's (lap and
-    // average goals: `hotlap`; the time goal: from `timed_from` to `timed_to` over 1 .. `timed_laps` laps), times the
-    // step's (step_from + (step - 1) x (step_to - step_from) / steps), each cut to a tenth; a race finished but lost:
-    // `lost`; one not finished: `abandoned`. An event's Kudos are its last race's.
+    // average goals: kind_base + `hotlap`; the time goal: kind_base + from `timed_from` to `timed_to` over 1 ..
+    // `timed_laps` laps), times the step's (step_from + (step - 1) x (step_to - step_from) / steps), each cut to a tenth:
+    // its skill. Its style: per_slide a slide + per_slide_point each of their points, and its penalty: per_penalty each
+    // penalty point + per_heavy each heavy one (none: `clean`, or `clean_race` against other cars), each times the car's
+    // CPF and the step's, cut to a tenth; the three added. A race finished but lost: `lost`; one not finished:
+    // `abandoned`. An event's Kudos are its last race's.
     struct Kudos {
         float par_per_cpf = 0.06f, per_result = 50, per_target = 50, under_par = 5, under_par_step = 4;
-        float hotlap = 0.5f, timed_from = 0.2f, timed_to = 0.5f, step_from = 1, step_to = 2, lost = -25, abandoned = -50;
+        float kind_base = 1, hotlap = 0.5f, timed_from = 0.2f, timed_to = 0.5f, step_from = 1, step_to = 2, lost = -25, abandoned = -50;
+        float per_slide = 1, per_slide_point = 1, per_penalty = -0.5f, per_heavy = -10, clean = 10, clean_race = 20;
         int timed_laps = 15, steps = 25;
     };
     std::optional<Kudos> kudos;
@@ -413,7 +418,13 @@ struct KudosRace {
     long long allowed_ms = 0, target_ms = 0, result_ms = 0;
     float cpf = 1;
     bool finished = false, won = false;
+    int slides = 0, slide_points = 0, penalty_points = 0, heavy_penalties = 0; // (the race's style and penalties)
 };
+// A race's Kudos ([kudos]) and their parts (a race lost or not finished: all in `total`).
+struct KudosParts {
+    float skill = 0, style = 0, penalty = 0, total = 0;
+};
+KudosParts event_kudos_parts(const ModEventList::Kudos& k, const ModEvent& e, const KudosRace& race);
 float event_kudos(const ModEventList::Kudos& k, const ModEvent& e, const KudosRace& race);
 
 // A list file's text. Events that cannot be run (no course, an unknown goal, a bad value) are left out, each with a line in

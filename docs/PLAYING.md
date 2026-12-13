@@ -395,7 +395,8 @@ that starts the race; once the race is over, the event's page is back. With a `[
 has one more page before that: its time allowed (its `time`), the car's par (its `base_time` made shorter by the car's
 CPF, `[car_cpf]`) and the player's target time between them (Left and Right), which becomes the race's goal. With a `[kudos]`, the
 race of an event with a time goal is worth Kudos: from its time and the target against the time allowed and the car's
-par, the kind of event and its chapter's `step` (a race lost or not finished costs some), an event keeping its last
+par, the kind of event and its chapter's `step`, plus its style (slides) and its penalties (or a bonus for none), both
+times the car's CPF (a race lost or not finished costs some), an event keeping its last
 race's. An event with `kudos` opens once the player has won that many Kudos in its chapter; the count is shown at the chapters' pages' top left
 (`[home]` `kudos_mark`, `kudos_font`). A home item with `opens = options`
 opens the list's `[options_page]`: whether the courses use their visibility lists or draw all their scenery (F7's
