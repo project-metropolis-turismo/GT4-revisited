@@ -13,6 +13,8 @@
 //   limit_60fps = off        ; on: displays faster than 60 Hz get about 60 frames a second
 //   show_fps = off           ; on: the frames drawn a second in the top left corner
 //   fps_resolution = off     ; on: with show_fps, the 3D resolution now beside them (Developer tools)
+//   show_inputs = on         ; on: player 1's pad (its buttons, how hard they are pressed, its sticks) and the keys held,
+//                            ; at the bottom left, over everything (for videos of play)
 //   msaa = 4                 ; 1 | 2 | 4 | 8 (phones and tablets: 2)
 //   anisotropy = 4           ; 1 | 2 | 4 | 8 | 16
 //   texture_compression = off ; on: GPU block-compress large (>= 512x512) static model textures (BC7 / ASTC 4x4 / BC3)
@@ -54,7 +56,7 @@ using CarDetail = gt3r::render::CarDetail;
 enum class DrawDistance { Original, Unlimited };
 
 struct Video {
-    bool fullscreen = false, vsync = true, limit_60fps = false, show_fps = false;
+    bool fullscreen = false, vsync = true, limit_60fps = false, show_fps = false, show_inputs = true;
     bool fps_resolution = false; // the frame rate counter shows the 3D resolution too (Developer tools)
     bool dynamic_resolution = gt3r::platform::is_mobile(), sharp_menu_models = true, texture_packs = true, texture_compression = false;
     // Stretch images to 16:9: a mod's pictures drawn narrow for a TV that stretches the console's picture to 16:9 (4/3 wider in shape

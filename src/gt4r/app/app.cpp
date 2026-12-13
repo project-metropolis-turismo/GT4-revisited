@@ -821,6 +821,7 @@ SDL_AppResult App::iterate() {
         touch_.render(*ui_);
     }
     draw_fps(!game);
+    draw_inputs();
 #if GT3R_XR
     xr_draw_pointer();
 #endif

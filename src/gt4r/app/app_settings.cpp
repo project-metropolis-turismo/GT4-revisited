@@ -322,6 +322,81 @@ void App::draw_fps(bool own_page) {
     SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
 }
 
+// The input display ([video] show_inputs): player 1's pad as the race and the menus read it (its buttons lit by how hard
+// they are pressed, its sticks' places) and the keyboard's keys held by name, in a dark box at the bottom left, over
+// everything: for videos of play.
+void App::draw_inputs() {
+    if (!video_.show_inputs || !input_) return;
+    gt3r::PadState pad = input_->pad(0);
+    const gt3r::PadState& menus = menu_pad_;
+    for (size_t b = 0; b < gt3r::kPadButtonCount; ++b)
+        if (menus.down(PadButton(b))) pad.buttons |= u16(1u << b), pad.pressure[b] = std::max(pad.pressure[b], menus.pressure[b]);
+    if (!pad.connected && menus.connected) pad.axes = menus.axes;
+    std::string keys;
+    int nkeys = 0;
+    const bool* held = SDL_GetKeyboardState(&nkeys);
+    for (int sc = 0; held && sc < nkeys; ++sc) {
+        if (!held[sc]) continue;
+        const char* name = SDL_GetScancodeName(SDL_Scancode(sc));
+        if (!name || !*name) continue;
+        if (!keys.empty()) keys += "  ";
+        keys += name;
+        if (keys.size() > 40) break;
+    }
+    int lw = 0, lh = 0;
+    SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
+    SDL_GetRenderLogicalPresentation(renderer_, &lw, &lh, &mode);
+    SDL_SetRenderLogicalPresentation(renderer_, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+    int pw = 0, ph = 0;
+    SDL_GetCurrentRenderOutputSize(renderer_, &pw, &ph);
+    const float k = std::max(0.25f, std::min(float(pw) / Ui::kWidth, float(ph) / Ui::kHeight));
+    float x0 = 0, y1 = float(ph) / k;
+    int ww = 0, wh = 0;
+    if (gt3r::platform::is_mobile() && SDL_GetWindowSize(window_, &ww, &wh) && ww > 0 && wh > 0) {
+        const SDL_FRect sa = safe_area_window();
+        x0 = sa.x * float(pw) / float(ww) / k, y1 = (sa.y + sa.h) * float(ph) / float(wh) / k;
+    }
+    SDL_SetRenderScale(renderer_, k, k);
+    const float w = 150, h = keys.empty() ? 46 : 56, x = x0 + 2, y = y1 - 2 - h;
+    ui_->fill_round(x, y, w, h, 3, Color{0, 0, 0, 150});
+    // A button: lit by its pressure (white at full), else dim.
+    const auto lit = [&](PadButton b) {
+        if (!pad.down(b)) return Color{70, 70, 76, 230};
+        const u8 v = u8(140 + int(pad.press(b) > 0 ? pad.press(b) : 255) * 115 / 255);
+        return Color{v, v, v, 255};
+    };
+    const auto key = [&](PadButton b, float bx, float by, float bw, std::string_view label) {
+        const Color c = lit(b);
+        ui_->fill_round(bx, by, bw, 9, 2, c);
+        const bool on = pad.down(b);
+        ui_->text(bx + (bw - Ui::text_width(label)) / 2, by + 1, label, on ? Color{0, 0, 0, 255} : Color{190, 190, 196, 255});
+    };
+    // The shoulders, Select and Start.
+    key(PadButton::L2, x + 4, y + 3, 18, "L2"), key(PadButton::L1, x + 24, y + 3, 18, "L1");
+    key(PadButton::Select, x + 56, y + 3, 18, "SL"), key(PadButton::Start, x + 76, y + 3, 18, "ST");
+    key(PadButton::R1, x + 108, y + 3, 18, "R1"), key(PadButton::R2, x + 128, y + 3, 18, "R2");
+    // The direction buttons.
+    const float dx = x + 6, dy = y + 15;
+    key(PadButton::Up, dx + 9, dy, 9, "^"), key(PadButton::Left, dx, dy + 10, 9, "<");
+    key(PadButton::Right, dx + 18, dy + 10, 9, ">"), key(PadButton::Down, dx + 9, dy + 20, 9, "v");
+    // The sticks: a ring and the stick's place in it (lit when pressed in).
+    const auto stick = [&](float cx, float cy, gt3r::PadAxis ax, gt3r::PadAxis ay, PadButton press) {
+        ui_->fill_circle(cx, cy, 11, pad.down(press) ? Color{150, 150, 156, 255} : Color{70, 70, 76, 230});
+        ui_->fill_circle(cx, cy, 9, Color{20, 20, 24, 255});
+        const float sx = std::clamp(pad.axis_f(ax), -1.0f, 1.0f), sy = std::clamp(pad.axis_f(ay), -1.0f, 1.0f);
+        ui_->fill_circle(cx + sx * 8, cy + sy * 8, 3, Color{230, 230, 236, 255});
+    };
+    stick(x + 52, y + 30, gt3r::PadAxis::LX, gt3r::PadAxis::LY, PadButton::L3);
+    stick(x + 80, y + 30, gt3r::PadAxis::RX, gt3r::PadAxis::RY, PadButton::R3);
+    // The four on the right, as a diamond (named by their first letter: Triangle, Circle, Cross, Square).
+    const float fx = x + 106, fy = y + 15;
+    key(PadButton::Triangle, fx + 13, fy, 13, "T"), key(PadButton::Square, fx, fy + 10, 13, "S");
+    key(PadButton::Circle, fx + 26, fy + 10, 13, "O"), key(PadButton::Cross, fx + 13, fy + 20, 13, "X");
+    if (!keys.empty()) ui_->text(x + 4, y + 45, keys, Color{230, 230, 236, 255});
+    SDL_SetRenderScale(renderer_, 1, 1);
+    SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
+}
+
 // --- the mouse ---
 
 // The cursor goes 2 s after the mouse was last used, and comes back with it.

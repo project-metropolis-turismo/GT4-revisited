@@ -192,6 +192,7 @@ vsync = on               ; on | off
 limit_60fps = off        ; on: about 60 frames a second on a faster display
 show_fps = off           ; on | off
 fps_resolution = off     ; on: the frame rate counter shows the 3D resolution too (Developer tools)
+show_inputs = on         ; on: player 1's pad and the keys held at the bottom left (Settings, Input display)
 gamma = 1.00             ; 0.50 .. 2.00
 msaa = 4                 ; 1 | 2 | 4 | 8
 anisotropy = 4           ; 1 | 2 | 4 | 8 | 16

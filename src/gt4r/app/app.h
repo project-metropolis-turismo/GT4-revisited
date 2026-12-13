@@ -318,6 +318,7 @@ private:
     void apply_sound();
     void begin_gamma_frame();
     void draw_fps(bool own_page);
+    void draw_inputs(); // ([video] show_inputs: app_settings.cpp)
     void idle_cursor(Uint64 now);
     void mouse_event(const SDL_Event& e);
     void use_texture_packs();

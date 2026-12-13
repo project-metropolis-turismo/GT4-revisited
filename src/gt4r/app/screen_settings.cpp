@@ -269,6 +269,7 @@ private:
             if (hz > 0 && rate <= 0) r.enabled = false, r.value = all;
         }
         rows_.choice("Frame rate counter", {"Hidden", "Shown"}, v.show_fps, [set](size_t i) { set([&](auto& n) { n.show_fps = i == 1; }); });
+        rows_.choice("Input display", {"Hidden", "Shown"}, v.show_inputs, [set](size_t i) { set([&](auto& n) { n.show_inputs = i == 1; }); });
         rows_.slider("Gamma", v.gamma, gt3r::render::kGammaMin, gt3r::render::kGammaMax, gt3r::render::kGammaStep,
                      [](float g) {
                          char b[32];
