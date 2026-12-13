@@ -20,6 +20,8 @@
 //                                   ; the cycle that far in (seconds) as the page opens
 //   front_text_after = 0.75         ; optional: the line not before that many seconds after the page opens (default:
 //                                   ; once the page has brightened in)
+//   front_text_grey = 0.75          ; optional: the line's brightness, 0 .. 1 (default 1, white)
+//   front_text_shadow = 3, 3, 0.7   ; optional: a black copy of the line that many pixels right and down, that opaque
 //
 //   [home]                          ; optional: a home page, opened by Start on the front page (app/screen_mod_home.cpp)
 //   picture = front/home.png        ; its picture (640 x 480), darkened by `dim` (0 .. 1, default 0)
@@ -263,6 +265,8 @@ struct ModEventList {
     int front_text_y = 380;
     float front_text_on = 0, front_text_off = 0, front_text_lead = 0; // front_text_blink (on 0: the soft pulse)
     float front_text_after = -1;                                       // (-1: once the page is in)
+    float front_text_grey = 1;                                         // front_text_grey
+    float front_text_shadow_x = 0, front_text_shadow_y = 0, front_text_shadow_a = 0; // front_text_shadow (opacity 0: none)
     struct HomeItem {
         std::string label, opens, help_title, help;
     };

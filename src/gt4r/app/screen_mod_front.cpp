@@ -51,6 +51,7 @@ public:
                 text_ = l.front_text, text_y_ = float(l.front_text_y), font_path = l.front_font, home_ = l.home.has_value();
                 blink_on_ = l.front_text_on, blink_off_ = l.front_text_off, blink_lead_ = l.front_text_lead;
                 after_ = l.front_text_after < 0 ? kFadeIn : l.front_text_after;
+                grey_ = l.front_text_grey, shadow_x_ = l.front_text_shadow_x, shadow_y_ = l.front_text_shadow_y, shadow_a_ = l.front_text_shadow_a;
             }
         if (!picture_path_.empty()) picture_ = load_mod_png(app.renderer(), *vfs, picture_path_, SDL_SCALEMODE_LINEAR);
         if (!font_path.empty()) font_.load(app.renderer(), *vfs, font_path);
@@ -108,8 +109,14 @@ public:
             const float pulse = blink_on_ > 0 ? (std::fmod(clock_ + blink_lead_, blink_on_ + blink_off_) < blink_on_ ? 1.0f : 0.0f)
                                                : 0.6f + 0.4f * std::cos(clock_ * 2 * 3.14159265f / 1.5f);
             const float a = std::clamp(pulse * level, 0.0f, 1.0f);
-            if (font_.ok()) font_.draw(app_.renderer(), text_, x + (640 * scale - font_.width(text_, scale)) / 2, text_y_ * scale, scale, {1, 1, 1, a});
-            else ui.text(x + (640 * scale - ui.text_width(text_)) / 2, text_y_ * scale, text_, Color{255, 255, 255, u8(a * 255)});
+            if (font_.ok()) {
+                const float tx = x + (640 * scale - font_.width(text_, scale)) / 2, ty = text_y_ * scale;
+                if (shadow_a_ > 0) font_.draw(app_.renderer(), text_, tx + shadow_x_ * scale, ty + shadow_y_ * scale, scale, {0, 0, 0, shadow_a_ * a});
+                font_.draw(app_.renderer(), text_, tx, ty, scale, {grey_, grey_, grey_, a});
+            } else {
+                const u8 g = u8(grey_ * 255);
+                ui.text(x + (640 * scale - ui.text_width(text_)) / 2, text_y_ * scale, text_, Color{g, g, g, u8(a * 255)});
+            }
         }
     }
 
@@ -134,6 +141,7 @@ private:
     SDL_Texture* picture_ = nullptr;
     std::string text_;
     float text_y_ = 380;
+    float grey_ = 1, shadow_x_ = 0, shadow_y_ = 0, shadow_a_ = 0; // the line's brightness and its shadow
     PictureFont font_;
     float in_ = 0, out_ = 0, clock_ = 0, after_ = kFadeIn, blink_on_ = 0, blink_off_ = 0, blink_lead_ = 0;
     bool leaving_ = false, listed_ = false, home_ = false;

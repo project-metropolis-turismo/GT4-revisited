@@ -328,7 +328,7 @@ TEST(mod_events_front_page) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
         "[events]\ntitle = Street Racing\ntitle_menu = yes\nfront_picture = front/title.png\nfront_music = front/menu.wav\nmenu_music = front/list.wav\n"
-        "front_text = PRESS START BUTTON\nfront_font = front/font.ini\nfront_text_y = 378\nfront_text_blink = 1.33, 0.67, 0.25\nfront_text_after = 0.75\n"
+        "front_text = PRESS START BUTTON\nfront_font = front/font.ini\nfront_text_y = 378\nfront_text_blink = 1.33, 0.67, 0.25\nfront_text_after = 0.75\nfront_text_grey = 0.75\nfront_text_shadow = 3, 3, 0.7\n"
         "[event]\ncourse = msr_a\n",
         "events/front.ini", &warnings);
     CHECK(l && warnings.empty());
@@ -337,6 +337,8 @@ TEST(mod_events_front_page) {
     CHECK(l->front_text == "PRESS START BUTTON" && l->front_font == "front/font.ini" && l->front_text_y == 378);
     CHECK(l->front_text_on > 1.32f && l->front_text_on < 1.34f && l->front_text_off > 0.66f && l->front_text_off < 0.68f);
     CHECK(l->front_text_lead > 0.24f && l->front_text_lead < 0.26f && l->front_text_after > 0.74f && l->front_text_after < 0.76f);
+    CHECK(l->front_text_grey > 0.74f && l->front_text_grey < 0.76f && l->front_text_shadow_x == 3 && l->front_text_shadow_y == 3);
+    CHECK(l->front_text_shadow_a > 0.69f && l->front_text_shadow_a < 0.71f);
     const std::optional<db::ModEventList> h = db::parse_mod_events(
         "[home]\npicture = front/home.png\ndim = 0.65\nitem_scale = 0.7\nitem_y = 201\n"
         "item_color = 192, 192, 192\nitem_shadow = 2, 2, 0.85\ncursor_stretch = 2, 13, -3, 8\n"

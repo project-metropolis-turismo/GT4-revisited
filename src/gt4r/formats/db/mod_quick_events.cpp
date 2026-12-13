@@ -275,6 +275,16 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 const float f = std::strtof(v.c_str(), &end);
                 if (end == v.c_str() || f < 0 || f > 60) warn(n, "front_text_after = " + v + ": seconds");
                 else out.front_text_after = f;
+            } else if (key == "front_text_grey") {
+                char* end = nullptr;
+                const float f = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || f < 0 || f > 1) warn(n, "front_text_grey = " + v + ": 0 .. 1");
+                else out.front_text_grey = f;
+            } else if (key == "front_text_shadow") {
+                float x = 0, y = 0, a = 0;
+                if (std::sscanf(v.c_str(), "%f , %f , %f", &x, &y, &a) != 3 || std::fabs(x) > 64 || std::fabs(y) > 64 || a < 0 || a > 1)
+                    warn(n, "front_text_shadow = " + v + ": pixels right, pixels down, opacity (0 .. 1)");
+                else out.front_text_shadow_x = x, out.front_text_shadow_y = y, out.front_text_shadow_a = a;
             } else if (key == "front_text_y") {
                 const std::optional<int> y = number(v);
                 if (!y || *y < 0 || *y > 480) warn(n, "front_text_y = " + v + ": 0 .. 480");
