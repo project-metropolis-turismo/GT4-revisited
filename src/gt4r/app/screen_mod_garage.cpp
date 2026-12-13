@@ -26,6 +26,7 @@
 #include <SDL3/SDL_render.h>
 
 #include <algorithm>
+#include <map>
 #include <cmath>
 
 namespace gt4r {
@@ -65,6 +66,8 @@ public:
     }
     ~ModGarageScreen() override {
         if (picture_) SDL_DestroyTexture(picture_);
+        for (auto& [label, t] : badges_)
+            if (t) SDL_DestroyTexture(t);
     }
 
     bool follows_aspect() const override { return true; }
@@ -147,6 +150,15 @@ public:
             const float y = top + step * float(i) + float(g.label_dy) * px;
             const float lx = x0 + float(g.label_x) * px;
             if (c && c->label == drive_) ui.fill(left + 4 * px, top + step * float(i) + 6 * px, 3 * px, step - 10 * px, Color{192, 144, 0, u8(255 * level)});
+            // A car's badge (centred on its slot's height), else its name.
+            if (SDL_Texture* b = c ? badge(c->label) : nullptr) {
+                const float bh = float(g.badge_height) * px, by = top + step * float(i) + (step - bh) / 2;
+                const float grey = home_.item_color ? 1.0f : i == cursor_ ? 1.0f : 0.78f;
+                const SDL_FColor col = home_.item_color ? SDL_FColor{home_.item_color->r, home_.item_color->g, home_.item_color->b, level}
+                                                        : SDL_FColor{grey, grey, grey, level};
+                mod_menu::draw_picture_item(r, b, home_, lx, by, float(g.badge_width) * px, bh, px, col, i == cursor_, clock_);
+                continue;
+            }
             // (a car's name in the help text's font, which has every letter and figure; `empty` in the items')
             const PictureFont& font = c && help_font_.ok() ? help_font_ : items_font_;
             const float dy = c ? (items_font_.height() - help_font_.height()) * px / 2 : 0;
@@ -174,6 +186,11 @@ private:
         if (std::none_of(garage_.begin(), garage_.end(), [&](const PickedCar& c) { return c.label == drive_; }))
             drive_ = garage_.empty() ? std::string() : garage_.front().label;
     }
+    SDL_Texture* badge(const std::string& label) {
+        auto [it, fresh] = badges_.try_emplace(label, nullptr);
+        if (fresh && app_.vfs()) it->second = mod_menu::load_car_badge(app_.renderer(), *app_.vfs(), home_, label);
+        return it->second;
+    }
     const PickedCar* car_at(int i) const { return i >= 0 && i < slots_ && size_t(i) < garage_.size() ? &garage_[size_t(i)] : nullptr; }
     std::pair<std::string, std::string> help_of(int i) const {
         if (i == slots_) return {page_.help_back_title, page_.help_back};
@@ -192,6 +209,7 @@ private:
     std::vector<PickedCar> garage_;
     std::string drive_; // the label of the car the events are raced in
     SDL_Texture* picture_ = nullptr;
+    std::map<std::string, SDL_Texture*> badges_; // (by car label; nullptr: none)
     PictureFont items_font_, help_font_;
     int cursor_ = 0;
     float in_ = 0, clock_ = 0, help_since_ = 0, car_since_ = 0, refresh_ = 0.5f;

@@ -26,6 +26,9 @@
 //   item_font = front/font.ini      ; the items' picture font, drawn at item_scale (default the font's own)
 //   item_x = 330, item_y = 200      ; (each its own line) the first item's left and top; item_step between them
 //   help_font = front/help.ini      ; the help text's font, centred on help_x, from help_y, lines within help_width
+//   car_badges = front/badges       ; optional: a folder of cars' names as pictures, <car label>.png (white on clear):
+//                                   ; drawn for a car in the garage's slots and over an event's car; a car with none
+//                                   ; has its name written
 //   help_delay = 0.5, help_fade = 0.5 ; optional: a new help text (the cursor moved) shown after that many seconds, then
 //                                   ; brightened in over that many (default 0, 0: at once)
 //   help_shadow = 2, 2, 0.5         ; optional: a black copy of the help text that many pixels right and down, that opaque
@@ -55,6 +58,7 @@
 //   slots_title = GARAGE SLOTS      ; optional: the gold line over the panel
 //   slots_x = 350, slots_y = 147    ; (each its own line) the panel's left and top; slots_width wide, slot_step a slot
 //   label_x = 360, label_dy = 5     ; the slots' labels' left, and how far below their slot's top
+//   badge_width = 128, badge_height = 20 ; (each its own line) a car's badge in its slot (centred on it): that size
 //   empty = Empty                   ; an empty slot's label
 //   back = BACK, back_y = 357       ; (each its own line) the item under the slots, back to the home page
 //   car_x = 0, car_y = 110          ; (each its own line) the car's picture's place on the page: car_width x car_height
@@ -96,6 +100,8 @@
 //   goal_win =, goal_series =, goal_lap =, goal_average =, goal_time =, goal_points = ; the goal's words ({laps}, {time},
 //                                   ; {points}, {races} put in; default: ours)
 //   car_x =, car_y =, car_width =, car_height =, name_x =, name_y = ; (each its own line) the car's picture and its name
+//   badge_width =, badge_height =   ; the car's badge at name_x, name_y: that size (default 256 x 64); without one, its
+//                                   ; name without its maker and year, within car_width
 //   car_yaw =, car_distance =, car_eye =, car_fov = ; the car's camera, as [garage_page]'s
 //   logo_x =, logo_y =, text_x =, text_y =, text_width = ; the logo and the text, centred on their x
 //   items_x =, items_y =, item_step = ; the items
@@ -198,7 +204,7 @@ struct ModEventList {
         int w_lo = 0, w_hi = 0, h_lo = 0, h_hi = 0;
     };
     struct Home {
-        std::string picture, title, item_font, help_font;
+        std::string picture, title, item_font, help_font, car_badges;
         float dim = 0, item_scale = 0; // (item_scale 0: the font's own)
         std::optional<HomeLayer> item_color; // (none: white under the cursor, grey else)
         float shadow_x = 0, shadow_y = 0, shadow_a = 0, cursor_rate = 30;
@@ -212,7 +218,7 @@ struct ModEventList {
     std::optional<Home> home; // [home] and its [home_item]s
     struct GaragePage {
         std::string title = "Your Garage", slots_title = "GARAGE SLOTS", empty = "Empty", back = "BACK";
-        int slots_x = 350, slots_y = 147, slots_width = 240, slot_step = 30, label_x = 360, label_dy = 5, back_y = 357;
+        int slots_x = 350, slots_y = 147, slots_width = 240, slot_step = 30, label_x = 360, label_dy = 5, back_y = 357, badge_width = 128, badge_height = 20;
         int car_x = 0, car_y = 110, car_width = 340, car_height = 260;
         float car_yaw = 40, car_distance = 5.5f, car_eye = 1.2f, car_fov = 30, car_spin = 0;
         float car_swing = 1, car_swing_yaw = -25, car_swing_near = 0.8f;
@@ -246,7 +252,7 @@ struct ModEventList {
         std::string help_change_car, help_practice;
         // The goal's text by goal ({laps}, {time}, {points}, {races} put in); "": ours (app/screen_mod_chapters.cpp).
         std::string goal_win, goal_series, goal_lap, goal_average, goal_time, goal_points;
-        int car_x = 40, car_y = 200, car_width = 260, car_height = 160, name_x = 40, name_y = 150;
+        int car_x = 40, car_y = 200, car_width = 260, car_height = 160, name_x = 40, name_y = 150, badge_width = 256, badge_height = 64;
         int logo_x = 465, logo_y = 138, text_x = 450, text_y = 180, text_width = 300;
         int items_x = 322, items_y = 318, item_step = 25;
         float car_yaw = 40, car_distance = 5.5f, car_eye = 1.2f, car_fov = 30;

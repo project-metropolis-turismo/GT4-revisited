@@ -128,7 +128,8 @@ TEST(mod_events_garage_page) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
         "[garage]\nslots = 6\n[garage_page]\ntitle = Your Garage\nempty = Empty\nslots_y = 147\nslot_step = 30\ncar_yaw = 35\n"
-        "car_swing = 1.2\nhelp_car = Drive it.\nhelp_empty_title = Empty\ncar_fov = 500\nnowhere = 1\n[event]\ncourse = msr_a\n",
+        "car_swing = 1.2\nhelp_car = Drive it.\nhelp_empty_title = Empty\ncar_fov = 500\nnowhere = 1\nbadge_width = 120\n"
+        "[home]\npicture = front/home.png\ncar_badges = front/badges\n[home_item]\nlabel = Garage\nopens = garage\n[event]\ncourse = msr_a\n",
         "events/g.ini", &warnings);
     CHECK(l && l->garage_slots == 6 && l->garage_page);
     if (l && l->garage_page) {
@@ -136,7 +137,9 @@ TEST(mod_events_garage_page) {
         CHECK(g.title == "Your Garage" && g.empty == "Empty" && g.slots_y == 147 && g.slot_step == 30);
         CHECK(g.car_yaw == 35 && g.car_swing > 1.19f && g.help_car == "Drive it." && g.help_empty_title == "Empty");
         CHECK(g.car_fov == 30); // (500: out of range, the default kept)
+        CHECK(g.badge_width == 120 && g.badge_height == 20);
     }
+    CHECK(l && l->home && l->home->car_badges == "front/badges");
     CHECK(warnings.size() == 2); // car_fov, nowhere
 }
 
@@ -164,13 +167,14 @@ TEST(mod_events_event_page) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
         "[event_page]\ntitle = Event\ngo = RACE\nhelp_practice = Alone.\ngoal_lap = Under {time}.\ncar_x = 30\ncar_yaw = 25\n"
-        "items_y = 320\ncar_fov = 500\nnope = 1\n[event]\nid = e1\ncourse = msr_a\n",
+        "items_y = 320\ncar_fov = 500\nnope = 1\nbadge_height = 48\n[event]\nid = e1\ncourse = msr_a\n",
         "events/p.ini", &warnings);
     CHECK(l && l->event_page);
     if (l && l->event_page) {
         const db::ModEventList::EventPage& p = *l->event_page;
         CHECK(p.title == "Event" && p.go == "RACE" && p.practice == "PRACTICE" && p.help_practice == "Alone." && p.goal_lap == "Under {time}.");
         CHECK(p.car_x == 30 && p.car_yaw == 25 && p.items_y == 320 && p.car_fov == 30);
+        CHECK(p.badge_width == 256 && p.badge_height == 48);
     }
     CHECK(warnings.size() == 2); // car_fov, nope
 }

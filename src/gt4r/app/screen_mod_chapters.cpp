@@ -235,9 +235,15 @@ public:
             pose.yaw = page_.car_yaw, pose.distance = page_.car_distance, pose.eye = page_.car_eye, pose.fov = page_.car_fov, pose.opacity = level;
             const SDL_FRect at{X(page_.car_x), Y(page_.car_y), float(page_.car_width) * px, float(page_.car_height) * px};
             preview_.draw(r, car->label, car->paint, at, pose);
-            if (cars_ && name_font_.ok())
-                mod_menu::draw_item(r, name_font_, home_, cars_->name(car->label), X(page_.name_x), Y(page_.name_y), px, level, false, clock_, false,
-                                    float(page_.car_width) * px);
+            // Its badge over it, else its name as a badge would say it.
+            if (SDL_Texture* b = badge(car->label)) {
+                SDL_SetTextureColorModFloat(b, 1, 1, 1), SDL_SetTextureAlphaModFloat(b, level);
+                const SDL_FRect d{X(page_.name_x), Y(page_.name_y), float(page_.badge_width) * px, float(page_.badge_height) * px};
+                SDL_RenderTexture(r, b, nullptr, &d);
+            } else if (const CarCatalog::Car* c = cars_ ? cars_->find(car->label) : nullptr; c && name_font_.ok()) {
+                mod_menu::draw_item(r, name_font_, home_, mod_menu::short_car_name(c->name, c->maker), X(page_.name_x), Y(page_.name_y), px, level,
+                                    false, clock_, false, float(page_.car_width) * px);
+            }
         }
         // The kind's logo, centred.
         if (SDL_Texture* logo = [&]() -> SDL_Texture* { const db::ModEventList::Kind* k = kind_of(*e); return k ? picture(k->logo) : nullptr; }()) {
@@ -265,13 +271,23 @@ public:
             mod_menu::draw_item(r, items_font_, home_, labels[i], X(page_.items_x), Y(page_.items_y + i * page_.item_step), px, level, i == cursor_, clock_);
     }
 
+    ~ModEventScreen() override {
+        for (auto& [label, t] : badges_)
+            if (t) SDL_DestroyTexture(t);
+    }
+
 private:
+    SDL_Texture* badge(const std::string& label) {
+        auto [it, fresh] = badges_.try_emplace(label, nullptr);
+        if (fresh && app_.vfs()) it->second = mod_menu::load_car_badge(app_.renderer(), *app_.vfs(), home_, label);
+        return it->second;
+    }
     const db::ModEvent* event() const {
         if (chapter_ >= data_.chapters.size() || event_ >= data_.chapters[chapter_].events.size()) return nullptr;
         return &data_.chapters[chapter_].events[event_];
     }
 
-    static constexpr float kNameSize = 1.6f; // the car's name, to the help text
+    static constexpr float kNameSize = 2.0f; // the car's name (without a badge), to the help text
     db::ModEventList::EventPage page_;
     PictureFont name_font_;
     size_t chapter_ = 0, event_ = 0;
@@ -281,6 +297,7 @@ private:
     int cursor_ = 2;
     float car_since_ = 0;
     std::string shown_;
+    std::map<std::string, SDL_Texture*> badges_; // (by car label; nullptr: none)
 };
 
 class ModChapterScreen : public ModChapterBase {

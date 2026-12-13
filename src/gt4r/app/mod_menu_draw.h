@@ -8,13 +8,41 @@
 #include "gt4r/app/picture_font.h"
 #include "gt4r/app/app.h"
 #include "gt4r/formats/db/mod_events.h"
+#include "vfs/vfs.h"
 
 #include <SDL3/SDL_render.h>
 
 #include <algorithm>
+#include <cctype>
 #include <string>
 
 namespace gt4r::mod_menu {
+
+// A car's badge of the mod's files (home.car_badges/<label>.png); nullptr, not logged, for a car without one.
+inline SDL_Texture* load_car_badge(SDL_Renderer* r, gt3r::Vfs& vfs, const db::ModEventList::Home& home, const std::string& label) {
+    if (home.car_badges.empty() || label.empty()) return nullptr;
+    const std::string path = home.car_badges + "/" + label + ".png";
+    return vfs.exists(path) ? load_mod_png(r, vfs, path, SDL_SCALEMODE_LINEAR) : nullptr;
+}
+
+// A car's name without its maker in front, its year ('98) at the end and its notes in brackets: what a badge would say
+// ("Peugeot 206 RC '03" -> "206 RC").
+inline std::string short_car_name(std::string name, const std::string& maker) {
+    const auto lower = [](std::string t) {
+        for (char& c : t) c = char(std::tolower(static_cast<unsigned char>(c)));
+        return t;
+    };
+    if (!maker.empty() && name.size() > maker.size() && lower(name.substr(0, maker.size())) == lower(maker) && name[maker.size()] == ' ')
+        name.erase(0, maker.size() + 1);
+    for (size_t open; (open = name.find(" (")) != std::string::npos;) {
+        const size_t close = name.find(')', open);
+        if (close == std::string::npos) break;
+        name.erase(open, close + 1 - open);
+    }
+    if (const size_t q = name.rfind(" '"); q != std::string::npos && name.size() - q == 4 && std::isdigit(static_cast<unsigned char>(name[q + 2])))
+        name.erase(q);
+    return name.empty() ? std::string("?") : name;
+}
 
 // 0 .. 1, the same for the same tick and stream.
 inline float noise(u32 tick, u32 stream) {

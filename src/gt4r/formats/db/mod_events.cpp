@@ -271,6 +271,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             else if (key == "title") h.title = v;
             else if (key == "item_font") h.item_font = v;
             else if (key == "help_font") h.help_font = v;
+            else if (key == "car_badges") h.car_badges = v;
             else if (key == "dim") fraction(h.dim, 0, 1);
             else if (key == "item_scale") fraction(h.item_scale, 0.1f, 8);
             else if (key == "item_color") {
@@ -364,7 +365,8 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"slots_x", {&ModEventList::GaragePage::slots_x, {-640, 1280}}}, {"slots_y", {&ModEventList::GaragePage::slots_y, {-480, 960}}},
                 {"slots_width", {&ModEventList::GaragePage::slots_width, {10, 1280}}}, {"slot_step", {&ModEventList::GaragePage::slot_step, {4, 480}}},
                 {"label_x", {&ModEventList::GaragePage::label_x, {-640, 1280}}}, {"label_dy", {&ModEventList::GaragePage::label_dy, {-240, 240}}},
-                {"back_y", {&ModEventList::GaragePage::back_y, {-480, 960}}}, {"car_x", {&ModEventList::GaragePage::car_x, {-640, 1280}}},
+                {"back_y", {&ModEventList::GaragePage::back_y, {-480, 960}}}, {"badge_width", {&ModEventList::GaragePage::badge_width, {1, 640}}},
+                {"badge_height", {&ModEventList::GaragePage::badge_height, {1, 480}}}, {"car_x", {&ModEventList::GaragePage::car_x, {-640, 1280}}},
                 {"car_y", {&ModEventList::GaragePage::car_y, {-480, 960}}}, {"car_width", {&ModEventList::GaragePage::car_width, {10, 1280}}},
                 {"car_height", {&ModEventList::GaragePage::car_height, {10, 960}}}};
             static const std::map<std::string, std::pair<float ModEventList::GaragePage::*, std::array<float, 2>>> fractions{
@@ -429,7 +431,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"car_x", &P::car_x}, {"car_y", &P::car_y}, {"car_width", &P::car_width}, {"car_height", &P::car_height},
                 {"name_x", &P::name_x}, {"name_y", &P::name_y}, {"logo_x", &P::logo_x}, {"logo_y", &P::logo_y},
                 {"text_x", &P::text_x}, {"text_y", &P::text_y}, {"text_width", &P::text_width}, {"items_x", &P::items_x},
-                {"items_y", &P::items_y}, {"item_step", &P::item_step}};
+                {"items_y", &P::items_y}, {"item_step", &P::item_step}, {"badge_width", &P::badge_width}, {"badge_height", &P::badge_height}};
             static const std::map<std::string, std::pair<float P::*, std::array<float, 2>>> fractions{
                 {"car_yaw", {&P::car_yaw, {-360, 360}}}, {"car_distance", {&P::car_distance, {1, 50}}},
                 {"car_eye", {&P::car_eye, {-10, 20}}}, {"car_fov", {&P::car_fov, {5, 120}}}};
