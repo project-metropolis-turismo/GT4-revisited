@@ -460,14 +460,20 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 static const std::map<std::string, std::string ModEventList::ChaptersPage::*> texts{
                     {"title", &ModEventList::ChaptersPage::title}, {"mark", &ModEventList::ChaptersPage::mark},
                     {"help_title", &ModEventList::ChaptersPage::help_title}, {"help", &ModEventList::ChaptersPage::help},
-                    {"help_locked", &ModEventList::ChaptersPage::help_locked}};
+                    {"help_locked", &ModEventList::ChaptersPage::help_locked}, {"welcome", &ModEventList::ChaptersPage::welcome}};
                 static const std::map<std::string, int ModEventList::ChaptersPage::*> numbers{
                     {"x", &ModEventList::ChaptersPage::x}, {"y", &ModEventList::ChaptersPage::y}, {"step", &ModEventList::ChaptersPage::step},
                     {"rank_dx", &ModEventList::ChaptersPage::rank_dx}, {"rank_dy", &ModEventList::ChaptersPage::rank_dy},
-                    {"mark_x", &ModEventList::ChaptersPage::mark_x}, {"mark_y", &ModEventList::ChaptersPage::mark_y}};
+                    {"mark_x", &ModEventList::ChaptersPage::mark_x}, {"mark_y", &ModEventList::ChaptersPage::mark_y},
+                    {"welcome_y", &ModEventList::ChaptersPage::welcome_y}, {"welcome_step", &ModEventList::ChaptersPage::welcome_step}};
                 if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
                 else if (const auto i = numbers.find(key); i != numbers.end()) whole(g.*(i->second));
-                else warn(n, key + " is not read");
+                else if (key == "welcome_time") {
+                    char* end = nullptr;
+                    const float f = std::strtof(v.c_str(), &end);
+                    if (end == v.c_str() || f < 0 || f > 60) warn(n, key + " = " + v + ": seconds, 0 .. 60");
+                    else g.welcome_time = f;
+                } else warn(n, key + " is not read");
             } else {
                 ModEventList::ChapterPage& g = *out.chapter_page;
                 static const std::map<std::string, std::string ModEventList::ChapterPage::*> texts{

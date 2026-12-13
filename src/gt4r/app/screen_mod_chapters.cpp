@@ -92,7 +92,12 @@ protected:
         const db::ModEventChapter& ch = data_.chapters[c];
         return !ch.events.empty() && std::all_of(ch.events.begin(), ch.events.end(), [&](const db::ModEvent& e) { return won(e); });
     }
-    bool chapter_open(size_t c) const { return c == 0 || chapter_won(c - 1); }
+    // Open: every chapter before it won (an event won out of turn, from the quick race list, opens nothing).
+    bool chapter_open(size_t c) const {
+        for (size_t k = 0; k < c && k < data_.chapters.size(); ++k)
+            if (!chapter_won(k)) return false;
+        return true;
+    }
     static std::string label_of(const db::ModEventChapter& c) { return c.label.empty() ? c.name : c.label; }
     // The car the list's events are raced in: its garage page's driven car (config.ini [quickrace_mod_garage]
     // `<list>#drive`), else its garage's first; none without a garage.
@@ -402,11 +407,20 @@ public:
         for (size_t c = 0; c < data_.chapters.size(); ++c)
             if (chapter_open(c)) cursor_ = int(c);
         glide_ = float(cursor_) - 1.5f; // (the chapters come in from below)
+        if (!page_.welcome.empty() && help_font_.ok()) welcome_left_ = page_.welcome_time;
         LOG_INFO("Chapters page of %s: %zu chapters", list_.c_str(), data_.chapters.size());
     }
 
     void update(App& app, double dt) override {
         step(app, dt);
+        // The welcome first, alone (a button cuts it short, Triangle goes back); the chapters come in after it.
+        if (welcome_left_ > 0) {
+            if (app.menu().pressed(PadButton::Triangle)) return app.pop();
+            welcome_left_ -= float(dt);
+            if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) welcome_left_ = 0;
+            if (welcome_left_ <= 0) welcome_left_ = 0, glide_ = float(cursor_) - 1.5f, help_since_ = 0;
+            return;
+        }
         glide_ += (float(cursor_) - glide_) * std::min(1.0f, float(dt) * 9);
         const int n = int(data_.chapters.size());
         if (n == 0 || app.menu().pressed(PadButton::Triangle)) return app.pop();
@@ -425,6 +439,21 @@ public:
         float px = 1, x0 = 0, level = 0;
         backdrop(ui, px, x0, level);
         SDL_Renderer* r = app_.renderer();
+        if (welcome_left_ > 0) {
+            // Brightened in and out over kWelcomeFade each.
+            const float shown = page_.welcome_time - welcome_left_;
+            const float a = level * std::clamp(std::min(shown, welcome_left_) / kWelcomeFade, 0.0f, 1.0f);
+            float y = float(page_.welcome_y) * px;
+            for (std::string_view l : gt3r::split(page_.welcome, '|')) {
+                const std::string line(gt3r::trim(l));
+                const float lx = x0 + 320 * px - help_font_.width(line, px) / 2;
+                if (home_.help_shadow_a > 0)
+                    help_font_.draw(r, line, lx + home_.help_shadow_x * px, y + home_.help_shadow_y * px, px, {0, 0, 0, home_.help_shadow_a * a});
+                help_font_.draw(r, line, lx, y, px, {0.85f, 0.85f, 0.85f, a});
+                y += float(page_.welcome_step) * px;
+            }
+            return;
+        }
         mod_menu::draw_tab(ui, r, help_font_, page_.title, x0, px, level);
         // Each chapter at its place from the one under the cursor, as the list glides there.
         for (size_t c = 0; c < data_.chapters.size(); ++c) {
@@ -453,8 +482,10 @@ public:
     }
 
 private:
+    static constexpr float kWelcomeFade = 0.4f; // (seconds)
     db::ModEventList::ChaptersPage page_;
     SDL_Texture* mark_ = nullptr;
+    float welcome_left_ = 0; // (seconds; 0: the chapters shown)
     int cursor_ = 0;
     float glide_ = 0;
 };

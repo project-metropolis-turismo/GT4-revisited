@@ -147,14 +147,14 @@ TEST(mod_events_chapter_pages) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
         "[kind]\nid = Hotlap\nicon = front/kinds/hl.png\nlogo = front/kinds/hotlap.png\n"
-        "[chapters_page]\nmark = front/mark.png\ny = 300\nstep = 110\nhelp = Pick one.\n"
+        "[chapters_page]\nmark = front/mark.png\ny = 300\nstep = 110\nhelp = Pick one.\nwelcome = Hello | there\nwelcome_time = 1.5\n"
         "[chapter_page]\ndone_mark = front/tick.png\nicons_x = 70\nnote_open = A | B\nwide = 1\n"
         "[chapter]\nid = c1\nname = 1. Training\nrank = Training\nlabel = Chapter 1\n"
         "[event]\nid = e1\ncourse = msr_a\nkind = HOTLAP\nwhere = Some Street\n",
         "events/c.ini", &warnings);
     CHECK(l && l->kinds.size() == 1 && l->chapters_page && l->chapter_page && l->chapters.size() == 1);
     if (l && l->kinds.size() == 1) CHECK(l->kinds[0].id == "hotlap" && l->kinds[0].icon == "front/kinds/hl.png" && l->kinds[0].logo == "front/kinds/hotlap.png");
-    if (l && l->chapters_page) CHECK(l->chapters_page->mark == "front/mark.png" && l->chapters_page->y == 300 && l->chapters_page->step == 110 && l->chapters_page->help == "Pick one.");
+    if (l && l->chapters_page) CHECK(l->chapters_page->mark == "front/mark.png" && l->chapters_page->y == 300 && l->chapters_page->step == 110 && l->chapters_page->help == "Pick one." && l->chapters_page->welcome == "Hello | there" && l->chapters_page->welcome_time == 1.5f && l->chapters_page->welcome_y == 198);
     if (l && l->chapter_page) CHECK(l->chapter_page->done_mark == "front/tick.png" && l->chapter_page->icons_x == 70 && l->chapter_page->note_open == "A | B");
     if (l && l->chapters.size() == 1 && l->chapters[0].events.size() == 1) {
         CHECK(l->chapters[0].rank == "Training" && l->chapters[0].label == "Chapter 1");
