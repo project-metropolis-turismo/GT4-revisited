@@ -409,6 +409,10 @@ public:
     void clear_effects();
     // How far the cars given to `render` are from the last step (0) to this one (1): the sparks and leaves with them.
     void set_effects_blend(float t) { effects_blend_ = t; }
+    // Ours: a mod route over its city (its .ini's `city`): its own models (slot 17: the route's barriers, boards and start
+    // gantry) hidden, as for the scenic shots behind the menus and a mod event's flythrough; shown again for the race.
+    void set_route_models_shown(bool on) { route_models_shown_ = on; }
+    bool route_over_city() const { return route_over_city_; }
     // The race's sound stopped (a menu).
     void quiet();
     // The race's sound (null without sound): its events (the count, the finish, a pause).
@@ -734,6 +738,7 @@ private:
     void apply(race::LogOp op, race::ByteReader& p);
     void restart_world(); // (restart() without ending a playback)
     bool night_ = false, noted_ = false;
+    bool route_over_city_ = false, route_models_shown_ = true; // (set_route_models_shown)
     gt3r::render::DrawOptions::PostGrade grade_;
     std::optional<race::GlowFilter> glow_; // the course's glow filter (race/glow_filter.h)
     bool snapshot_ = false, keep_last_ = false;

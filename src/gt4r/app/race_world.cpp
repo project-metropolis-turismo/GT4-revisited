@@ -275,6 +275,10 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
     if (!course)
         if (std::optional<Bytes> file = course::read_course([&](const std::string& f) { return app.vfs()->read(f); }, setup.course)) course = std::make_shared<const Bytes>(std::move(*file));
     if (!course || !course::CourseFile::looks_like_course(*course)) throw FormatError("There is no course file crs/" + setup.course + ".");
+    if (const std::optional<Bytes> ini = app.vfs()->read("crs/" + setup.course + ".ini")) {
+        const std::string city = course::course_city(std::string_view(reinterpret_cast<const char*>(ini->data()), ini->size()));
+        route_over_city_ = !city.empty() && city != setup.course;
+    }
     if (setup.entries.empty()) throw FormatError("A race needs a car.");
     float reflection_c0 = -1, reflection_c1 = 0;
     {
@@ -2073,7 +2077,7 @@ RaceWorld::Scene RaceWorld::collect(std::span<const race::CarState> cars, const 
     }
     if (ghost_due) add_ghost(); // (nearer than every car)
     m.detail.finish(m.items);
-    if (!split) course_->add_after_items(m.items);
+    if (!split && (route_models_shown_ || !route_over_city_)) course_->add_after_items(m.items);
     // The sparks and the leaves: the one-player view and the photos, not a split screen's halves (0x33EAB8).
     if (!split && m.particles)
         m.particles->add_items(m.items, pose.view, effects_blend_, lens_.has_value(), env, race::engine_multiplies_picture() ? course_->color_scale() : 1.0f);

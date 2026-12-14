@@ -403,7 +403,8 @@ times the car's CPF (the log has each race's count: "Kudos skill ..., style ...,
 race's. An event with `kudos` opens once the player has won that many Kudos in its chapter; the count is shown at the chapters' pages' top left
 (`[home]` `kudos_mark`, `kudos_font`). A mod event's race begins with a flythrough of its course: three of the course's scenic shots picked at random, ten
 seconds each, under the event's `area` and the time there (its `utc`), coming in with a sideways wipe as the list's
-own pages do; Start pauses it (Continue, Quit Race), any other button starts the race, and in the chase view the camera
+own pages do, without the route's own barriers, boards and start gantry (a route over its city: its slot 17; the scenic shots behind
+any race's menus on such a course leave them out too); Start pauses it (Continue, Quit Race), any other button starts the race, and in the chase view the camera
 comes down to the car from high behind it; the race starts without the game's start jingle, its count at once (a hold of 6 s).
 Past the line the music plays on (no finish jingle): the camera lets the car go, gliding to a stop under the display, then
 after 5.3 s the course's cameras follow the car for 10 s; then (or at Cross) a fade to black and the run's replay under the
