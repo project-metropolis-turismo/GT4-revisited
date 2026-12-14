@@ -404,7 +404,10 @@ race's. An event with `kudos` opens once the player has won that many Kudos in i
 (`[home]` `kudos_mark`, `kudos_font`). A mod event's race begins with a flythrough of its course: three of the course's scenic shots picked at random, ten
 seconds each, under the event's `area` and the time there (its `utc`), coming in with a sideways wipe as the list's
 own pages do; Start pauses it (Continue, Quit Race), any other button starts the race, and in the chase view the camera
-comes down to the car from high behind it. A mod event's race ends a few seconds past the line (or at Cross) without the race's own result pages. After a race
+comes down to the car from high behind it; the race starts without the game's start jingle, its count at once (a hold of 6 s).
+Past the line the music plays on (no finish jingle): the camera lets the car go, gliding to a stop under the display, then
+after 5.3 s the course's cameras follow the car for 10 s; then (or at Cross) a fade to black and the run's replay under the
+same music, Start pausing it (Continue, Skip Replay), without the race's own result pages. After a race
 worth Kudos, its `[results_page]` counts the chapter's Kudos from before the race to after it: the event's last Kudos
 taken off, then the race's skill, style and penalty in turn, with the Kudos the chapter's next event still wants under
 them (Cross: all at once, then back to the chapter's page). During the race, `[kudos]` `pop_picture` shows large and

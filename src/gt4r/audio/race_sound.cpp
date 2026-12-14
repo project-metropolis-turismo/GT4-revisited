@@ -367,6 +367,15 @@ void RaceSound::set_free_run_duck(bool on) {
     duck();
 }
 
+void RaceSound::replay_under_music() {
+    replay_ = true, first_queued_ = false;
+    music_held_ = false;
+    started_ = true;
+    for (auto& c : cars_) c->stop(), c->restart_flames();
+    replay_step_ = 0;
+    replay_piece_step_ = SIZE_MAX; // (no piece of its own: the one playing goes on, the play list after it)
+}
+
 void RaceSound::replay() {
     replay_ = true, first_queued_ = false;
     music_held_ = false;
@@ -393,6 +402,7 @@ void RaceSound::replay() {
 }
 
 void RaceSound::finish() {
+    if (!jingle_) return; // (ours: the racing piece on)
     racing_ = false;
     if (music_.stop) music_.stop();
     play_stream(race_goal_group(kind_), 0, false);

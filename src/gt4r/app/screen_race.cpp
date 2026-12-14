@@ -176,7 +176,7 @@ struct Setup {
     bool reflection = true;
     bool rail = false;     // the stand-in simulation instead of the game's
     bool scripted = false; // from GT4R_RACE: no lists
-    bool start_jingle = true; // a standing start's jingle (a mod event's race: none, its flythrough before it)
+    bool start_jingle = true; // the start's and the finish's jingles (a mod event's race: none, its music on past the line)
     bool quick_count = false; // a mod event's race: a standing start's hold of 6 s (its way in, then the count from 5), not 8 or 10
     race::StartType start = race::StartType::Ten;
     int start_seconds = 0;
@@ -1042,6 +1042,7 @@ public:
         recording_ = !demo && recordable();
         bspec_start_ = watched ? world_->bspec_record(0) : std::nullopt;
         snapshot_ = false, dissolve_total_ = dissolve_left_ = 0; // (a cut of the menus' scene behind the page ends with it)
+        let_go_total_ = 0;
         if (before_tv_ && mount_ == kTvView) mount_ = *before_tv_; // (the results page's cameras, back to the player's view)
         before_tv_.reset();
         if (own_view_ && !watched) mount_ = *own_view_, own_view_.reset();
@@ -1073,7 +1074,7 @@ public:
         if (audio::RaceSound* sound = world_->sound()) {
             sound->forget_recording();
             // (built for its menus, the run is not begun yet: its page comes first)
-            sound->set_start_jingle(setup_.start_jingle);
+            sound->set_jingles(setup_.start_jingle);
             if (built_ || setup_.sequence.empty()) sound->begin_run(audio::race_music(setup_.sequence, setup_.race, last_race_), int(flow_.setup().start), demo && setup_.demo_run);
             license_sounded_ = false;
         }
@@ -1097,6 +1098,9 @@ public:
     // Ours: after a mod event's flythrough, the chase view's way in: from high and far behind the car down to its place over
     // `seconds` (the start's hold under it); the other views as they are.
     void begin_drop(float seconds) { drop_total_ = drop_left_ = std::max(1, int(seconds * 60)); }
+    // Ours: a mod event's finish: the camera lets the car go, gliding on from where it was and stopping over `seconds` as the car
+    // drives on (0: the car's view again).
+    void let_go(float seconds) { let_go_total_ = seconds, let_go_t_ = 0, let_go_set_ = false; }
 
     // Ours: a mod event's flythrough over the scene behind the menus (after stand()): the course's scenic shots `order`, each
     // `seconds`, from `start` seconds in. The shots the course has; whether they have all run.
@@ -1274,6 +1278,11 @@ public:
     // simple driver, each on its own side of the line.
     // `player`: the controller's answer (input/player_controls.h).
     void step(const input::RaceInput& player, bool auto_drive) {
+        if (let_go_total_ > 0 && let_go_set_) { // (the let-go camera slowing to a stop: its speed eased out to 0)
+            const float k = std::max(0.0f, 1 - let_go_t_ / let_go_total_), d = k * k * kStep;
+            let_go_eye_ = {let_go_eye_.x + let_go_vel_.x * d, let_go_eye_.y + let_go_vel_.y * d, let_go_eye_.z + let_go_vel_.z * d};
+            let_go_t_ += kStep;
+        }
         step_narration();
         if (menu_scene_ && preview_ && guide_ == 1) {
             const size_t shot = scenic_.shot();
@@ -2194,8 +2203,10 @@ public:
     void photo_next_step() {
         if (replaying_) extend_replay();
     }
-    void start_replay(bool page = false) {
+    // `under_music`: the music playing goes on under it (a mod event's replay after its finish).
+    void start_replay(bool page = false, bool under_music = false) {
         if (replaying_ && !page_replay_) return;
+        let_go_total_ = 0;
         // The run's race built again from its record and run a step ahead of the step shown (extend_replay).
         record_ = run_record();
         if (record_ && setup_.check_replay) check_replay(*record_);
@@ -2223,6 +2234,7 @@ public:
         prev_cars_.clear();
         if (audio::RaceSound* sound = world_->sound()) {
             if (page) world_->quiet();
+            else if (under_music) sound->replay_under_music();
             else sound->replay();
         }
         replay_at_ = 0, shown_past_.clear(); // (the replay's first picture: the run's first step)
@@ -3412,6 +3424,19 @@ public:
                 pose.view = render::look_at(eye, {car.x + me.up.x * 0.8f, car.y + me.up.y * 0.8f, car.z + me.up.z * 0.8f}, {0, 1, 0});
             }
         }
+        // (a mod event's finish: the view of the moment taken, then let go of the car)
+        if (let_go_total_ > 0 && !replaying_ && !menu_scene_ && f == 0 && view != kTvView) {
+            if (!let_go_set_) {
+                let_go_set_ = true, let_go_pose_ = pose;
+                let_go_eye_ = pose.eye, let_go_vel_ = {me.velocity.x, me.velocity.y, me.velocity.z};
+                const RVec at{me.position.x + me.forward.x * 20 + me.up.x * 0.5f, me.position.y + me.forward.y * 20 + me.up.y * 0.5f,
+                              me.position.z + me.forward.z * 20 + me.up.z * 0.5f};
+                let_go_dir_ = {at.x - pose.eye.x, at.y - pose.eye.y, at.z - pose.eye.z};
+            }
+            pose = let_go_pose_;
+            pose.eye = let_go_eye_, pose.on_board = pose.body_hidden = false;
+            pose.view = render::look_at(let_go_eye_, {let_go_eye_.x + let_go_dir_.x, let_go_eye_.y + let_go_dir_.y, let_go_eye_.z + let_go_dir_.z}, {0, 1, 0});
+        }
         if (setup_.eye) {
             const std::array<float, 9>& e = *setup_.eye;
             pose.eye = {e[0], e[1], e[2]};
@@ -3983,6 +4008,10 @@ private:
     race::ReplayScript scenic_script_;
     race::ScenicCamera scenic_;
     int drop_left_ = 0, drop_total_ = 0; // begin_drop: steps left, in all
+    float let_go_total_ = 0, let_go_t_ = 0; // let_go: its seconds, those run
+    bool let_go_set_ = false;               // its camera taken from the view of the moment
+    RVec let_go_eye_{}, let_go_dir_{}, let_go_vel_{};
+    race::ViewPose let_go_pose_;
     // A replay's states and pit stages (RaceWorld::pit_stage) about the step it shows; a film's frames whole.
     StepWindow<std::vector<race::CarState>> history_;
     StepWindow<std::vector<u8>> pit_history_;
@@ -4145,7 +4174,7 @@ public:
             on_result_ = chosen->on_result, on_player_step_ = chosen->on_player_step;
             setup_.start_jingle = !chosen->flythrough, setup_.quick_count = chosen->flythrough;
             fly_ = mod_event_ = chosen->flythrough, fly_caption_ = chosen->flythrough_caption, fly_utc_ = chosen->flythrough_utc;
-            mod_after_ = 0;
+            mod_after_ = 0, mod_fade_ = -1, mod_tv_ = mod_replay_ = mod_paused_ = false;
             fly_font_path_ = chosen->flythrough_font;
             style_shown_ = chosen->style_shown, pop_slide_ = chosen->pop_slide, pop_hit_ = chosen->pop_hit;
             if (pop_picture_) SDL_DestroyTexture(pop_picture_), pop_picture_ = nullptr;
@@ -4571,6 +4600,7 @@ public:
             return;
         }
         if (photo_) return update_photo(app, m, dt);
+        if (mod_end(app, m, dt)) return;
         // A replay's and a demonstration's keys; Select holds it still (SimplePause: Select again goes on), or opens the photo pause
         // in the Replay Theater and the photo drive (PhotoPause, RaceBasic::vf149 0x38B0E0 with the race's +0xE404).
         if (race_->viewing() && !paused_ && !results_shown()) {
@@ -4614,14 +4644,12 @@ public:
             if (m.pressed(PadButton::Start)) race_->stop_replay(), replay_quit_ = true;
             if (race_->replay_done()) return finish_run(app);
         } else if (results_shown() && mod_event_ && !spectator_ && !demo_ && !online_) {
-            // A mod event's run over (RaceStart::flythrough): the race goes on under the player's view a few seconds past
-            // the line, then its result and back to the menus that asked for it (their own results page), with no page here.
+            // A mod event's run over (RaceStart::flythrough): the camera lets the car go past the line under the display, then
+            // the course's cameras follow it a while; Cross, or their time, fades to black and the run's replay (mod_end).
+            if (mod_after_ == 0) race_->let_go(kModStopSeconds);
             mod_after_ += float(dt);
-            if (mod_after_ >= kModAfterSeconds || m.pressed(PadButton::Cross)) {
-                mod_after_ = 0;
-                report_result();
-                return leave_to_menus(app);
-            }
+            if (mod_after_ >= kModLetGoSeconds && !mod_tv_) mod_tv_ = true, race_->let_go(0), race_->tv_view();
+            if ((mod_after_ >= kModLetGoSeconds + kModTvSeconds || m.pressed(PadButton::Cross)) && mod_fade_ < 0) mod_fade_ = 0;
         } else if (results_shown()) {
             if (is_license(sequence_)) race_->license_sound(prize_level());
             // The results page (the game's results movie, else a plain page): leaving it ends the run.
@@ -4941,6 +4969,7 @@ public:
                 if (const race::RaceFlow& f = race_->flow(); !race_->viewing() && f.player_finished()) {
                     const float t = float(f.steps_since_player_finish()) / 60;
                     hud_state_.opacity = license_fading ? std::max(0.0f, 1 - t / 0.25f) : t < 1 ? 1.0f : std::max(0.0f, 1 - (t - 1) / 0.25f);
+                    if (mod_event_ && !license_fading) hud_state_.opacity = mod_tv_ ? 0.0f : 1.0f; // (ours: up while the camera lets the car go)
                 }
                 // The display's parts the options switch off; a replay's display as they say.
                 const menu::GameSettings::Display& d = settings_.display;
@@ -5103,6 +5132,7 @@ public:
             draw_song(app, ui, false);
         }
         if (!paused_ && replay_paused_ && free_photo_allowed()) draw_free_photo_hint(app, ui); // (a replay held still)
+        draw_mod_end(ui);
         // Frame times: the work of this frame, and the time from the last frame to this one.
         const Uint64 now = SDL_GetTicksNS();
         const double work = double(now - t0 + step_ns_) / 1e6;
@@ -6331,15 +6361,60 @@ private:
         for (size_t b = 0; b < gt3r::kPadButtonCount; ++b) pressed = pressed || m.pressed(PadButton(b));
         if (pressed || race_->flown()) end_flythrough();
     }
+    // Ours: a mod event's end after the course's cameras: a fade to black, a moment of black (the result given), then the run's
+    // replay under the music playing, Start pausing it (CONTINUE, SKIP REPLAY); its end, or skipped, back to the menus that asked
+    // for the race. True: nothing more this frame.
+    bool mod_end(App& app, const MenuInput& m, double dt) {
+        if (!mod_event_ || !race_) return false;
+        if (mod_fade_ >= 0) {
+            mod_fade_ += float(dt);
+            if (mod_fade_ < kModFade) return false; // (the race goes on under the fade)
+            if (!mod_replay_) {
+                mod_replay_ = true, mod_paused_ = false;
+                report_result();
+                race_->start_replay(false, true);
+                if (!race_->replaying()) return leave_to_menus(app), true;
+            }
+            if (mod_fade_ < kModFade + kModBlack) return true; // (held black)
+            if (mod_fade_ >= kModFade + kModBlack + kModFadeIn) mod_fade_ = -1;
+        }
+        if (!mod_replay_) return false;
+        if (mod_paused_) {
+            if (m.pressed(PadButton::Up) || m.pressed(PadButton::Down)) mod_item_ ^= 1;
+            if (m.pressed(PadButton::Start) || m.pressed(PadButton::Triangle) || (m.pressed(PadButton::Cross) && mod_item_ == 0))
+                mod_paused_ = false, race_->pause_sound(false);
+            else if (m.pressed(PadButton::Cross) && mod_item_ == 1) {
+                mod_paused_ = false, race_->pause_sound(false);
+                race_->stop_replay();
+                return leave_to_menus(app), true;
+            }
+            return true;
+        }
+        if (m.pressed(PadButton::Start) && race_->replaying()) {
+            mod_paused_ = true, mod_item_ = 0, race_->pause_sound(true);
+            return true;
+        }
+        if (race_->replay_done() || !race_->replaying()) return leave_to_menus(app), true;
+        return false;
+    }
+    // Its fade (out, then in) over everything, and its pause as the flythrough's.
+    void draw_mod_end(Ui& ui) const {
+        if (mod_fade_ >= 0) {
+            const float t = mod_fade_, k = t < kModFade ? t / kModFade : t < kModFade + kModBlack ? 1.0f : 1 - (t - kModFade - kModBlack) / kModFadeIn;
+            ui.fill(0, 0, ui.width(), Ui::kHeight, Color{0, 0, 0, u8(std::clamp(k, 0.0f, 1.0f) * 255)});
+        }
+        if (mod_paused_) draw_two_items(ui, "CONTINUE", "SKIP REPLAY", mod_item_);
+    }
     // The flythrough's pause: the picture dimmed, its two items centred, the one under the cursor bright.
-    void draw_fly_pause(Ui& ui) const {
+    void draw_fly_pause(Ui& ui) const { draw_two_items(ui, "CONTINUE", "QUIT RACE", fly_item_); }
+    void draw_two_items(Ui& ui, const char* a, const char* b, int at) const {
         ui.fill(0, 0, ui.width(), Ui::kHeight, Color{0, 0, 0, 140});
-        const char* items[] = {"CONTINUE", "QUIT RACE"};
+        const char* items[] = {a, b};
         float y = Ui::kHeight * 0.42f;
         for (int i = 0; i < 2; ++i) {
             const float x = (ui.width() - Ui::text_width(items[i], 2)) / 2;
             ui.text_big(x + 1, y + 1, items[i], 2, Color{0, 0, 0, 200});
-            ui.text_big(x, y, items[i], 2, i == fly_item_ ? Color{235, 235, 235, 255} : Color{140, 140, 146, 255});
+            ui.text_big(x, y, items[i], 2, i == at ? Color{235, 235, 235, 255} : Color{140, 140, 146, 255});
             y += Ui::kChar * 2 + 8;
         }
     }
@@ -7467,8 +7542,15 @@ private:
     bool fly_ = false, fly_on_ = false, fly_paused_ = false; // RaceStart::flythrough: asked for (until it starts), running, paused
     int fly_item_ = 0; // the pause's item under the cursor (0 Continue, 1 Quit Race)
     bool mod_event_ = false; // (a mod event's race: RaceStart::flythrough; its run over leaves for the menus' own page)
-    float mod_after_ = 0;    // (seconds since its result was up)
-    static constexpr float kModAfterSeconds = 4;
+    // A mod event's end (mod_end): seconds since the player's finish, the course's cameras on, the fade's seconds (< 0 none),
+    // the run's replay on, its pause and the item under its cursor.
+    float mod_after_ = 0, mod_fade_ = -1;
+    bool mod_tv_ = false, mod_replay_ = false, mod_paused_ = false;
+    int mod_item_ = 0;
+    // The camera's glide to a stop past the line, the display and that camera in all, the course's cameras, the fade to black,
+    // the black, the replay's way in.
+    static constexpr float kModStopSeconds = 3.5f, kModLetGoSeconds = 5.3f, kModTvSeconds = 10, kModFade = 0.4f, kModBlack = 1.0f,
+                           kModFadeIn = 0.4f;
     std::string fly_caption_, fly_font_path_;
     std::shared_ptr<const race::StyleCount> style_shown_; // RaceStart::style_shown and its pop-ups
     std::string pop_slide_, pop_hit_;
