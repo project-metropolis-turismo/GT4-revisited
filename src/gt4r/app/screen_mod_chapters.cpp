@@ -614,6 +614,7 @@ private:
 
 class ModChapterScreen : public ModChapterBase {
 public:
+    bool back_stop() const override { return true; } // (the results page comes back here)
     ModChapterScreen(App& app, std::string list, std::string music, size_t chapter) : ModChapterBase(app, std::move(list), std::move(music)), chapter_(chapter) {
         if (data_.chapter_page) page_ = *data_.chapter_page;
     }
@@ -852,7 +853,7 @@ public:
             step_ = steps_.size(), shown_ = after_;
             return beep("ok");
         }
-        if (go) return beep("ok"), app.pop();
+        if (go) return beep("ok"), app.pop_back(); // (back to the chapter's page)
         if (in_ < kFadeIn || done()) return;
         // The step under way: its figure counted at `rate` a second (faster for one over `most` seconds), then a pause.
         wait_ = std::max(0.0f, wait_ - float(dt));

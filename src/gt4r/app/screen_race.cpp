@@ -4137,7 +4137,8 @@ public:
             if (const char* e = SDL_getenv("GT4R_AUTODRIVE"); e && *e == '1') setup_.auto_drive = true;
             menus_ = chosen->menus, sequence_ = chosen->sequence, attract_ = chosen->attract;
             on_result_ = chosen->on_result, on_player_step_ = chosen->on_player_step;
-            fly_ = chosen->flythrough, fly_caption_ = chosen->flythrough_caption, fly_utc_ = chosen->flythrough_utc;
+            fly_ = mod_event_ = chosen->flythrough, fly_caption_ = chosen->flythrough_caption, fly_utc_ = chosen->flythrough_utc;
+            mod_after_ = 0;
             fly_font_path_ = chosen->flythrough_font;
             style_shown_ = chosen->style_shown, pop_slide_ = chosen->pop_slide, pop_hit_ = chosen->pop_hit;
             if (pop_picture_) SDL_DestroyTexture(pop_picture_), pop_picture_ = nullptr;
@@ -4605,6 +4606,15 @@ public:
             if (attract_ && menus_ && any_button_pressed(m)) menus_->game().menu_result = "terminate", race_->stop_replay();
             if (m.pressed(PadButton::Start)) race_->stop_replay(), replay_quit_ = true;
             if (race_->replay_done()) return finish_run(app);
+        } else if (results_shown() && mod_event_ && !spectator_ && !demo_ && !online_) {
+            // A mod event's run over (RaceStart::flythrough): the race goes on under the player's view a few seconds past
+            // the line, then its result and back to the menus that asked for it (their own results page), with no page here.
+            mod_after_ += float(dt);
+            if (mod_after_ >= kModAfterSeconds || m.pressed(PadButton::Cross)) {
+                mod_after_ = 0;
+                report_result();
+                return leave_to_menus(app);
+            }
         } else if (results_shown()) {
             if (is_license(sequence_)) race_->license_sound(prize_level());
             // The results page (the game's results movie, else a plain page): leaving it ends the run.
@@ -7449,6 +7459,9 @@ private:
     std::function<void(const race::CarState&, float)> on_player_step_; // RaceStart::on_player_step
     bool fly_ = false, fly_on_ = false, fly_paused_ = false; // RaceStart::flythrough: asked for (until it starts), running, paused
     int fly_item_ = 0; // the pause's item under the cursor (0 Continue, 1 Quit Race)
+    bool mod_event_ = false; // (a mod event's race: RaceStart::flythrough; its run over leaves for the menus' own page)
+    float mod_after_ = 0;    // (seconds since its result was up)
+    static constexpr float kModAfterSeconds = 4;
     std::string fly_caption_, fly_font_path_;
     std::shared_ptr<const race::StyleCount> style_shown_; // RaceStart::style_shown and its pop-ups
     std::string pop_slide_, pop_hit_;

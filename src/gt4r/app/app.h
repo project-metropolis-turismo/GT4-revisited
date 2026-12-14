@@ -99,6 +99,8 @@ public:
     virtual bool holds_dynamic_resolution() const { return false; }
     // Ours: the screen comes in with the sideways wipe (App::start_wipe) as it goes on top (a mod's own pages).
     virtual bool wipes_in() const { return false; }
+    // Ours: App::pop_back stops at this screen (a mod's chapter page: where its results page goes back to).
+    virtual bool back_stop() const { return false; }
 };
 
 class App {
@@ -247,6 +249,15 @@ public:
     // edge rightwards, the edge crossing the screen from its left in kWipeSeconds (app_settings.cpp).
     void start_wipe() { wipe_t_ = 0, wipe_on_ = true; }
     void pop() { ++pops_; }
+    // Ours: the screens over the nearest one with back_stop() popped (none: the top one alone).
+    void pop_back() {
+        for (size_t i = screens_.size(), n = 0; i-- > 0; ++n)
+            if (screens_[i]->back_stop()) {
+                pops_ += std::max(1, int(n));
+                return;
+            }
+        ++pops_;
+    }
     // A pop asked for this frame taken back (true when there was one): for a screen that runs
     // another inside it (the sweep).
     bool take_pop() { return pops_ > 0 ? (--pops_, true) : false; }

@@ -404,9 +404,10 @@ race's. An event with `kudos` opens once the player has won that many Kudos in i
 (`[home]` `kudos_mark`, `kudos_font`). A mod event's race begins with a flythrough of its course: three of the course's scenic shots picked at random, ten
 seconds each, under the event's `area` and the time there (its `utc`), coming in with a sideways wipe as the list's
 own pages do; Start pauses it (Continue, Quit Race), any other button starts the race, and in the chase view the camera
-comes down to the car from high behind it. After a race worth Kudos, its `[results_page]` counts the chapter's Kudos from before the race to after it: the
-event's last Kudos taken off, then the race's skill, style and penalty in turn, with the Kudos the chapter's next event
-still wants under them (Cross: all at once, then back). During the race, `[kudos]` `pop_picture` shows large and
+comes down to the car from high behind it. A mod event's race ends a few seconds past the line (or at Cross) without the race's own result pages. After a race
+worth Kudos, its `[results_page]` counts the chapter's Kudos from before the race to after it: the event's last Kudos
+taken off, then the race's skill, style and penalty in turn, with the Kudos the chapter's next event still wants under
+them (Cross: all at once, then back to the chapter's page). During the race, `[kudos]` `pop_picture` shows large and
 see-through in the middle as a slide climbs a level, `pop_slide`'s words over it (`pop_hit`'s alone as a hit counts).
 A home item with `opens = options`
 opens the list's `[options_page]`: whether the courses use their visibility lists or draw all their scenery (F7's
