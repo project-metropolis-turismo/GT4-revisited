@@ -177,7 +177,8 @@ struct Setup {
     bool rail = false;     // the stand-in simulation instead of the game's
     bool scripted = false; // from GT4R_RACE: no lists
     bool start_jingle = true; // the start's and the finish's jingles (a mod event's race: none, its music on past the line)
-    bool quick_count = false; // a mod event's race: a standing start's hold of 6 s (its way in, then the count from 5), not 8 or 10
+    bool quick_count = false; // a mod event's race: a standing start's hold of 6 s (its way in, then the count from 5), not 8 or 10;
+                              // its player's car driven on past the line
     race::StartType start = race::StartType::Ten;
     int start_seconds = 0;
     float start_speed = 0; // a rolling start's (metres per second)
@@ -1042,7 +1043,7 @@ public:
         recording_ = !demo && recordable();
         bspec_start_ = watched ? world_->bspec_record(0) : std::nullopt;
         snapshot_ = false, dissolve_total_ = dissolve_left_ = 0; // (a cut of the menus' scene behind the page ends with it)
-        let_go_total_ = 0;
+        let_go_total_ = 0, flying_ = false;
         if (before_tv_ && mount_ == kTvView) mount_ = *before_tv_; // (the results page's cameras, back to the player's view)
         before_tv_.reset();
         if (own_view_ && !watched) mount_ = *own_view_, own_view_.reset();
@@ -1104,7 +1105,8 @@ public:
 
     // Ours: a mod event's flythrough over the scene behind the menus (after stand()): the course's scenic shots `order`, each
     // `seconds`, from `start` seconds in. The shots the course has; whether they have all run.
-    void fly(std::vector<size_t> order, float seconds, float start) { scenic_.play(&scenic_script_, std::move(order), seconds, start); }
+    // (the cars not drawn in it: the shots are the area's, whatever route's grid they pass over)
+    void fly(std::vector<size_t> order, float seconds, float start) { scenic_.play(&scenic_script_, std::move(order), seconds, start), flying_ = true; }
     size_t scenic_shots() const { return scenic_script_.records.size(); }
     bool flown() const { return scenic_.played(); }
 
@@ -1363,7 +1365,7 @@ public:
             if (diving()) step_dive(history_[replay_at_]);
             else step_tv(history_[replay_at_][car], car);
             // The music ducked under the course's replay-script shots (the designer's cameras).
-            if (page_replay_) return;
+            if (page_replay_ || skipping_) return;
             if (audio::RaceSound* sound = world_->sound()) {
                 sound->set_replay_shot(tv_valid_ && !start_camera_.active());
                 // The start's count heard again from the replay's own (RaceSound::replay: a run started from a hold).
@@ -1500,7 +1502,8 @@ public:
         for (size_t i = 0; i < flow_.car_count(); ++i) world_->set_crossings(i, flow_.car(i).counter), world_->set_back_crossings(i, flow_.car(i).back), world_->set_rank(i, flow_.place(i));
         if (!ev.finished.empty()) board_.finished(flow_, ev.finished);
         for (const size_t i : ev.finished)
-            if (i != 0 || !is_license(setup_.sequence) || gt3_road_) world_->finish_car(i, i == 0 && is_license(setup_.sequence)); // (a test's player's: end_test)
+            if (i != 0 || !is_license(setup_.sequence) || gt3_road_) // (a test's player's: end_test; a mod event's player's car driven on, away from the camera)
+                world_->finish_car(i, i == 0 && is_license(setup_.sequence), i == 0 && setup_.quick_count ? 0 : 3);
         // Each car's distance from the line (crossings x lap + along) each step from the start: the gaps.
         if (flow_.steps_since_start() >= 0) {
             const std::span<const race::CarState> now = world_->cars();
@@ -2206,7 +2209,7 @@ public:
     // `under_music`: the music playing goes on under it (a mod event's replay after its finish).
     void start_replay(bool page = false, bool under_music = false) {
         if (replaying_ && !page_replay_) return;
-        let_go_total_ = 0;
+        let_go_total_ = 0, bare_replay_ = under_music;
         // The run's race built again from its record and run a step ahead of the step shown (extend_replay).
         record_ = run_record();
         if (record_ && setup_.check_replay) check_replay(*record_);
@@ -2252,6 +2255,12 @@ public:
         world_->clear_effects();
         begin_start_camera(true);
         heard_vel_.reset();
+        if (under_music) { // (its hold run through unseen and unheard up to 1 s before the start)
+            skipping_ = true;
+            for (int k = std::max(0, flow_.hold_total() - 60); k > 0 && replaying_ && !replay_done_; --k) step(input::RaceInput{}, true);
+            skipping_ = false;
+            keep_previous();
+        }
     }
     // A replay's lap and section lines (✔ the original's replay in Display: "T2 0'53.364" with "+ 0'05.058" under it), as the race's.
     void step_replay_lines(const race::RaceFlow::Events& ev) {
@@ -2726,7 +2735,7 @@ public:
         // over 0.5 s. The picture under it: black at first (✔ the original's replays: until about 2.1 s, there by 2.9; its
         // fader was not read).
         h.card_opacity = h.replay_cover = 0, h.replay_shown = h.mini_logo = 1;
-        if ((replaying_ || demo) && view_time_ < 20) {
+        if ((replaying_ || demo) && view_time_ < 20 && !bare_replay_) { // (ours: a mod event's replay without its card)
             const float t = view_time_;
             h.card_opacity = std::clamp(std::min(t - 0.1f, 6.1f - t), 0.0f, 1.0f);
             h.replay_cover = std::clamp((2.9f - t) / 0.8f, 0.0f, 1.0f);
@@ -2999,7 +3008,7 @@ public:
         // A cut's dissolve: the last picture frozen at the cut, over the new one as it fades.
         world_->set_dissolve(snapshot_, dissolve_total_ > 0 ? float(dissolve_left_) / float(dissolve_total_) : 0.0f, replaying_ || menu_scene_ || mount_ == kTvView || start_camera_.active() || dissolve_total_ > 0);
         snapshot_ = false;
-        world_->set_cars_hidden(menu_scene_ && guide_ == 1);
+        world_->set_cars_hidden(menu_scene_ && (guide_ == 1 || flying_));
         world_->set_route_models_shown(!menu_scene_); // (a mod route over its city: its barriers not in the scenic shots)
         // The passes of the views the player does not drive in (the race's play mode 1 .. 4).
         race::EffectView fx;
@@ -4009,6 +4018,8 @@ private:
     race::ReplayScript scenic_script_;
     race::ScenicCamera scenic_;
     int drop_left_ = 0, drop_total_ = 0; // begin_drop: steps left, in all
+    bool flying_ = false; // a mod event's flythrough (fly()) until the run begins
+    bool bare_replay_ = false, skipping_ = false; // a replay under the music (no opening card, from 1 s before the start); its hold run through unseen
     float let_go_total_ = 0, let_go_t_ = 0; // let_go: its seconds, those run
     bool let_go_set_ = false;               // its camera taken from the view of the moment
     RVec let_go_eye_{}, let_go_dir_{}, let_go_vel_{};
