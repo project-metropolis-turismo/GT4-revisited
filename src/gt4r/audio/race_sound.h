@@ -163,6 +163,8 @@ public:
     // master rising over 3 s as a replay's (replay()), the start as the run has it and the play list's next piece chosen at
     // once (its caption shows before the start; first_song()), played at the start.
     void begin_run(RaceMusic kind, int start, bool as_replay = false);
+    // Ours: whether a standing start plays its kind's start jingle (begin_run); a mod event's race starts without it.
+    void set_start_jingle(bool on) { jingle_ = on; }
     // Ours: the racing music's next song, or the one heard before this one (-1), while the racing music plays. After a
     // song before, the next ones are those heard again, in turn, then new ones from the list. On the pause the song
     // waits silent until the race goes on.
@@ -253,6 +255,7 @@ private:
     bool first_queued_ = false;  // its first piece chosen, not yet played (rolling() plays it)
     bool replay_levels() const { return replay_ || run_as_replay_; }
     bool intro_ = false; // the run began with its kind's start jingle (begin_run): its replay plays it again
+    bool jingle_ = true; // (set_start_jingle)
     bool designer_shot_ = false, free_run_duck_ = false;
     void duck();
     std::shared_ptr<RacePlaylist> playlist_;

@@ -268,7 +268,8 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
     }
     mirror_sky_ = build(ctx, course::kSlotMirrorSky, name + "/mirror_sky", false, false);
     if (road_.gtrw) line_ = build(ctx, course::kSlotCourseLine, name + "/line", false, false), line_in_mirror_ = true; // (Gran Turismo 4 does not draw the slot)
-    after_ = build(ctx, course::kSlotAfter, name + "/after", false, false);
+    // (its color animations played: a mod route over its city has its start gantry here, its display's palette animated)
+    after_ = build(ctx, course::kSlotAfter, name + "/after", false, false, nullptr, nullptr, true);
     // The cones and boards: their kinds' shapes, drawn where the road file puts them.
     try {
         ByteSpan road = file_.section(data_, course::kSlotRunway);

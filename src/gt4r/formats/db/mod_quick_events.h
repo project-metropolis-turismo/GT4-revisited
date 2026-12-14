@@ -371,7 +371,7 @@ struct ModEventList {
         std::string title = "Setup", allowed = "Allowed Time", par = "Par for Car", target = "Target Time", unit = "Secs", go = "RACE",
                     joker = "NO JOKER";
         std::string watch, vs, cpf_box, less, more, digits;
-        float par_per_cpf = 0.06f, step = 0.1f, digits_scale = 0, car_yaw = 40;
+        float par_per_cpf = 0.06f, step = 0.1f, digits_scale = 0, car_yaw = 40, watch_grey = 1; // (watch_grey: the watch's tint)
         int logo_x = 32, logo_y = 60, title_x = 134, title_y = 86, badge_x = 22, badge_y = 140, cpf_x = 153, cpf_y = 205;
         int vs_x = 290, vs_y = 200, car_x = 40, car_y = 215, car_width = 200, car_height = 140;
         int watch_x = 330, watch_y = 92, watch_width = 256, watch_height = 256, watch_cx = 482, allowed_y = 166, par_y = 224;

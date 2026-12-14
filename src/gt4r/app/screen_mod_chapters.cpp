@@ -470,7 +470,7 @@ public:
         if (SDL_Texture* vs = picture(page_.vs)) draw_picture(vs, X(page_.vs_x), Y(page_.vs_y), px, {0.9f, 0.9f, 0.9f, level});
         // The watch, the time allowed and the par in it.
         if (SDL_Texture* w = picture(page_.watch)) {
-            SDL_SetTextureColorModFloat(w, 1, 1, 1), SDL_SetTextureAlphaModFloat(w, level);
+            SDL_SetTextureColorModFloat(w, page_.watch_grey, page_.watch_grey, page_.watch_grey), SDL_SetTextureAlphaModFloat(w, level);
             const SDL_FRect d{X(page_.watch_x), Y(page_.watch_y), float(page_.watch_width) * px, float(page_.watch_height) * px};
             SDL_RenderTexture(r, w, nullptr, &d);
         }

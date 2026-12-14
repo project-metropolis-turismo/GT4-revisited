@@ -725,7 +725,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"go_y", &P::go_y}};
             static const std::map<std::string, std::pair<float P::*, std::array<float, 2>>> fractions{
                 {"par_per_cpf", {&P::par_per_cpf, {0, 1}}}, {"step", {&P::step, {0.01f, 60}}}, {"digits_scale", {&P::digits_scale, {0.05f, 20}}},
-                {"car_yaw", {&P::car_yaw, {-360, 360}}}};
+                {"car_yaw", {&P::car_yaw, {-360, 360}}}, {"watch_grey", {&P::watch_grey, {0, 1}}}};
             if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
             else if (const auto i = numbers.find(key); i != numbers.end()) {
                 const std::optional<int> k = number(v);

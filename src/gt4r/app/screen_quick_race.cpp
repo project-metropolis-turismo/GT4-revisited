@@ -297,6 +297,9 @@ public:
     }
 
     void render(App& app, Ui& ui) override {
+        // An event's race asked for by its page: nothing of this screen shows while the race loads or once it is over (black,
+        // as a loading), but its error or a series' standings.
+        if (direct_go_ != ModListGo::Page && error_.empty() && (pages_.empty() || pages_.back().kind != Page::Series)) return;
         Page& p = pages_.back();
         build(p);
         if (typing_ && keys_.is_open()) {

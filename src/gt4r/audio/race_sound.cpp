@@ -332,7 +332,7 @@ void RaceSound::begin_run(RaceMusic kind, int start, bool as_replay) {
     fade(1.0f, as_replay ? 3.0f : kFadeIn);
     // (with the music off nothing is chosen, as play_racing asks no next piece then)
     if (as_replay && racing_music(kind) && stream_level(true) > 0) first_song_ = next_racing(), first_queued_ = first_song_.valid();
-    intro_ = start == 1 || start == 2;
+    intro_ = jingle_ && (start == 1 || start == 2);
     if (intro_) intro();
     else if (start == -1) rolling();
 }

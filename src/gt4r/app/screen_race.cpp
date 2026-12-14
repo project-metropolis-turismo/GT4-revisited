@@ -176,6 +176,8 @@ struct Setup {
     bool reflection = true;
     bool rail = false;     // the stand-in simulation instead of the game's
     bool scripted = false; // from GT4R_RACE: no lists
+    bool start_jingle = true; // a standing start's jingle (a mod event's race: none, its flythrough before it)
+    bool quick_count = false; // a mod event's race: a standing start's hold of 6 s (its way in, then the count from 5), not 8 or 10
     race::StartType start = race::StartType::Ten;
     int start_seconds = 0;
     float start_speed = 0; // a rolling start's (metres per second)
@@ -977,6 +979,8 @@ public:
         race::FlowSetup fs;
         fs.start = setup_.skip > 0 ? race::StartType::None : setup_.start;
         fs.start_seconds = setup_.start_seconds;
+        if (setup_.quick_count && (fs.start == race::StartType::Ten || fs.start == race::StartType::Eight))
+            fs.start = race::StartType::Given, fs.start_seconds = 6;
         fs.laps = setup_.laps;
         fs.limit_ms = setup_.online || setup_.conductor != race::Conductor::Other ? 0 : race::row_time_limit_ms(setup_.event_row);
         if (setup_.limit_seconds > 0) fs.limit_ms = s64(setup_.limit_seconds) * 1000;
@@ -1069,6 +1073,7 @@ public:
         if (audio::RaceSound* sound = world_->sound()) {
             sound->forget_recording();
             // (built for its menus, the run is not begun yet: its page comes first)
+            sound->set_start_jingle(setup_.start_jingle);
             if (built_ || setup_.sequence.empty()) sound->begin_run(audio::race_music(setup_.sequence, setup_.race, last_race_), int(flow_.setup().start), demo && setup_.demo_run);
             license_sounded_ = false;
         }
@@ -3840,7 +3845,8 @@ public:
     // (RaceLicenseDisplay, the same vf29) has the same opening, its target times on their own faders (license_targets).
     // (❓ B-spec's is not read for it; Prologue's license display is its own.)
     bool standing_opening() const {
-        return flow_.hold_total() > 0 && !replaying_ && !demonstrating() && !menu_scene_ && !watched_ && !(gt3_road_ && is_license(setup_.sequence));
+        return flow_.hold_total() > 0 && !replaying_ && !demonstrating() && !menu_scene_ && !watched_ && !(gt3_road_ && is_license(setup_.sequence)) &&
+               !setup_.quick_count; // (a mod event's: its flythrough was its opening, the display up at once)
     }
     // A license test's target times on their own faders (RaceLicenseDisplay members 0x423C + 0x1C k, started by vf9 0x3BD150:
     // nothing for 0.5 s, then in over 0.5 s and held): up through a standing start's opening, and still up as the rest of the
@@ -4137,6 +4143,7 @@ public:
             if (const char* e = SDL_getenv("GT4R_AUTODRIVE"); e && *e == '1') setup_.auto_drive = true;
             menus_ = chosen->menus, sequence_ = chosen->sequence, attract_ = chosen->attract;
             on_result_ = chosen->on_result, on_player_step_ = chosen->on_player_step;
+            setup_.start_jingle = !chosen->flythrough, setup_.quick_count = chosen->flythrough;
             fly_ = mod_event_ = chosen->flythrough, fly_caption_ = chosen->flythrough_caption, fly_utc_ = chosen->flythrough_utc;
             mod_after_ = 0;
             fly_font_path_ = chosen->flythrough_font;
