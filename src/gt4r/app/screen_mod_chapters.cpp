@@ -123,7 +123,12 @@ protected:
         for (size_t c = 0; c < data_.chapters.size(); ++c) sum += chapter_kudos(c);
         return sum;
     }
-    bool event_open(size_t c, const db::ModEvent& e) const { return chapter_open(c) && chapter_kudos(c) + 1e-3f >= e.kudos; }
+    // (one needing no Kudos is open whatever the count, even below 0 after races lost; one raced stays open, so a count
+    // that fell back under its Kudos never shuts the player out of the events that can win them back)
+    bool event_open(size_t c, const db::ModEvent& e) const {
+        if (!chapter_open(c)) return false;
+        return e.kudos <= 0 || event_kudos(e) || app_.config().get(kEventsSection, list_ + "#" + e.id) || chapter_kudos(c) + 1e-3f >= e.kudos;
+    }
     // The Kudos count at the page's top left ([home] kudos_mark, kudos_font): the mark, the count after it, one decimal.
     void draw_kudos(float x0, float px, float level, std::optional<float> value = std::nullopt) {
         if (home_.kudos_mark.empty() && !kudos_font_.ok()) return;
@@ -901,7 +906,7 @@ public:
         // The chapter's next event not open yet: the Kudos it still wants.
         std::optional<float> next;
         for (const db::ModEvent& e : data_.chapters[chapter_].events)
-            if (e.kudos > shown_ + 0.0001f && (!next || e.kudos < *next)) next = e.kudos;
+            if (e.kudos > 0 && e.kudos > shown_ + 0.0001f && !event_kudos(e) && (!next || e.kudos < *next)) next = e.kudos; // (not open yet)
         if (next) row(page_.next, *next - shown_, page_.next_x, page_.next_y);
     }
 
