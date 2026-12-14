@@ -322,6 +322,38 @@ void App::draw_fps(bool own_page) {
     SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
 }
 
+// The sideways wipe (start_wipe): black right of an edge that crosses the window from its left in kWipeSeconds, a soft
+// band left of the edge (a seventh of a 4:3 picture's width) going from clear to black. (The game's own: the edge
+// crossing its 4:3 picture in about a third of a second, its band about 90 of its 640 pixels.)
+void App::draw_wipe() {
+    constexpr float kWipeSeconds = 0.33f;
+    if (!wipe_on_) return;
+    wipe_t_ += float(double(frame_time_ns()) / 1e9);
+    int lw = 0, lh = 0;
+    SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
+    SDL_GetRenderLogicalPresentation(renderer_, &lw, &lh, &mode);
+    SDL_SetRenderLogicalPresentation(renderer_, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+    int pw = 0, ph = 0;
+    SDL_GetCurrentRenderOutputSize(renderer_, &pw, &ph);
+    const float band = float(ph) * 4 / 3 / 7, w = float(pw);
+    const float edge = -band + (w + 2 * band) * std::clamp(wipe_t_ / kWipeSeconds, 0.0f, 1.0f);
+    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+    if (edge < w) {
+        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
+        const SDL_FRect rest{std::max(0.0f, edge), 0, w - std::max(0.0f, edge), float(ph)};
+        SDL_RenderFillRect(renderer_, &rest);
+        constexpr int kStrips = 24;
+        for (int i = 0; i < kStrips; ++i) {
+            const float x = edge - band + band * float(i) / kStrips;
+            SDL_SetRenderDrawColor(renderer_, 0, 0, 0, Uint8(std::lround(255.0f * float(i + 1) / (kStrips + 1))));
+            const SDL_FRect r{x, 0, band / kStrips + 0.5f, float(ph)};
+            SDL_RenderFillRect(renderer_, &r);
+        }
+    }
+    SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
+    if (wipe_t_ >= kWipeSeconds) wipe_on_ = false;
+}
+
 // The input display ([video] show_inputs): player 1's pad as the race and the menus read it (its buttons lit by how hard
 // they are pressed, its sticks' places) and the keyboard's keys held by name, in a dark box at the bottom left, over
 // everything: for videos of play.

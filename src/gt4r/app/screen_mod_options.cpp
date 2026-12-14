@@ -46,6 +46,7 @@ std::optional<db::ModEventList> read_list(App& app, const std::string& list) {
 
 class ModOptionsScreen : public Screen {
 public:
+    bool wipes_in() const override { return true; } // (the sideways wipe as the page comes up)
     ModOptionsScreen(App& app, std::string list, std::string music) : app_(app), list_(std::move(list)), music_(std::move(music)) {
         gt3r::Vfs* vfs = app.vfs();
         if (const std::optional<db::ModEventList> l = read_list(app, list_)) {

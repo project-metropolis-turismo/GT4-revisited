@@ -97,6 +97,8 @@ public:
     virtual bool back_is_start() const { return false; }
     // Dynamic resolution keeps its scale while this screen is on top (the menus).
     virtual bool holds_dynamic_resolution() const { return false; }
+    // Ours: the screen comes in with the sideways wipe (App::start_wipe) as it goes on top (a mod's own pages).
+    virtual bool wipes_in() const { return false; }
 };
 
 class App {
@@ -241,6 +243,9 @@ public:
     const std::string& config_path() const { return config_path_; }
 
     void push(std::unique_ptr<Screen> s) { pending_.push_back(std::move(s)); }
+    // Ours: the sideways wipe over the picture from now (a mod's pages and races, as the game it brings): black from a soft
+    // edge rightwards, the edge crossing the screen from its left in kWipeSeconds (app_settings.cpp).
+    void start_wipe() { wipe_t_ = 0, wipe_on_ = true; }
     void pop() { ++pops_; }
     // A pop asked for this frame taken back (true when there was one): for a screen that runs
     // another inside it (the sweep).
@@ -319,6 +324,7 @@ private:
     void begin_gamma_frame();
     void draw_fps(bool own_page);
     void draw_inputs(); // ([video] show_inputs: app_settings.cpp)
+    void draw_wipe(); // (start_wipe: app_settings.cpp)
     void idle_cursor(Uint64 now);
     void mouse_event(const SDL_Event& e);
     void use_texture_packs();
@@ -398,6 +404,8 @@ private:
     std::string data_dir_, config_path_;
     MenuInput menu_;
     std::vector<std::unique_ptr<Screen>> screens_, pending_;
+    bool wipe_on_ = false; // start_wipe
+    float wipe_t_ = 0;     // its seconds
     int pops_ = 0;
     bool quit_ = false;
     Uint64 last_ticks_ = 0;

@@ -39,6 +39,7 @@ constexpr const char* kGarageSection = "quickrace_mod_garage"; // (app/screen_qu
 
 class ModGarageScreen : public Screen {
 public:
+    bool wipes_in() const override { return true; } // (the sideways wipe as the page comes up)
     ModGarageScreen(App& app, std::string list, std::string music, bool pick)
         : app_(app), list_(std::move(list)), music_(std::move(music)), pick_(pick), cars_(CarCatalog::of(app)), preview_(app) {
         gt3r::Vfs* vfs = app.vfs();

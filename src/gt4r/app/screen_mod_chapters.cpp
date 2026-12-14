@@ -52,6 +52,7 @@ const SDL_FColor kGold{0.75f, 0.56f, 0.0f, 1};
 // What both pages share: the list, its home page's look, its pictures, its music, the fade in.
 class ModChapterBase : public Screen {
 public:
+    bool wipes_in() const override { return true; } // (the sideways wipe as the page comes up)
     ModChapterBase(App& app, std::string list, std::string music) : app_(app), list_(std::move(list)), music_(std::move(music)) {
         gt3r::Vfs* vfs = app.vfs();
         if (!vfs) return;

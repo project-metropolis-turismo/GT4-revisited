@@ -523,10 +523,12 @@ void App::request_disc(std::string path) {
 }
 
 void App::apply_screen_changes() {
+    const Screen* was = screens_.empty() ? nullptr : screens_.back().get();
     for (; pops_ > 0 && !screens_.empty(); --pops_) screens_.pop_back();
     pops_ = 0;
     for (auto& s : pending_) screens_.push_back(std::move(s));
     pending_.clear();
+    if (!screens_.empty() && screens_.back().get() != was && screens_.back()->wipes_in()) start_wipe();
 }
 
 // --keys: each name is a pad button held for two frames and let go for six ("select+start": both
@@ -815,6 +817,7 @@ SDL_AppResult App::iterate() {
     ui_->clear();
     back_button_ = {}; // (the page draws it again: page_header)
     if (!screens_.empty()) screens_.back()->render(*this, *ui_);
+    draw_wipe();
     updates().dialog_render(*ui_); // (centered on whatever width the screen below laid out)
     if (touch_ui_) {
         touch_.set_safe_area(safe_area_window());

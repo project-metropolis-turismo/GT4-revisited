@@ -4399,7 +4399,7 @@ public:
                     }
                 hud_->draw_map_on_screen(dst.x, dst.y, k, marks, opacity);
             };
-            if (fly_) start_flythrough(); // (a mod event's: the course's flythrough first, then the race)
+            if (fly_) start_flythrough(app); // (a mod event's: the course's flythrough first, then the race)
             else enter_quick(0, true, prologue_hud_ && is_license(sequence_)); // (Prologue's lesson: its guide film first)
         } else if (menus_) {
             leave_to_menus(app);
@@ -4885,8 +4885,9 @@ public:
                 hud_state_.replay_display = true;
                 prologue_hud_->draw(ui, hud_state_, e);
             }
-            if (fly_on_) { // (a mod event's flythrough: its caption, no page)
+            if (fly_on_) { // (a mod event's flythrough: its caption, no page; its pause over it)
                 draw_fly_caption(ui);
+                if (fly_paused_) draw_fly_pause(ui);
                 last_frame_ns_ = 0;
                 return;
             }
@@ -6258,8 +6259,9 @@ private:
 
     // Ours: a mod event's flythrough (RaceStart::flythrough): the scene behind the menus under the course's scenic shots, three
     // picked at random, with no page over them; any button, or the shots run, starts the race as the page's Start does.
-    void start_flythrough() {
+    void start_flythrough(App& app) {
         fly_ = false; // (once: the page as usual after the race)
+        app.start_wipe(); // (the picture comes in sideways, as from the loading)
         race_->stand();
         fill_quick_work(0);
         quick_ = true, option_ = false, spectator_ = false, paused_ = false;
@@ -6270,7 +6272,7 @@ private:
         if (order.size() > 3) order.resize(3);
         if (order.empty()) return end_flythrough();
         race_->fly(order, fly_seconds_, fly_start_);
-        fly_on_ = true;
+        fly_on_ = true, fly_paused_ = false, fly_item_ = 0;
         LOG_INFO("Drive: the flythrough, %zu of the course's %zu shots", order.size(), race_->scenic_shots());
     }
     void end_flythrough() {
@@ -6280,13 +6282,40 @@ private:
         start_run(false);
         if (race_) race_->begin_drop(1.5f); // (the chase view's way in; the others start in place)
     }
-    void update_flythrough(const MenuInput& m, double dt) {
+    // Start pauses it (the shots held, Continue and Quit Race over them); any other button, or the shots run, starts the race.
+    void update_flythrough(App& app, const MenuInput& m, double dt) {
+        if (fly_paused_) {
+            if (m.pressed(PadButton::Up) || m.pressed(PadButton::Down)) fly_item_ ^= 1;
+            if (m.pressed(PadButton::Start) || m.pressed(PadButton::Triangle) || (m.pressed(PadButton::Cross) && fly_item_ == 0)) fly_paused_ = false;
+            else if (m.pressed(PadButton::Cross) && fly_item_ == 1) {
+                fly_on_ = fly_paused_ = false;
+                menus_->game().during_quick_menu = false;
+                return leave_to_menus(app);
+            }
+            return;
+        }
+        if (m.pressed(PadButton::Start)) {
+            fly_paused_ = true, fly_item_ = 0;
+            return;
+        }
         clock_ += dt;
         for (int n = 0; clock_ >= kStep && n < 4; ++n) clock_ -= kStep, race_->step({}, true);
         clock_ = std::min(clock_, double(kStep));
         bool pressed = false;
         for (size_t b = 0; b < gt3r::kPadButtonCount; ++b) pressed = pressed || m.pressed(PadButton(b));
         if (pressed || race_->flown()) end_flythrough();
+    }
+    // The flythrough's pause: the picture dimmed, its two items centred, the one under the cursor bright.
+    void draw_fly_pause(Ui& ui) const {
+        ui.fill(0, 0, ui.width(), Ui::kHeight, Color{0, 0, 0, 140});
+        const char* items[] = {"CONTINUE", "QUIT RACE"};
+        float y = Ui::kHeight * 0.42f;
+        for (int i = 0; i < 2; ++i) {
+            const float x = (ui.width() - Ui::text_width(items[i], 2)) / 2;
+            ui.text_big(x + 1, y + 1, items[i], 2, Color{0, 0, 0, 200});
+            ui.text_big(x, y, items[i], 2, i == fly_item_ ? Color{235, 235, 235, 255} : Color{140, 140, 146, 255});
+            y += Ui::kChar * 2 + 8;
+        }
     }
     // The flythrough's caption at the bottom left: its lines, the last followed by the time at the place.
     void draw_fly_caption(Ui& ui) const {
@@ -6318,7 +6347,7 @@ private:
 
     void update_quick(App& app, const MenuInput& m, double dt) {
         try {
-            if (fly_on_) return update_flythrough(m, dt);
+            if (fly_on_) return update_flythrough(app, m, dt);
             // The Options (app/options_tiles.h): Screen and Settings ask, OK opens ours over the race.
             options_tiles_.tidy(*menus_);
             send_menu_keys(*menus_, m);
@@ -7356,7 +7385,8 @@ private:
     bool attract_ = false; // a recorded race the title's time-out plays (RaceStart::attract)
     std::function<void(const menu::RaceResult&)> on_result_; // RaceStart::on_result
     std::function<void(const race::CarState&, float)> on_player_step_; // RaceStart::on_player_step
-    bool fly_ = false, fly_on_ = false; // RaceStart::flythrough: asked for (until it starts), running
+    bool fly_ = false, fly_on_ = false, fly_paused_ = false; // RaceStart::flythrough: asked for (until it starts), running, paused
+    int fly_item_ = 0; // the pause's item under the cursor (0 Continue, 1 Quit Race)
     std::string fly_caption_;
     float fly_utc_ = 99, fly_seconds_ = 10, fly_start_ = 9;
     bool replay_paused_ = false; // a replay held still (Select)
