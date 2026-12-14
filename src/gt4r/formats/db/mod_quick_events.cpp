@@ -58,6 +58,46 @@ KudosParts event_kudos_parts(const ModEventList::Kudos& k, const ModEvent& e, co
     KudosParts out;
     if (!race.finished) return out.total = k.abandoned, out;
     if (!race.won) return out.total = k.lost, out;
+    const float step = k.step_from + float(e.step - 1) * (k.step_to - k.step_from) / float(std::max(1, k.steps));
+    const auto style_and_penalty = [&] {
+        out.style = tenth((float(race.slides) * k.per_slide + float(race.slide_points) * k.per_slide_point) * race.cpf * step);
+        const bool clean = race.penalty_points <= 0 && race.heavy_penalties <= 0;
+        const float penalty = clean ? (e.goal == ModEvent::Goal::Win || e.goal == ModEvent::Goal::Points ? k.clean_race : k.clean)
+                                    : float(race.penalty_points) * k.per_penalty + float(race.heavy_penalties) * k.per_heavy;
+        out.penalty = tenth(penalty * race.cpf * step);
+        out.total = tenth(out.skill + out.style + out.penalty);
+        return out;
+    };
+    // A race against other cars: its place, margin or points by the cars' match.
+    if (e.goal == ModEvent::Goal::Win || e.goal == ModEvent::Goal::Points) {
+        const float d = (race.opponents_cpf - race.cpf) / std::max(k.handicap, 0.001f);
+        const float g = race.opponents > 0 ? (1 + (d > 0 ? d * d : -d * d)) / 2 : 0.5f;
+        int laps = e.laps;
+        for (const ModEventRace& r : e.more) laps += r.laps;
+        const int races = 1 + int(e.more.size());
+        float sum = 0, kind = k.kind_base;
+        if (e.goal == ModEvent::Goal::Points) {
+            const float most = float(races * series_points(0)), goal = float(e.points);
+            const auto score = [&](float x) { return tenth(most > goal ? (x - goal) / (most - goal) * g : 0.0f); };
+            sum = tenth(k.per_points * score(float(race.points)) + k.per_points * score(goal));
+        } else if (race.opponents == 1 && races == 1) {
+            const float m = float(race.margin_tenths) / std::max(k.margin_scale, 0.001f);
+            sum = tenth(k.per_margin * (1 + (m > 0 ? std::sqrt(m) : -std::sqrt(-m))) * 2 * g);
+        } else {
+            const float n = float(std::max(1, race.opponents));
+            const auto score = [&](float place) { return tenth((n - place) / n * 2 * g); };
+            sum = tenth(k.per_place * score(float(race.place)) + k.per_place * score(0));
+        }
+        if (race.opponents == 1) {
+            const int x = std::clamp(laps * races, 1, std::max(1, k.duel_laps));
+            kind += k.duel_from + float(x - 1) * (k.duel_to - k.duel_from) / float(std::max(1, k.duel_laps - 1));
+        } else {
+            const int x = std::clamp(laps * std::max(1, race.opponents), 1, std::max(1, k.race_laps));
+            kind += k.race_from + float(x - 1) * (k.race_to - k.race_from) / float(std::max(1, k.race_laps - 1));
+        }
+        out.skill = tenth(sum * kind * step);
+        return style_and_penalty();
+    }
     const float allowed = float(race.allowed_ms), base = float(e.base_ms > 0 ? e.base_ms : race.allowed_ms);
     const float par = base - base * k.par_per_cpf * (race.cpf - 1);
     // A time's score: 0 at the time allowed, 1 at the par, up to 2 under it.
@@ -74,15 +114,8 @@ KudosParts event_kudos_parts(const ModEventList::Kudos& k, const ModEvent& e, co
         laps = std::clamp(laps * (1 + int(e.more.size())), 1, std::max(1, k.timed_laps));
         kind = k.kind_base + k.timed_from + float(laps - 1) * (k.timed_to - k.timed_from) / float(std::max(1, k.timed_laps - 1));
     }
-    const float step = k.step_from + float(e.step - 1) * (k.step_to - k.step_from) / float(std::max(1, k.steps));
     out.skill = tenth(sum * kind * step);
-    out.style = tenth((float(race.slides) * k.per_slide + float(race.slide_points) * k.per_slide_point) * race.cpf * step);
-    const bool clean = race.penalty_points <= 0 && race.heavy_penalties <= 0;
-    const float penalty = clean ? (e.goal == ModEvent::Goal::Win ? k.clean_race : k.clean)
-                                : float(race.penalty_points) * k.per_penalty + float(race.heavy_penalties) * k.per_heavy;
-    out.penalty = tenth(penalty * race.cpf * step);
-    out.total = tenth(out.skill + out.style + out.penalty);
-    return out;
+    return style_and_penalty();
 }
 
 float event_kudos(const ModEventList::Kudos& k, const ModEvent& e, const KudosRace& race) { return event_kudos_parts(k, e, race).total; }
@@ -137,7 +170,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
     out.file = file, out.title = stem(file);
 
     // The lines in order: [events], [chapter] and [event] start a block each; keys belong to the last one.
-    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, EventPage, IntroPage, SetupPage, OptionsPage, CarCpf, Kudos, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
+    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, EventPage, IntroPage, SetupPage, OptionsPage, ResultsPage, CarCpf, Kudos, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
     struct Pending {
         ModEvent e;
         int line = 0;
@@ -226,6 +259,9 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             } else if (name == "options_page") {
                 block = Block::OptionsPage;
                 if (!out.options_page) out.options_page.emplace();
+            } else if (name == "results_page") {
+                block = Block::ResultsPage;
+                if (!out.results_page) out.results_page.emplace();
             } else if (name == "car_cpf")
                 block = Block::CarCpf;
             else if (name == "kudos") {
@@ -738,6 +774,29 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             } else warn(n, key + " is not read");
             break;
         }
+        case Block::ResultsPage: {
+            ModEventList::ResultsPage& g = *out.results_page;
+            using P = ModEventList::ResultsPage;
+            static const std::map<std::string, std::string P::*> texts{
+                {"title", &P::title}, {"previous", &P::previous}, {"skill", &P::skill}, {"style", &P::style}, {"penalty", &P::penalty},
+                {"lost", &P::lost}, {"total", &P::total}, {"next", &P::next}};
+            static const std::map<std::string, int P::*> numbers{{"count_x", &P::count_x}, {"count_y", &P::count_y}, {"next_x", &P::next_x},
+                                                                 {"next_y", &P::next_y}, {"word_gap", &P::word_gap}};
+            static const std::map<std::string, float P::*> fractions{{"rate", &P::rate}, {"most", &P::most}, {"figure_scale", &P::figure_scale},
+                                                                     {"mark_scale", &P::mark_scale}};
+            if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
+            else if (const auto i = numbers.find(key); i != numbers.end()) {
+                const std::optional<int> k = number(v);
+                if (!k || *k < -1280 || *k > 1280) warn(n, key + " = " + v + ": a number of pixels");
+                else g.*(i->second) = *k;
+            } else if (const auto f = fractions.find(key); f != fractions.end()) {
+                char* end = nullptr;
+                const float x = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || x <= 0 || x > 1000) warn(n, key + " = " + v + ": a number above 0");
+                else g.*(f->second) = x;
+            } else warn(n, key + " is not read");
+            break;
+        }
         case Block::Kudos: {
             using K = ModEventList::Kudos;
             static const std::map<std::string, float K::*> fractions{
@@ -748,9 +807,12 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"per_slide_point", &K::per_slide_point}, {"per_penalty", &K::per_penalty}, {"per_heavy", &K::per_heavy},
                 {"clean", &K::clean}, {"clean_race", &K::clean_race}, {"slide_speed", &K::slide_speed}, {"full_speed", &K::full_speed},
                 {"slide_angle", &K::slide_angle}, {"slide_rate", &K::slide_rate}, {"wall_hit", &K::wall_hit}, {"hard_wall", &K::hard_wall},
-                {"car_hit", &K::car_hit}, {"hit_gap", &K::hit_gap}};
+                {"car_hit", &K::car_hit}, {"hit_gap", &K::hit_gap}, {"handicap", &K::handicap}, {"per_place", &K::per_place},
+                {"per_points", &K::per_points}, {"per_margin", &K::per_margin}, {"margin_scale", &K::margin_scale},
+                {"duel_from", &K::duel_from}, {"duel_to", &K::duel_to}, {"race_from", &K::race_from}, {"race_to", &K::race_to}};
             static const std::map<std::string, int K::*> wholes{{"timed_laps", &K::timed_laps}, {"steps", &K::steps}, {"wall_points", &K::wall_points},
-                                                                {"hard_points", &K::hard_points}, {"car_points", &K::car_points}};
+                                                                {"hard_points", &K::hard_points}, {"car_points", &K::car_points},
+                                                                {"duel_laps", &K::duel_laps}, {"race_laps", &K::race_laps}};
             if (const auto f = fractions.find(key); f != fractions.end()) {
                 char* end = nullptr;
                 const float x = std::strtof(v.c_str(), &end);
@@ -760,7 +822,10 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 const std::optional<int> k = number(v);
                 if (!k || *k < 1 || *k > 1000) warn(n, key + " = " + v + ": 1 .. 1000");
                 else (*out.kudos).*(w->second) = *k;
-            } else if (key == "slide_levels") {
+            } else if (key == "pop_picture") out.kudos->pop_picture = v;
+            else if (key == "pop_slide") out.kudos->pop_slide = v;
+            else if (key == "pop_hit") out.kudos->pop_hit = v;
+            else if (key == "slide_levels") {
                 std::vector<float> levels;
                 bool ok = true;
                 for (std::string_view part : gt3r::split(v, ',')) {

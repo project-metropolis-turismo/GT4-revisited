@@ -125,7 +125,7 @@ protected:
     }
     bool event_open(size_t c, const db::ModEvent& e) const { return chapter_open(c) && chapter_kudos(c) + 1e-3f >= e.kudos; }
     // The Kudos count at the page's top left ([home] kudos_mark, kudos_font): the mark, the count after it, one decimal.
-    void draw_kudos(float x0, float px, float level) {
+    void draw_kudos(float x0, float px, float level, std::optional<float> value = std::nullopt) {
         if (home_.kudos_mark.empty() && !kudos_font_.ok()) return;
         float x = x0 + float(home_.kudos_x) * px, mh = 0;
         if (SDL_Texture* m = picture(home_.kudos_mark)) {
@@ -136,7 +136,7 @@ protected:
         }
         if (!kudos_font_.ok()) return;
         char b[32];
-        std::snprintf(b, sizeof b, "%.1f", kudos());
+        std::snprintf(b, sizeof b, "%.1f", double(value ? *value : kudos()));
         // (its foot on the mark's lower third)
         const float y = float(home_.kudos_y) * px + (mh > 0 ? mh * 0.72f - kudos_font_.height() * px : 0);
         kudos_font_.draw(app_.renderer(), b, x, y, px, {0.78f, 0.78f, 0.78f, level});
@@ -819,6 +819,105 @@ private:
 std::unique_ptr<Screen> make_mod_chapters_screen(App& app, const std::string& list, const std::string& music) {
     return std::make_unique<ModChaptersScreen>(app, list, music);
 }
+// The results page ([results_page]) after an event's race worth Kudos: the chapter's count at the top left going from
+// before the race to after it in steps (the event's last Kudos off, then the race's skill, style and penalty, or its lost
+// figure), each step's word and figure in the middle, the Kudos still wanted for the chapter's next event not open under
+// them. Cross or Start: all counted at once, then back.
+class ModResultsScreen : public ModChapterBase {
+public:
+    ModResultsScreen(App& app, std::string list, std::string music, const std::string& event_id) : ModChapterBase(app, std::move(list), std::move(music)) {
+        if (data_.results_page) page_ = *data_.results_page;
+        for (size_t c = 0; c < data_.chapters.size(); ++c)
+            for (const db::ModEvent& e : data_.chapters[c].events)
+                if (e.id == event_id) chapter_ = c, event_ = &e;
+        if (!event_) return;
+        // Its kept parts: skill, style, penalty, total, the event's Kudos before ("-": none).
+        const std::string kept = app.config().get(kEventsSection, list_ + "#kudos_parts:" + event_id).value_or("");
+        std::vector<std::string> f;
+        for (std::string_view x : gt3r::split(kept, ',')) f.emplace_back(gt3r::trim(x));
+        const auto num = [&](size_t i) { return i < f.size() ? std::strtof(f[i].c_str(), nullptr) : 0.0f; };
+        const float skill = num(0), style = num(1), penalty = num(2), total = num(3);
+        const float previous = f.size() > 4 && f[4] != "-" ? num(4) : 0.0f;
+        after_ = chapter_kudos(chapter_), before_ = after_ - total + previous;
+        if (previous != 0) steps_.push_back({page_.previous, -previous});
+        if (skill == 0 && style == 0 && penalty == 0) steps_.push_back({page_.lost, total}); // (lost or not finished)
+        else steps_.push_back({page_.skill, skill}), steps_.push_back({page_.style, style}), steps_.push_back({page_.penalty, penalty});
+        shown_ = before_;
+    }
+
+    void update(App& app, double dt) override {
+        step(app, dt);
+        const bool go = app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start) || app.menu().pressed(PadButton::Triangle);
+        if (go && !done()) {
+            step_ = steps_.size(), shown_ = after_;
+            return beep("ok");
+        }
+        if (go) return beep("ok"), app.pop();
+        if (in_ < kFadeIn || done()) return;
+        // The step under way: its figure counted at `rate` a second (faster for one over `most` seconds), then a pause.
+        wait_ = std::max(0.0f, wait_ - float(dt));
+        if (wait_ > 0) return;
+        const float want = steps_[step_].second, rate = std::max(page_.rate, std::fabs(want) / std::max(page_.most, 0.1f));
+        const float left = want - counted_, d = std::min(std::fabs(left), rate * float(dt));
+        counted_ += left > 0 ? d : -d;
+        if (std::fabs(want - counted_) < 0.0001f) {
+            counted_ = 0, ++step_, wait_ = 1.0f;
+            base_ += want;
+            if (done()) shown_ = after_;
+        }
+        if (!done()) shown_ = before_ + base_ + counted_;
+    }
+
+    void render(App&, Ui& ui) override {
+        float px = 1, x0 = 0, level = 0;
+        backdrop(ui, px, x0, level);
+        mod_menu::draw_tab(ui, app_.renderer(), help_font_, page_.title, x0, px, level, clock_);
+        draw_kudos(x0, px, level, shown_);
+        if (!event_) return;
+        // A row: its word right-aligned before the mark, the figure after it.
+        SDL_Texture* mark = picture(home_.kudos_mark);
+        const auto row = [&](const std::string& word, float value, int mx, int my) {
+            float mw = 0, mh = 0;
+            if (mark) SDL_GetTextureSize(mark, &mw, &mh);
+            const float x = x0 + float(mx) * px, y = float(my) * px, k = page_.mark_scale;
+            if (mark) draw_picture(mark, x, y, px, {1, 1, 1, level}, k);
+            const float foot = y + mh * k * px * 0.72f;
+            if (items_font_.ok() && !word.empty()) {
+                const float wx = x - float(page_.word_gap) * px - items_font_.width(word, px);
+                const float wy = foot - items_font_.height() * px;
+                items_font_.draw(app_.renderer(), word, wx + 2 * px, wy + 2 * px, px, {0, 0, 0, 0.7f * level});
+                items_font_.draw(app_.renderer(), word, wx, wy, px, {0.9f, 0.9f, 0.9f, level});
+            }
+            if (kudos_font_.ok()) {
+                char b[32];
+                std::snprintf(b, sizeof b, "%.1f", double(value));
+                const float fs = px * page_.figure_scale, fy = foot - kudos_font_.height() * fs;
+                kudos_font_.draw(app_.renderer(), b, x + mw * k * 0.92f * px, fy, fs, {0.85f, 0.85f, 0.85f, level});
+            }
+        };
+        if (done()) row(page_.total, shown_, page_.count_x, page_.count_y);
+        else row(steps_[step_].first, before_ + base_ + counted_, page_.count_x, page_.count_y);
+        // The chapter's next event not open yet: the Kudos it still wants.
+        std::optional<float> next;
+        for (const db::ModEvent& e : data_.chapters[chapter_].events)
+            if (e.kudos > shown_ + 0.0001f && (!next || e.kudos < *next)) next = e.kudos;
+        if (next) row(page_.next, *next - shown_, page_.next_x, page_.next_y);
+    }
+
+private:
+    bool done() const { return step_ >= steps_.size(); }
+
+    db::ModEventList::ResultsPage page_;
+    size_t chapter_ = 0, step_ = 0;
+    const db::ModEvent* event_ = nullptr;
+    std::vector<std::pair<std::string, float>> steps_; // (each step's word and figure)
+    float before_ = 0, after_ = 0, shown_ = 0, base_ = 0, counted_ = 0, wait_ = 0.6f;
+};
+
+std::unique_ptr<Screen> make_mod_results_screen(App& app, const std::string& list, const std::string& music, const std::string& event_id) {
+    return std::make_unique<ModResultsScreen>(app, list, music, event_id);
+}
+
 std::unique_ptr<Screen> make_mod_chapter_screen(App& app, const std::string& list, const std::string& music, size_t chapter) {
     return std::make_unique<ModChapterScreen>(app, list, music, chapter);
 }

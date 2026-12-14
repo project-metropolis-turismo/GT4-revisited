@@ -251,7 +251,11 @@ public:
                 start(app);
                 return;
             }
-            if (error_.empty() && (pages_.empty() || pages_.back().kind != Page::Series)) return app.pop();
+            if (error_.empty() && (pages_.empty() || pages_.back().kind != Page::Series)) {
+                app.pop();
+                if (!result_event_.empty()) app.push(make_mod_results_screen(app, result_list_, music_, result_event_));
+                return;
+            }
         }
         if (!error_.empty() && app.menu().pressed(PadButton::Cross)) error_.clear();
         if (script_start_) {
@@ -519,7 +523,7 @@ private:
         for (const std::string& w : warnings) LOG_WARN("Mod events: %s", w.c_str());
         for (const db::ModEventList& l : lists) {
             const int li = int(mod_lists_.size());
-            mod_lists_.push_back({l.file, l.title, l.garage_slots, l.cars, l.chapters, l.kudos, l.car_cpf});
+            mod_lists_.push_back({l.file, l.title, l.garage_slots, l.cars, l.chapters, l.kudos, l.car_cpf, l.home ? l.home->help_font : std::string()});
             const std::string group = "Mods' events: " + l.title;
             Category garage{"Garage", group, {}};
             for (size_t k = 0; k < l.cars.size(); ++k) {
@@ -1054,7 +1058,8 @@ private:
 
     // A race of the custom race's kind: `custom`'s course, laps, cars and the player's place; `on_result` given each run's result.
     void start_grid(App& app, CustomRace custom, std::function<void(const menu::RaceResult&)> on_result, s64 time_limit_ms = 0,
-                    std::function<void(const race::CarState&, float)> on_step = {}, const db::ModEvent* fly = nullptr) {
+                    std::function<void(const race::CarState&, float)> on_step = {}, const db::ModEvent* fly = nullptr,
+                    std::shared_ptr<const race::StyleCount> style = nullptr) {
         if (custom.course.empty() || !cars_->find(custom.car.label)) return;
         app.course_ahead().want(app.vfs(), app.gpu(), custom.course);
         try {
@@ -1096,6 +1101,14 @@ private:
             s.alone = n == 0;
             if (fly) { // (a mod event: its course's flythrough first, under its place and the time there)
                 s.flythrough = true, s.flythrough_utc = fly->utc;
+                for (const ModList& l : mod_lists_)
+                    for (const db::ModEventChapter& c : l.chapters)
+                        for (const db::ModEvent& ev : c.events)
+                            if (&ev == fly || ev.id == fly->id) {
+                                s.flythrough_font = l.help_font;
+                                if (l.kudos && style) s.pop_picture = l.kudos->pop_picture, s.pop_slide = l.kudos->pop_slide, s.pop_hit = l.kudos->pop_hit;
+                            }
+                s.style_shown = std::move(style);
                 s.flythrough_caption = !fly->area.empty() ? fly->area : !fly->where.empty() ? fly->where : fly->name;
             }
             LOG_INFO("Quick race: custom race at %s, %d laps, %s and %d opponents, the player %d", q.course.c_str(), q.laps, q.car.c_str(), n, s.grid_slots[0] + 1);
@@ -1337,6 +1350,10 @@ private:
             sr.points.assign(grid.opponents.size() + 1, 0);
             sr.names.push_back("You (" + cars_->name(grid.car.label) + ")");
             for (const PickedCar& o : grid.opponents) sr.names.push_back(cars_->name(o.label));
+            if (const ModList& list = mod_lists_[size_t(e.list)]; list.kudos) {
+                sr.kudos = kudos_race(list, m, e, grid);
+                sr.style = std::make_shared<race::StyleCount>(style_rules(*list.kudos));
+            }
             series_ = std::move(sr);
             if (pages_.back().kind != Page::Series) pages_.push_back({Page::Series});
             return run_series_race(app);
@@ -1349,25 +1366,12 @@ private:
         // Its Kudos ([kudos]; a time goal's): its own time allowed, the target (the goal's time here), the car's CPF.
         const ModList& list = mod_lists_[size_t(e.list)];
         std::optional<db::KudosRace> kudos;
-        if (list.kudos && (m.goal == db::ModEvent::Goal::Lap || m.goal == db::ModEvent::Goal::Average || m.goal == db::ModEvent::Goal::Time)) {
-            db::KudosRace k;
-            const auto own = allowed_ms_.find(e.mod);
-            k.allowed_ms = own != allowed_ms_.end() ? own->second : m.time_ms, k.target_ms = m.time_ms;
-            const auto c = list.car_cpf.find(grid.car.label);
-            k.cpf = c != list.car_cpf.end() ? c->second : 1.0f;
-            kudos = k;
-        }
+        if (list.kudos) kudos = kudos_race(list, m, e, grid);
         const std::string kudos_key = list.file + "#kudos:" + m.id;
         const std::optional<db::ModEventList::Kudos> rules = list.kudos;
         // The race's style and penalties, counted step by step (race/style_count.h, by the list's [kudos]).
         std::shared_ptr<race::StyleCount> style;
-        if (kudos && rules) {
-            race::StyleRules sr;
-            sr.slide_speed = rules->slide_speed, sr.full_speed = rules->full_speed, sr.slide_angle = rules->slide_angle, sr.slide_rate = rules->slide_rate;
-            sr.levels = rules->slide_levels, sr.wall_hit = rules->wall_hit, sr.hard_wall = rules->hard_wall, sr.car_hit = rules->car_hit;
-            sr.hit_gap = rules->hit_gap, sr.wall_points = rules->wall_points, sr.hard_points = rules->hard_points, sr.car_points = rules->car_points;
-            style = std::make_shared<race::StyleCount>(std::move(sr));
-        }
+        if (kudos && rules) style = std::make_shared<race::StyleCount>(style_rules(*rules));
         std::function<void(const race::CarState&, float)> on_step;
         if (style) on_step = [style](const race::CarState& c, float dt) { style->step(c, dt); };
         start_grid(app, grid, [this, id, key, m, kudos, kudos_key, rules, style](const menu::RaceResult& r) {
@@ -1381,11 +1385,16 @@ private:
                 k.result_ms = m.goal == db::ModEvent::Goal::Lap ? r.best_lap_ms
                               : m.goal == db::ModEvent::Goal::Average ? (m.laps > 0 ? (long long)r.time_ms / m.laps : 0)
                                                                       : (long long)r.time_ms;
+                k.place = r.place;
+                // (a race won: its margin, the next car's time less the player's, in tenths of a second)
+                if (won && r.order.size() > 1 && r.order[1].finished && r.order[1].time_ms > r.time_ms)
+                    k.margin_tenths = int((r.order[1].time_ms - r.time_ms) / 100);
                 if (style) {
                     style->finish();
                     k.slides = style->slides(), k.slide_points = style->slide_points(), k.penalty_points = style->penalty_points();
                 }
                 const db::KudosParts parts = db::event_kudos_parts(*rules, m, k);
+                keep_parts(kudos_key, parts);
                 char b[32];
                 std::snprintf(b, sizeof b, "%.1f", double(parts.total));
                 app_.config().set(kModEventsSection, kudos_key, b), app_.save_config(); // (its last race's)
@@ -1394,7 +1403,7 @@ private:
                          double(parts.style), k.slides, k.slide_points, double(parts.penalty), k.penalty_points);
             }
             LOG_INFO("Quick race: mod event %s, %s", id.c_str(), mod_last_[id].c_str());
-        }, m.goal == db::ModEvent::Goal::Time ? s64(m.time_ms) : 0, on_step, &m);
+        }, m.goal == db::ModEvent::Goal::Time ? s64(m.time_ms) : 0, on_step, &m, style);
     }
 
     // ---- A series: a mod event of several races (or of the points goal), run one after another --------------------------
@@ -1409,6 +1418,8 @@ private:
         std::vector<std::string> results; // what each race run gave the player
         bool over = false, won = false;
         std::string said;
+        std::optional<db::KudosRace> kudos;      // its Kudos' inputs ([kudos]), the style counted over all its races
+        std::shared_ptr<race::StyleCount> style;
     };
 
     static db::ModEventRace series_race(const db::ModEvent& m, int i) {
@@ -1465,10 +1476,12 @@ private:
             ~Off() { b = false; }
         } off{mod_aids_};
         const std::string id = e.id, key = mod_key(e);
+        std::function<void(const race::CarState&, float)> on_step;
+        if (sr.style) on_step = [style = sr.style](const race::CarState& c, float dt) { style->step(c, dt); };
         start_grid(app, grid, [this, id, key, m](const menu::RaceResult& r) {
             if (r.watched || !series_ || series_->over) return;
             series_result(m, id, key, r);
-        }, limit);
+        }, limit, on_step, &mod_events_[size_t(e.mod)], sr.style);
     }
 
     // A series race's result: the points, the time, and the series won or lost once the races left cannot change it.
@@ -1480,6 +1493,28 @@ private:
             sr.over = true, sr.won = won, sr.said = std::move(said);
             mod_last_[id] = sr.said;
             if (won) app_.config().set(kModEventsSection, key, "won"), app_.save_config();
+            // Its Kudos: its time, place or points; its style over all its races.
+            const QuickEvent& qe = events_[size_t(sr.event)];
+            const ModList& list = mod_lists_[size_t(qe.list)];
+            if (sr.kudos && list.kudos) {
+                db::KudosRace k = *sr.kudos;
+                k.finished = r.finished, k.won = won;
+                k.result_ms = sr.time_ms, k.points = sr.points.empty() ? 0 : sr.points[0];
+                k.place = 0;
+                for (size_t i = 1; i < sr.points.size(); ++i) k.place += sr.points[i] > k.points;
+                if (sr.style) {
+                    sr.style->finish();
+                    k.slides = sr.style->slides(), k.slide_points = sr.style->slide_points(), k.penalty_points = sr.style->penalty_points();
+                }
+                const db::KudosParts parts = db::event_kudos_parts(*list.kudos, m, k);
+                keep_parts(list.file + "#kudos:" + m.id, parts);
+                char b[32];
+                std::snprintf(b, sizeof b, "%.1f", double(parts.total));
+                app_.config().set(kModEventsSection, list.file + "#kudos:" + m.id, b), app_.save_config();
+                mod_last_[id] = sr.said += std::string(", Kudos ") + b;
+                LOG_INFO("Quick race: Kudos skill %.1f, style %.1f (%d slides, %d points), penalty %.1f (%d points)", double(parts.skill),
+                         double(parts.style), k.slides, k.slide_points, double(parts.penalty), k.penalty_points);
+            }
             LOG_INFO("Quick race: series %s over after %d races: %s", id.c_str(), sr.next, sr.said.c_str());
         };
         if (!r.finished) {
@@ -1593,7 +1628,50 @@ private:
         std::vector<db::ModEventChapter> chapters;
         std::optional<db::ModEventList::Kudos> kudos; // ([kudos]: its events' races are worth Kudos)
         std::map<std::string, float> car_cpf;
+        std::string help_font; // ([home]'s: the flythrough's caption)
     };
+
+    // A race's Kudos parts kept for the results page (make_mod_results_screen): `<list>#kudos_parts:<id>` = skill, style,
+    // penalty, total, the event's Kudos before it ("-": none), and the page asked for when the race's screen comes back.
+    void keep_parts(const std::string& kudos_key, const db::KudosParts& p) {
+        const std::string before = app_.config().get(kModEventsSection, kudos_key).value_or("-");
+        char b[96];
+        std::snprintf(b, sizeof b, "%.1f,%.1f,%.1f,%.1f,%s", double(p.skill), double(p.style), double(p.penalty), double(p.total), before.c_str());
+        const size_t hash = kudos_key.find("#kudos:");
+        if (hash == std::string::npos) return;
+        app_.config().set(kModEventsSection, kudos_key.substr(0, hash) + "#kudos_parts:" + kudos_key.substr(hash + 7), b);
+        result_list_ = kudos_key.substr(0, hash), result_event_ = kudos_key.substr(hash + 7);
+    }
+
+    // How a race counts its style and penalties ([kudos]: race/style_count.h).
+    static race::StyleRules style_rules(const db::ModEventList::Kudos& k) {
+        race::StyleRules sr;
+        sr.slide_speed = k.slide_speed, sr.full_speed = k.full_speed, sr.slide_angle = k.slide_angle, sr.slide_rate = k.slide_rate;
+        sr.levels = k.slide_levels, sr.wall_hit = k.wall_hit, sr.hard_wall = k.hard_wall, sr.car_hit = k.car_hit;
+        sr.hit_gap = k.hit_gap, sr.wall_points = k.wall_points, sr.hard_points = k.hard_points, sr.car_points = k.car_points;
+        return sr;
+    }
+
+    // A mod event's race as its Kudos ([kudos]) read it before it is run: its time allowed and target (a time goal), the
+    // car's CPF, the opponents and their mean CPF (the list's [car_cpf], 1 without).
+    db::KudosRace kudos_race(const ModList& list, const db::ModEvent& m, const QuickEvent& e, const CustomRace& grid) const {
+        db::KudosRace k;
+        const auto own = allowed_ms_.find(e.mod);
+        k.allowed_ms = own != allowed_ms_.end() ? own->second : m.time_ms, k.target_ms = m.time_ms;
+        const auto cpf = [&](const std::string& label) {
+            const auto c = list.car_cpf.find(label);
+            return c != list.car_cpf.end() ? c->second : 1.0f;
+        };
+        k.cpf = cpf(grid.car.label);
+        k.opponents = int(grid.opponents.size());
+        if (k.opponents > 0) {
+            float sum = 0;
+            for (const PickedCar& o : grid.opponents) sum += cpf(o.label);
+            k.opponents_cpf = sum / float(k.opponents);
+        }
+        return k;
+    }
+
     std::vector<ModList> mod_lists_;
     std::string only_group_, only_title_; // a front page's list: its categories' group, its title
     std::string music_;                    // its pages' music (a host path, "" none)
@@ -1602,6 +1680,7 @@ private:
     bool mod_aids_ = false; // start_grid for a mod event (its aids_)
     ModListGo direct_go_ = ModListGo::Page; // an event's page asked for its race (or practice) at once
     bool went_ = false, practice_ = false; // (that race started; a practice: its first race alone, not counted)
+    std::string result_list_, result_event_; // (keep_parts: the results page to show once back)
     // The custom race.
     CustomRace custom_;
     std::vector<CustomRace> saved_;

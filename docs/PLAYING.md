@@ -395,15 +395,20 @@ first: the kind's logo, where the event is raced (its `area`), its laps and the 
 that starts the race; once the race is over, the event's page is back. With a `[setup_page]`, an event with a time goal
 has one more page before that: its time allowed (its `time`), the car's par (its `base_time` made shorter by the car's
 CPF, `[car_cpf]`) and the player's target time between them (Left and Right), which becomes the race's goal. With a `[kudos]`, the
-race of an event with a time goal is worth Kudos: from its time and the target against the time allowed and the car's
-par, the kind of event and its chapter's `step`, plus its style (slides, counted as the car goes sideways: longer and faster ones
+race of an event is worth Kudos: a time goal's from its time and the target against the time allowed and the car's
+par, a race against other cars' from its place (or its winning margin against one car, or a series' points) and how the
+cars match (their CPF), each by the kind of event and its chapter's `step`, plus its style (slides, counted as the car goes sideways: longer and faster ones
 climb levels, each worth its levels squared) and its penalties (walls and cars hit; a bonus for none), both
 times the car's CPF (the log has each race's count: "Kudos skill ..., style ..., penalty ...") (a race lost or not finished costs some), an event keeping its last
 race's. An event with `kudos` opens once the player has won that many Kudos in its chapter; the count is shown at the chapters' pages' top left
 (`[home]` `kudos_mark`, `kudos_font`). A mod event's race begins with a flythrough of its course: three of the course's scenic shots picked at random, ten
 seconds each, under the event's `area` and the time there (its `utc`), coming in with a sideways wipe as the list's
 own pages do; Start pauses it (Continue, Quit Race), any other button starts the race, and in the chase view the camera
-comes down to the car from high behind it. A home item with `opens = options`
+comes down to the car from high behind it. After a race worth Kudos, its `[results_page]` counts the chapter's Kudos from before the race to after it: the
+event's last Kudos taken off, then the race's skill, style and penalty in turn, with the Kudos the chapter's next event
+still wants under them (Cross: all at once, then back). During the race, `[kudos]` `pop_picture` shows large and
+see-through in the middle as a slide climbs a level, `pop_slide`'s words over it (`pop_hit`'s alone as a hit counts).
+A home item with `opens = options`
 opens the list's `[options_page]`: whether the courses use their visibility lists or draw all their scenery (F7's
 switch, set while the list's pages are open, as the player left it) and its HUD, kept for the list: Cross picks an option,
 the arrows change its value, Cross keeps it and Triangle puts it back. The keys and their

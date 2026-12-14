@@ -18,6 +18,8 @@
 // championship, license, mission, time_trial, freerun, practice, machinetest), `race=<label>` its event.
 
 #include "gt4r/app/app.h"
+#include "gt4r/app/picture_font.h"
+#include "gt4r/race/style_count.h"
 #include "gt4r/app/page.h"
 #include "gt4r/app/presence.h"
 #include "gt4r/app/menu_painter.h"
@@ -4136,6 +4138,11 @@ public:
             menus_ = chosen->menus, sequence_ = chosen->sequence, attract_ = chosen->attract;
             on_result_ = chosen->on_result, on_player_step_ = chosen->on_player_step;
             fly_ = chosen->flythrough, fly_caption_ = chosen->flythrough_caption, fly_utc_ = chosen->flythrough_utc;
+            fly_font_path_ = chosen->flythrough_font;
+            style_shown_ = chosen->style_shown, pop_slide_ = chosen->pop_slide, pop_hit_ = chosen->pop_hit;
+            if (pop_picture_) SDL_DestroyTexture(pop_picture_), pop_picture_ = nullptr;
+            if (!chosen->pop_picture.empty() && app.vfs() && app.vfs()->exists(chosen->pop_picture))
+                pop_picture_ = load_mod_png(app.renderer(), *app.vfs(), chosen->pop_picture, SDL_SCALEMODE_LINEAR);
             fly_seconds_ = chosen->flythrough_seconds, fly_start_ = chosen->flythrough_start;
             setup_.sequence = chosen->sequence;
             if (chosen->online) {
@@ -4898,6 +4905,7 @@ public:
             last_frame_ns_ = 0; // (the race's frame times count the race's frames only)
             return;
         }
+        draw_pop(ui);
         // The results page goes up at the player's finish over the race display, which goes on under it: its
         // movie's first 3.3 s show nothing (result.strb's root waits on its sprite 1), so FINISH and the A-spec
         // points are seen first (✔ the original's: the page up at the FINISH state, the rows ~3.5 s after the line).
@@ -6262,6 +6270,7 @@ private:
     void start_flythrough(App& app) {
         fly_ = false; // (once: the page as usual after the race)
         app.start_wipe(); // (the picture comes in sideways, as from the loading)
+        if (!fly_font_path_.empty() && app.vfs() && !fly_font_.ok()) fly_font_.load(app.renderer(), *app.vfs(), fly_font_path_);
         race_->stand();
         fill_quick_work(0);
         quick_ = true, option_ = false, spectator_ = false, paused_ = false;
@@ -6317,6 +6326,49 @@ private:
             y += Ui::kChar * 2 + 8;
         }
     }
+    // The style shown as it happens (RaceStart::style_shown): a slide's level climbed, the picture large and see-through in the
+    // middle and its words over it; a hit counted, the hit's words alone; each for 1.5 s, fading over its last half second,
+    // swelling a little as it comes. A later one takes the place of the one shown.
+    void draw_pop(Ui& ui) {
+        if (!style_shown_ || !race_) return;
+        const int ups = style_shown_->level_ups(), hits = style_shown_->hits();
+        if (ups > pop_ups_) pop_kind_ = 1, pop_t_ = 0;
+        if (hits > pop_hits_) pop_kind_ = 2, pop_t_ = 0;
+        pop_ups_ = ups, pop_hits_ = hits;
+        if (pop_kind_ == 0) return;
+        pop_t_ += float(double(App::frame_time_ns()) / 1e9);
+        constexpr float kShown = 1.5f, kFade = 0.5f;
+        if (pop_t_ >= kShown || paused_) {
+            if (pop_t_ >= kShown) pop_kind_ = 0;
+            return;
+        }
+        const float a = std::clamp((kShown - pop_t_) / kFade, 0.0f, 1.0f);
+        const float swell = 0.85f + 0.15f * std::min(1.0f, pop_t_ / 0.15f);
+        const float scale = float(Ui::kHeight) / 480.0f, cx = ui.width() / 2, cy = Ui::kHeight * 0.45f;
+        float top = cy;
+        if (pop_kind_ == 1 && pop_picture_) {
+            float w = 0, h = 0;
+            SDL_GetTextureSize(pop_picture_, &w, &h);
+            const float k = h > 0 ? 200 * scale / h * swell : 1;
+            SDL_SetTextureColorModFloat(pop_picture_, 1, 1, 1), SDL_SetTextureAlphaModFloat(pop_picture_, 0.45f * a);
+            const SDL_FRect d{cx - w * k / 2, cy - h * k / 2, w * k, h * k};
+            SDL_RenderTexture(app_.renderer(), pop_picture_, nullptr, &d);
+            top = d.y;
+        }
+        const std::string& words = pop_kind_ == 1 ? pop_slide_ : pop_hit_;
+        if (words.empty()) return;
+        const float y = top - 34 * scale;
+        if (fly_font_.ok()) {
+            const float px = scale * 1.5f * swell, x = cx - fly_font_.width(words, px) / 2;
+            fly_font_.draw(app_.renderer(), words, x + 2 * scale, y + 2 * scale, px, {0, 0, 0, 0.6f * a});
+            fly_font_.draw(app_.renderer(), words, x, y, px, {1, 1, 1, a});
+        } else {
+            const float x = cx - Ui::text_width(words, 2) / 2;
+            ui.text_big(x + 1, y + 1, words, 2, Color{0, 0, 0, u8(200 * a)});
+            ui.text_big(x, y, words, 2, Color{255, 255, 255, u8(255 * a)});
+        }
+    }
+
     // The flythrough's caption at the bottom left: its lines, the last followed by the time at the place.
     void draw_fly_caption(Ui& ui) const {
         std::vector<std::string> lines;
@@ -6336,6 +6388,16 @@ private:
             else lines.back() += std::string(lines.back().back() == ',' ? " " : ", ") + b;
         }
         const float scale = float(Ui::kHeight) / 480.0f, x0 = (ui.width() - 640 * scale) / 2;
+        // In the mod's font: from 35 px in, the lines' tops 389 and 27 px apart (of the 640 x 480 page), a shadow under them.
+        if (fly_font_.ok()) {
+            float y = 389 * scale;
+            for (const std::string& l : lines) {
+                fly_font_.draw(app_.renderer(), l, x0 + 37 * scale, y + 2 * scale, scale, {0, 0, 0, 0.6f});
+                fly_font_.draw(app_.renderer(), l, x0 + 35 * scale, y, scale, {0.86f, 0.86f, 0.86f, 1});
+                y += 27 * scale;
+            }
+            return;
+        }
         float y = Ui::kHeight * 0.80f;
         for (const std::string& l : lines) {
             const float x = x0 + 64 * scale;
@@ -7387,7 +7449,13 @@ private:
     std::function<void(const race::CarState&, float)> on_player_step_; // RaceStart::on_player_step
     bool fly_ = false, fly_on_ = false, fly_paused_ = false; // RaceStart::flythrough: asked for (until it starts), running, paused
     int fly_item_ = 0; // the pause's item under the cursor (0 Continue, 1 Quit Race)
-    std::string fly_caption_;
+    std::string fly_caption_, fly_font_path_;
+    std::shared_ptr<const race::StyleCount> style_shown_; // RaceStart::style_shown and its pop-ups
+    std::string pop_slide_, pop_hit_;
+    SDL_Texture* pop_picture_ = nullptr;
+    int pop_ups_ = 0, pop_hits_ = 0, pop_kind_ = 0; // (the counts seen; 0 none shown, 1 a slide's, 2 a hit's)
+    float pop_t_ = 0;
+    PictureFont fly_font_; // (the caption's: RaceStart::flythrough_font)
     float fly_utc_ = 99, fly_seconds_ = 10, fly_start_ = 9;
     bool replay_paused_ = false; // a replay held still (Select)
     std::unique_ptr<RacePhotoPause> photo_; // the photo pause (Select in the Replay Theater and the photo drive)

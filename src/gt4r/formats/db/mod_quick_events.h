@@ -157,15 +157,22 @@
 //   help_x = 446, help_y = 258, help_width = 220 ; (each its own line) the help text's centre, top and width (else
 //                                   ; [home]'s)
 //
+//   [results_page]                  ; optional: the page after an event's race worth Kudos (see ModEventList::ResultsPage):
+//                                   ; title, previous, skill, style, penalty, lost, total, next (words); count_x, count_y,
+//                                   ; next_x, next_y, word_gap (pixels); rate, most, figure_scale, mark_scale (each its own line)
+//
 //   [car_cpf]                       ; optional: each car's CPF (its performance, 1 .. ; 1 without one): <car label> = 1.2
 //
 //   [kudos]                         ; optional: an event's race is worth Kudos (see ModEventList::Kudos): par_per_cpf,
 //                                   ; per_result, per_target, under_par, under_par_step, kind_base, hotlap, timed_from,
 //                                   ; timed_to, timed_laps, step_from, step_to, steps, per_slide, per_slide_point,
-//                                   ; per_penalty, per_heavy, clean, clean_race, lost, abandoned; how the race counts
+//                                   ; per_penalty, per_heavy, clean, clean_race, lost, abandoned; races against other cars:
+//                                   ; handicap, per_place, per_points, per_margin, margin_scale, duel_from, duel_to,
+//                                   ; duel_laps, race_from, race_to, race_laps; how the race counts
 //                                   ; slides and hits (race/style_count.h): slide_speed, full_speed, slide_angle,
 //                                   ; slide_rate, slide_levels (a list), wall_hit, hard_wall, car_hit, hit_gap,
-//                                   ; wall_points, hard_points, car_points (each its own line)
+//                                   ; wall_points, hard_points, car_points; shown in the race: pop_picture (a PNG), pop_slide,
+//                                   ; pop_hit (words) (each its own line)
 //
 //   [intro_page]                    ; optional: the page go opens before the race (with an [event_page]): the kind's logo
 //                                   ; and the title under it at the top left, the event's `area`, its laps and the weather,
@@ -382,6 +389,19 @@ struct ModEventList {
         float row_scale = 0.8f;
     };
     std::optional<OptionsPage> options_page;
+    // The page after an event's race worth Kudos ([results_page]): the chapter's count at the top left going from before the
+    // race to after it, the event's last Kudos taken off first (`previous`), then its race's parts added in turn (`skill`,
+    // `style`, `penalty`; a race lost or not finished: `lost`), `total` once all are counted, each word before the mark and
+    // its figure at (count_x, count_y); under it `next` and the Kudos still wanted for the chapter's next event not open, the
+    // mark at (next_x, next_y). The figures count `rate` Kudos a second (faster when a part would take over `most` seconds),
+    // in [home]'s kudos_font that much larger (`figure_scale`), the mark `mark_scale` of its size.
+    struct ResultsPage {
+        std::string title = "Kudos", previous = "Previous", skill = "Skill", style = "Style", penalty = "Penalty", lost = "Lost",
+                    total = "Total", next = "Next race in";
+        int count_x = 303, count_y = 237, next_x = 435, next_y = 351, word_gap = 14;
+        float rate = 8, most = 4, figure_scale = 1.5f, mark_scale = 0.8f;
+    };
+    std::optional<ResultsPage> results_page;
     std::map<std::string, float> car_cpf; // [car_cpf]: by car label
     // How an event's race is worth Kudos ([kudos]): a time S scored 0 at the time allowed, 1 at the car's par (its base time
     // x (1 - par_per_cpf x (CPF - 1))), from 1 up to 2 under the par (the most `under_par` x CPF / (1 + under_par_step x
@@ -398,10 +418,22 @@ struct ModEventList {
         float kind_base = 1, hotlap = 0.5f, timed_from = 0.2f, timed_to = 0.5f, step_from = 1, step_to = 2, lost = -25, abandoned = -50;
         float per_slide = 1, per_slide_point = 1, per_penalty = -0.5f, per_heavy = -10, clean = 10, clean_race = 20;
         int timed_laps = 15, steps = 25;
+        // A race against other cars (the win goal, the points goal), by the cars' match G = (1 +- d^2) / 2, d the opponents'
+        // mean CPF less the player's over `handicap`: alone with one opponent, per_margin x (1 +- the root of the winning
+        // margin over margin_scale tenths of a second) x 2G; with more, per_place x (opponents - place) / opponents x 2G for
+        // its place and again for the first place; a series to points, per_points x (points - goal) / (races x 10 - goal) x G.
+        // Times the kind's: kind_base + from duel_from to duel_to over 1 .. duel_laps laps (one opponent; its laps times its
+        // races), from race_from to race_to over 1 .. race_laps (more: its laps times its opponents).
+        float handicap = 4, per_place = 50, per_points = 50, per_margin = 50, margin_scale = 60;
+        float duel_from = 0.1f, duel_to = 0.2f, race_from = 0.4f, race_to = 1.0f;
+        int duel_laps = 10, race_laps = 12;
         // How the race counts them (race/style_count.h: its rules, each the same name here; slide_levels a list).
         float slide_speed = 8.94f, full_speed = 44.7f, slide_angle = 0.05f, slide_rate = 4, wall_hit = 1, hard_wall = 8, car_hit = 0.1f, hit_gap = 0.5f;
         std::vector<float> slide_levels{0.5f, 2, 6, 11, 17};
         int wall_points = 1, hard_points = 2, car_points = 4;
+        // Shown in the race as it happens: a picture large and see-through in the middle, words over it as a slide climbs a
+        // level, other words as a hit counts ("": none).
+        std::string pop_picture, pop_slide, pop_hit;
     };
     std::optional<Kudos> kudos;
     int garage_slots = 0; // 0: no garage (the player picks any car)
@@ -429,6 +461,10 @@ struct KudosRace {
     float cpf = 1;
     bool finished = false, won = false;
     int slides = 0, slide_points = 0, penalty_points = 0, heavy_penalties = 0; // (the race's style and penalties)
+    // A race against other cars: the player's place (0 the first), the opponents and their mean CPF, the winning margin
+    // (tenths of a second; 0 not won), a series' points.
+    int place = 0, opponents = 0, margin_tenths = 0, points = 0;
+    float opponents_cpf = 1;
 };
 // A race's Kudos ([kudos]) and their parts (a race lost or not finished: all in `total`).
 struct KudosParts {

@@ -374,12 +374,14 @@ TEST(mod_events_front_page) {
 TEST(mod_events_kudos_style_rules) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
-        "[kudos]\nslide_levels = 1, 3, 7\nslide_rate = 2.5\ncar_points = 5\nwall_hit = 1.5\n[kudos]\nslide_levels = 3, 1\n[event]\ncourse = msr_a\n",
+        "[kudos]\nslide_levels = 1, 3, 7\nslide_rate = 2.5\ncar_points = 5\nwall_hit = 1.5\npop_picture = front/k.png\npop_slide = Yes!\n"
+        "[kudos]\nslide_levels = 3, 1\n[event]\ncourse = msr_a\n",
         "events/s.ini", &warnings);
     CHECK(l && l->kudos);
     if (!l || !l->kudos) return;
     CHECK(l->kudos->slide_levels.size() == 3 && l->kudos->slide_levels[2] == 7.0f && l->kudos->slide_rate == 2.5f);
     CHECK(l->kudos->car_points == 5 && l->kudos->wall_hit == 1.5f && l->kudos->hard_points == 2);
+    CHECK(l->kudos->pop_picture == "front/k.png" && l->kudos->pop_slide == "Yes!" && l->kudos->pop_hit.empty());
     CHECK(warnings.size() == 1); // the falling levels
 }
 
@@ -391,4 +393,47 @@ TEST(mod_events_utc) {
     if (!l || l->chapters.empty() || l->chapters[0].events.size() != 3) return;
     CHECK(l->chapters[0].events[0].utc == -8.0f && l->chapters[0].events[1].utc == 5.5f && l->chapters[0].events[2].utc == 99.0f);
     CHECK(warnings.size() == 1); // 40
+}
+
+TEST(mod_events_kudos_races) {
+    const db::ModEventList::Kudos k; // (the game's own figures, the defaults)
+    db::ModEvent e;
+    e.goal = db::ModEvent::Goal::Win, e.laps = 3, e.step = 0;
+    // A street race of 3 opponents won, even cars (G 0.5): 50 + 50, times 1 + 0.4 + 8 x 0.6 / 11, times 0.96; clean 20 x 0.96.
+    db::KudosRace r;
+    r.finished = r.won = true, r.cpf = 1, r.opponents = 3, r.opponents_cpf = 1, r.place = 0;
+    db::KudosParts p = db::event_kudos_parts(k, e, r);
+    CHECK(std::fabs(p.skill - 176.2f) < 0.01f && std::fabs(p.penalty - 19.1f) < 0.01f && std::fabs(p.total - 195.3f) < 0.01f);
+    // Third of four: its place scores a third.
+    r.place = 2;
+    CHECK(std::fabs(db::event_kudos_parts(k, e, r).skill - 114.5f) < 0.01f);
+    // Stronger opponents (CPF 2 against 1.2): G 0.52, the first place's score still cut to 1.
+    r.place = 0, r.cpf = 1.2f, r.opponents_cpf = 2;
+    CHECK(db::event_kudos_parts(k, e, r).skill > 176.0f);
+    // One on one won by 6 s (60 tenths: the root 1): 50 x 2 x 2G, times 1 + 0.1 + 4 x 0.1 / 9 (5 laps).
+    e.laps = 5;
+    r.cpf = 1, r.opponents = 1, r.opponents_cpf = 1, r.margin_tenths = 60;
+    CHECK(std::fabs(db::event_kudos_parts(k, e, r).skill - 109.8f) < 0.01f);
+    // A series of two races to 12 points, 16 made, 5 opponents: (16 - 12) / (20 - 12) x 0.5 = 0.2, x 50, times 2.0 (6 laps
+    // x 5 opponents: the most), times 0.96.
+    e.goal = db::ModEvent::Goal::Points, e.laps = 3, e.points = 12;
+    e.more.push_back({"msr_b", 3});
+    r.opponents = 5, r.points = 16;
+    CHECK(std::fabs(db::event_kudos_parts(k, e, r).skill - 19.1f) < 0.01f);
+    // Lost: the lost figure.
+    r.won = false;
+    CHECK(db::event_kudos(k, e, r) == -25.0f);
+}
+
+TEST(mod_events_results_page) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[results_page]\ntitle = Result\nskill = + SKILL\ncount_x = 300\nrate = 10\nmark_scale = 0\nnope = 1\n[event]\ncourse = msr_a\n",
+        "events/r.ini", &warnings);
+    CHECK(l && l->results_page);
+    if (!l || !l->results_page) return;
+    const db::ModEventList::ResultsPage& p = *l->results_page;
+    CHECK(p.title == "Result" && p.skill == "+ SKILL" && p.style == "Style" && p.count_x == 300 && p.next_y == 351 && p.rate == 10.0f);
+    CHECK(p.mark_scale == 0.8f);
+    CHECK(warnings.size() == 2); // mark_scale 0, nope
 }

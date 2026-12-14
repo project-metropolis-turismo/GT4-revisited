@@ -42,13 +42,16 @@ public:
     int slide_points() const { return points_; }
     int penalty_points() const { return penalty_; }
     int level() const { return level_; } // the slide under way's level (0: none)
+    // Counts that only grow, to show them as they happen: the levels climbed, the hits that counted.
+    int level_ups() const { return level_ups_; }
+    int hits() const { return hits_; }
 
 private:
     void end_slide();
 
     StyleRules rules_;
     float sum_ = 0, since_hit_ = 1e9f;
-    int level_ = 0, slides_ = 0, points_ = 0, penalty_ = 0;
+    int level_ = 0, slides_ = 0, points_ = 0, penalty_ = 0, level_ups_ = 0, hits_ = 0;
     bool sliding_ = false;
 };
 

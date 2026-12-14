@@ -477,6 +477,8 @@ std::unique_ptr<Screen> make_mod_chapters_screen(App& app, const std::string& li
 std::unique_ptr<Screen> make_mod_options_screen(App& app, const std::string& list, const std::string& music);
 void apply_mod_options(App& app, const std::string& list);
 std::unique_ptr<Screen> make_mod_chapter_screen(App& app, const std::string& list, const std::string& music, size_t chapter);
+// Ours: a mod events list's results page ([results_page]) for the event `event_id`'s last race (its kept Kudos parts).
+std::unique_ptr<Screen> make_mod_results_screen(App& app, const std::string& list, const std::string& music, const std::string& event_id);
 // The Event creator (screen_event_creator.cpp): the player's own Gran Turismo mode events. Throws FormatError without the
 // disc's database, and on Prologue.
 std::unique_ptr<Screen> make_event_creator_screen(App& app);
@@ -528,6 +530,7 @@ struct OnlineRace;
 }
 namespace race {
 struct CarState;
+class StyleCount;
 }
 
 struct RaceStart {
@@ -568,8 +571,13 @@ struct RaceStart {
     // course's scenic shots, three picked at random, each `flythrough_seconds`, the first `flythrough_start` seconds in (as if
     // the loading had shown that much), under `flythrough_caption` (its lines between `|`, the last followed by the time
     // there, `flythrough_utc` hours from UTC; 99: none); any button, or the shots run, starts the race.
+    // Ours: the race's style as it is counted (Quick race's mod events: race/style_count.h), shown as it happens: `pop_picture`
+    // (a PNG of the mod's files) large and see-through in the middle of the picture, `pop_slide` over it as a slide climbs a
+    // level, `pop_hit` (the picture's words alone) as a hit counts; "" none.
+    std::shared_ptr<const race::StyleCount> style_shown;
+    std::string pop_picture, pop_slide, pop_hit;
     bool flythrough = false;
-    std::string flythrough_caption;
+    std::string flythrough_caption, flythrough_font; // (its font: a picture font of the mod's files, app/picture_font.h; "": the app's)
     float flythrough_utc = 99, flythrough_seconds = 10, flythrough_start = 9;
 };
 std::unique_ptr<Screen> make_race_screen(App& app, const RaceStart& start);
