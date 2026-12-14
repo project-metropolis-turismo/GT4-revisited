@@ -209,6 +209,8 @@
 //   base_time = 0:39.00             ; optional: the time the car's par is worked out from ([setup_page])
 //   kudos = 240                     ; optional: the Kudos the player must have won in the chapter to race it (default 0)
 //   backdrop = front/maps/pacific.png ; optional: the picture of its own pages (event, introduction) instead of [home]'s
+//   utc = -8                        ; optional: its place's hours from UTC (the time there, under the flythrough before
+//                                   ; the race)
 //   opponents = <car>:2, <car>:0    ; each opponent's car label and paint (its index, from 0), in grid order
 //   place = last                    ; optional: the player's start place, pole, last or 1 .. (default last)
 //
@@ -247,6 +249,7 @@ struct ModEvent {
     int place = -1; // the player's start place: 0 the pole, -1 the back
     std::string kind, where; // its kind ([kind]'s id: its pictures) and where it is raced, as its chapter's page says
     std::string area, backdrop; // the place on its introduction page (`|` between lines); its pages' picture ("": [home]'s)
+    float utc = 99;             // its place's hours from UTC, for the time there (99: none)
     long long base_ms = 0;      // the time its par is worked out from (0: none)
     int step = 0;               // its chapter's step ([chapter] step, else the chapter's place from 0)
     float kudos = 0;            // the Kudos won in its chapter it needs

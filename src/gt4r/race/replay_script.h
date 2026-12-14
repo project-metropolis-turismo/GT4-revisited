@@ -149,6 +149,11 @@ bool shot_pose(const ReplayRecord& r, float t, const gt3r::render::Mat4* car_bod
 class ScenicCamera {
 public:
     void reset(const ReplayScript* script);
+    // Ours: the script's shots `order` (by record) only, each for `seconds`, once (the last held at its end), from `start`
+    // seconds in (a mod event's flythrough before its race).
+    void play(const ReplayScript* script, std::vector<size_t> order, float seconds, float start = 0);
+    // The shots of `play` all run.
+    bool played() const { return !order_.empty() && index_ + 1 >= order_.size() && frames_ >= int(seconds_ * 60); }
     void step();
     bool pose(ViewPose& out) const;
     // The dissolve's part left (1 at the cut, 0 none).
@@ -158,9 +163,14 @@ public:
     size_t shot() const { return index_; }
 
 private:
+    const ReplayRecord& record() const { return script_->records[order_.empty() ? index_ : order_[index_]]; }
+    float seconds(const ReplayRecord& r) const { return order_.empty() ? r.end : seconds_; }
+
     const ReplayScript* script_ = nullptr;
     size_t index_ = 0;
     int frames_ = 0, dissolve_ = 0, dissolve_length_ = 0;
+    std::vector<size_t> order_; // (play: the shots by record)
+    float seconds_ = 0;
 };
 
 } // namespace gt4r::race

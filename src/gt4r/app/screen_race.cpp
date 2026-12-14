@@ -99,6 +99,8 @@
 #include "gt4r/race/car_pose.h"
 
 #include <algorithm>
+#include <random>
+#include <numeric>
 #include <deque>
 #include <bit>
 #include <cmath>
@@ -1085,6 +1087,16 @@ public:
         if (net_) attach_online(net_); // (the world's session may be a new one)
     }
 
+    // Ours: after a mod event's flythrough, the chase view's way in: from high and far behind the car down to its place over
+    // `seconds` (the start's hold under it); the other views as they are.
+    void begin_drop(float seconds) { drop_total_ = drop_left_ = std::max(1, int(seconds * 60)); }
+
+    // Ours: a mod event's flythrough over the scene behind the menus (after stand()): the course's scenic shots `order`, each
+    // `seconds`, from `start` seconds in. The shots the course has; whether they have all run.
+    void fly(std::vector<size_t> order, float seconds, float start) { scenic_.play(&scenic_script_, std::move(order), seconds, start); }
+    size_t scenic_shots() const { return scenic_script_.records.size(); }
+    bool flown() const { return scenic_.played(); }
+
     // The scene behind the race's menus: the cars standing on the grid, the course's scenic shots
     // (the last run is kept for its replay). `demo_label`: a license test's recorded demonstration.
     void stand(bool guide = false, const std::string& demo_label = {}) {
@@ -1429,6 +1441,7 @@ public:
         const bool opening = opening_tv();
         if (net_) net_->before_step(net_step_clock_ = net_clock());
         world_->step(inputs_, hold, demo ? demo_bspec_ : (auto_drive || watched_ || live_demo_ || setup_.auto_drive), u32(std::max(0, flow_.hold_left() - 1)));
+        if (drop_left_ > 0) --drop_left_;
         if (recording_ && !demo && world_->pit_took_default(0) && records_.back().bytes[0x10] == 0)
             for (size_t k = 0; k < 4; ++k) records_.back().bytes[0x10 + k] = k ? 0xFE : 1; // (0x35BF08 posts it in the step's mail)
         // GT4R_DEMO_LOG=<n>: a demonstration's car every n steps (the record's x, y: the course's x, -z), to compare with a
@@ -3382,6 +3395,15 @@ public:
             if (own && mount != race::DriveCamera::kChase && !high && (size_t(mount) >= mounts.size() || mounts[size_t(mount)].flags == 0)) mount = race::DriveCamera::kInCar; // (a place the car does not have)
             pose = camera_.pose(me, body, mounts, mount, own ? view_.look_back() : look_back || setup_.look_back);
             if (!gt3_road_ && !race::DriveCamera::chase(mount) && !race::DriveCamera::in_car(mount)) pose.fov = race::shown_angle(pose.fov);
+            // (after a flythrough: the chase view comes down to its place from 30 m behind and 18 m up, looking at the car)
+            if (drop_left_ > 0 && drop_total_ > 0 && race::DriveCamera::chase(mount) && f == 0 && !own) {
+                const float t = 1 - float(drop_left_) / float(drop_total_), e = t * t * (3 - 2 * t);
+                const RVec car{me.position.x, me.position.y, me.position.z};
+                const RVec from{car.x - me.forward.x * 30 + me.up.x * 18, car.y - me.forward.y * 30 + me.up.y * 18, car.z - me.forward.z * 30 + me.up.z * 18};
+                const RVec eye{from.x + (pose.eye.x - from.x) * e, from.y + (pose.eye.y - from.y) * e, from.z + (pose.eye.z - from.z) * e};
+                pose.eye = eye;
+                pose.view = render::look_at(eye, {car.x + me.up.x * 0.8f, car.y + me.up.y * 0.8f, car.z + me.up.z * 0.8f}, {0, 1, 0});
+            }
         }
         if (setup_.eye) {
             const std::array<float, 9>& e = *setup_.eye;
@@ -3952,6 +3974,7 @@ private:
     race::ResultBoard::Words result_words_;
     race::ReplayScript scenic_script_;
     race::ScenicCamera scenic_;
+    int drop_left_ = 0, drop_total_ = 0; // begin_drop: steps left, in all
     // A replay's states and pit stages (RaceWorld::pit_stage) about the step it shows; a film's frames whole.
     StepWindow<std::vector<race::CarState>> history_;
     StepWindow<std::vector<u8>> pit_history_;
@@ -4112,6 +4135,8 @@ public:
             if (const char* e = SDL_getenv("GT4R_AUTODRIVE"); e && *e == '1') setup_.auto_drive = true;
             menus_ = chosen->menus, sequence_ = chosen->sequence, attract_ = chosen->attract;
             on_result_ = chosen->on_result, on_player_step_ = chosen->on_player_step;
+            fly_ = chosen->flythrough, fly_caption_ = chosen->flythrough_caption, fly_utc_ = chosen->flythrough_utc;
+            fly_seconds_ = chosen->flythrough_seconds, fly_start_ = chosen->flythrough_start;
             setup_.sequence = chosen->sequence;
             if (chosen->online) {
                 const Setup env = setup_from_env(); // (a scripted run: `drive`, `view`, `skip`, `hud`, `pit`)
@@ -4374,7 +4399,8 @@ public:
                     }
                 hud_->draw_map_on_screen(dst.x, dst.y, k, marks, opacity);
             };
-            enter_quick(0, true, prologue_hud_ && is_license(sequence_)); // (Prologue's lesson: its guide film first)
+            if (fly_) start_flythrough(); // (a mod event's: the course's flythrough first, then the race)
+            else enter_quick(0, true, prologue_hud_ && is_license(sequence_)); // (Prologue's lesson: its guide film first)
         } else if (menus_) {
             leave_to_menus(app);
         }
@@ -4858,6 +4884,11 @@ public:
                 e.live = false, e.guide = e.pedals = true, e.onboard = false, e.over_t = -1, e.penalty = 0, e.wrong_way = false;
                 hud_state_.replay_display = true;
                 prologue_hud_->draw(ui, hud_state_, e);
+            }
+            if (fly_on_) { // (a mod event's flythrough: its caption, no page)
+                draw_fly_caption(ui);
+                last_frame_ns_ = 0;
+                return;
             }
             // The race's menus over the scene.
             const float scale = float(Ui::kHeight) / 480.0f, x = (ui.width() - 640 * scale) / 2;
@@ -6225,8 +6256,69 @@ private:
             }
     }
 
+    // Ours: a mod event's flythrough (RaceStart::flythrough): the scene behind the menus under the course's scenic shots, three
+    // picked at random, with no page over them; any button, or the shots run, starts the race as the page's Start does.
+    void start_flythrough() {
+        fly_ = false; // (once: the page as usual after the race)
+        race_->stand();
+        fill_quick_work(0);
+        quick_ = true, option_ = false, spectator_ = false, paused_ = false;
+        menus_->game().during_quick_menu = true;
+        std::vector<size_t> order(race_->scenic_shots());
+        std::iota(order.begin(), order.end(), size_t(0));
+        std::shuffle(order.begin(), order.end(), std::mt19937(std::random_device{}()));
+        if (order.size() > 3) order.resize(3);
+        if (order.empty()) return end_flythrough();
+        race_->fly(order, fly_seconds_, fly_start_);
+        fly_on_ = true;
+        LOG_INFO("Drive: the flythrough, %zu of the course's %zu shots", order.size(), race_->scenic_shots());
+    }
+    void end_flythrough() {
+        fly_on_ = false;
+        menus_->game().during_quick_menu = false;
+        apply_quick_tune();
+        start_run(false);
+        if (race_) race_->begin_drop(1.5f); // (the chase view's way in; the others start in place)
+    }
+    void update_flythrough(const MenuInput& m, double dt) {
+        clock_ += dt;
+        for (int n = 0; clock_ >= kStep && n < 4; ++n) clock_ -= kStep, race_->step({}, true);
+        clock_ = std::min(clock_, double(kStep));
+        bool pressed = false;
+        for (size_t b = 0; b < gt3r::kPadButtonCount; ++b) pressed = pressed || m.pressed(PadButton(b));
+        if (pressed || race_->flown()) end_flythrough();
+    }
+    // The flythrough's caption at the bottom left: its lines, the last followed by the time at the place.
+    void draw_fly_caption(Ui& ui) const {
+        std::vector<std::string> lines;
+        for (std::string_view l : gt3r::split(fly_caption_, '|'))
+            if (const std::string t(gt3r::trim(l)); !t.empty()) lines.push_back(t);
+        if (fly_utc_ < 90) {
+            const std::time_t now = std::time(nullptr) + std::time_t(std::lround(fly_utc_ * 3600));
+            std::tm t{};
+#if defined(_WIN32)
+            gmtime_s(&t, &now);
+#else
+            gmtime_r(&now, &t);
+#endif
+            char b[24];
+            std::snprintf(b, sizeof b, "%d.%02d%s", t.tm_hour % 12 == 0 ? 12 : t.tm_hour % 12, t.tm_min, t.tm_hour < 12 ? "am" : "pm");
+            if (lines.empty()) lines.push_back(b);
+            else lines.back() += std::string(lines.back().back() == ',' ? " " : ", ") + b;
+        }
+        const float scale = float(Ui::kHeight) / 480.0f, x0 = (ui.width() - 640 * scale) / 2;
+        float y = Ui::kHeight * 0.80f;
+        for (const std::string& l : lines) {
+            const float x = x0 + 64 * scale;
+            ui.text_big(x + 1, y + 1, l, 2, Color{0, 0, 0, 200});
+            ui.text_big(x, y, l, 2, Color{225, 225, 225, 255});
+            y += Ui::kChar * 2 + 4;
+        }
+    }
+
     void update_quick(App& app, const MenuInput& m, double dt) {
         try {
+            if (fly_on_) return update_flythrough(m, dt);
             // The Options (app/options_tiles.h): Screen and Settings ask, OK opens ours over the race.
             options_tiles_.tidy(*menus_);
             send_menu_keys(*menus_, m);
@@ -7264,6 +7356,9 @@ private:
     bool attract_ = false; // a recorded race the title's time-out plays (RaceStart::attract)
     std::function<void(const menu::RaceResult&)> on_result_; // RaceStart::on_result
     std::function<void(const race::CarState&, float)> on_player_step_; // RaceStart::on_player_step
+    bool fly_ = false, fly_on_ = false; // RaceStart::flythrough: asked for (until it starts), running
+    std::string fly_caption_;
+    float fly_utc_ = 99, fly_seconds_ = 10, fly_start_ = 9;
     bool replay_paused_ = false; // a replay held still (Select)
     std::unique_ptr<RacePhotoPause> photo_; // the photo pause (Select in the Replay Theater and the photo drive)
     mutable gt3r::UiRect free_photo_hint_; // where its hint was drawn this frame (none: not shown)

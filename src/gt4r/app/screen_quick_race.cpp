@@ -1054,7 +1054,7 @@ private:
 
     // A race of the custom race's kind: `custom`'s course, laps, cars and the player's place; `on_result` given each run's result.
     void start_grid(App& app, CustomRace custom, std::function<void(const menu::RaceResult&)> on_result, s64 time_limit_ms = 0,
-                    std::function<void(const race::CarState&, float)> on_step = {}) {
+                    std::function<void(const race::CarState&, float)> on_step = {}, const db::ModEvent* fly = nullptr) {
         if (custom.course.empty() || !cars_->find(custom.car.label)) return;
         app.course_ahead().want(app.vfs(), app.gpu(), custom.course);
         try {
@@ -1094,6 +1094,10 @@ private:
             if (mod_aids_) s.aids = aids_;
             s.on_result = std::move(on_result), s.time_limit_ms = time_limit_ms, s.on_player_step = std::move(on_step);
             s.alone = n == 0;
+            if (fly) { // (a mod event: its course's flythrough first, under its place and the time there)
+                s.flythrough = true, s.flythrough_utc = fly->utc;
+                s.flythrough_caption = !fly->area.empty() ? fly->area : !fly->where.empty() ? fly->where : fly->name;
+            }
             LOG_INFO("Quick race: custom race at %s, %d laps, %s and %d opponents, the player %d", q.course.c_str(), q.laps, q.car.c_str(), n, s.grid_slots[0] + 1);
             std::unique_ptr<Screen> race = make_race_screen(app, s);
             race_menus_ = std::move(rt);
@@ -1390,7 +1394,7 @@ private:
                          double(parts.style), k.slides, k.slide_points, double(parts.penalty), k.penalty_points);
             }
             LOG_INFO("Quick race: mod event %s, %s", id.c_str(), mod_last_[id].c_str());
-        }, m.goal == db::ModEvent::Goal::Time ? s64(m.time_ms) : 0, on_step);
+        }, m.goal == db::ModEvent::Goal::Time ? s64(m.time_ms) : 0, on_step, &m);
     }
 
     // ---- A series: a mod event of several races (or of the points goal), run one after another --------------------------

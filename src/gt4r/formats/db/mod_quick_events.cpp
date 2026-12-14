@@ -595,6 +595,12 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             else if (key == "where") e.where = v;
             else if (key == "area") e.area = v;
             else if (key == "backdrop") e.backdrop = v;
+            else if (key == "utc") {
+                char* end = nullptr;
+                const float h = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || h < -14 || h > 14) warn(n, "utc = " + v + ": hours from UTC, -14 .. 14");
+                else e.utc = h;
+            }
             else if (key == "course") {
                 e.course = to_lower(v);
                 if (!valid_label(e.course)) bad("the course " + v + " is not a label (lower-case letters, digits, _)");

@@ -400,7 +400,9 @@ par, the kind of event and its chapter's `step`, plus its style (slides, counted
 climb levels, each worth its levels squared) and its penalties (walls and cars hit; a bonus for none), both
 times the car's CPF (the log has each race's count: "Kudos skill ..., style ..., penalty ...") (a race lost or not finished costs some), an event keeping its last
 race's. An event with `kudos` opens once the player has won that many Kudos in its chapter; the count is shown at the chapters' pages' top left
-(`[home]` `kudos_mark`, `kudos_font`). A home item with `opens = options`
+(`[home]` `kudos_mark`, `kudos_font`). A mod event's race begins with a flythrough of its course: three of the course's scenic shots picked at random, ten
+seconds each, under the event's `area` and the time there (its `utc`); any button starts the race, and in the chase
+view the camera comes down to the car from high behind it. A home item with `opens = options`
 opens the list's `[options_page]`: whether the courses use their visibility lists or draw all their scenery (F7's
 switch, set while the list's pages are open, as the player left it) and its HUD, kept for the list: Cross picks an option,
 the arrows change its value, Cross keeps it and Triangle puts it back. The keys and their

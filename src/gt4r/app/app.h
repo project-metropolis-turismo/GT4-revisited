@@ -556,6 +556,13 @@ struct RaceStart {
     // The player's car alone on the course, whatever field the race's own entry would draw (Quick race's mod events without
     // opponents: a lap or time goal's run).
     bool alone = false;
+    // Ours: before the race, in place of the race's menu page, a flythrough of the course (Quick race's mod events): the
+    // course's scenic shots, three picked at random, each `flythrough_seconds`, the first `flythrough_start` seconds in (as if
+    // the loading had shown that much), under `flythrough_caption` (its lines between `|`, the last followed by the time
+    // there, `flythrough_utc` hours from UTC; 99: none); any button, or the shots run, starts the race.
+    bool flythrough = false;
+    std::string flythrough_caption;
+    float flythrough_utc = 99, flythrough_seconds = 10, flythrough_start = 9;
 };
 std::unique_ptr<Screen> make_race_screen(App& app, const RaceStart& start);
 // Settings -> Cameras: the camera editor (engine app/camera_editor.h) over a moment of a race on the course and with the car of

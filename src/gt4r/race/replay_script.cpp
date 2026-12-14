@@ -332,16 +332,34 @@ namespace gt4r::race {
 void ScenicCamera::reset(const ReplayScript* script) {
     script_ = script && !script->records.empty() ? script : nullptr;
     index_ = 0, frames_ = 0, dissolve_ = 0, dissolve_length_ = 0;
+    order_.clear(), seconds_ = 0;
+}
+
+void ScenicCamera::play(const ReplayScript* script, std::vector<size_t> order, float seconds, float start) {
+    reset(script);
+    if (!script_) return;
+    std::erase_if(order, [&](size_t i) { return i >= script_->records.size(); });
+    if (order.empty()) return;
+    order_ = std::move(order), seconds_ = std::max(seconds, 1.0f / 60);
+    // (`start` seconds in: the shots before it passed)
+    int skip = int(std::max(0.0f, start) * 60);
+    const int each = int(seconds_ * 60);
+    while (skip >= each && index_ + 1 < order_.size()) skip -= each, ++index_;
+    frames_ = std::min(skip, each);
 }
 
 void ScenicCamera::step() {
     if (!script_) return;
-    const ReplayRecord& r = script_->records[index_];
+    const ReplayRecord& r = record();
     if (dissolve_ > 0) --dissolve_;
-    // A shot on time runs `end` seconds; the next follows (after the last, the first), with a
-    // dissolve of the ended shot's own length.
-    if (++frames_ >= int(std::max(r.end, 1.0f / 60) * 60)) {
-        index_ = (index_ + 1) % script_->records.size();
+    // A shot on time runs its seconds; the next follows (after the last, the first; in `play`'s order the last is held),
+    // with a dissolve of the ended shot's own length.
+    if (++frames_ >= int(std::max(seconds(r), 1.0f / 60) * 60)) {
+        if (!order_.empty() && index_ + 1 >= order_.size()) {
+            frames_ = int(seconds_ * 60);
+            return;
+        }
+        index_ = order_.empty() ? (index_ + 1) % script_->records.size() : index_ + 1;
         frames_ = 0;
         dissolve_length_ = dissolve_ = int(std::max(0.0f, r.dissolve) * 60 + 0.5f);
     }
@@ -349,8 +367,8 @@ void ScenicCamera::step() {
 
 bool ScenicCamera::pose(ViewPose& out) const {
     if (!script_) return false;
-    const ReplayRecord& r = script_->records[index_];
-    const float t = std::clamp(float(frames_) / std::max(1.0f, r.end * 60), 0.0f, 1.0f);
+    const ReplayRecord& r = record();
+    const float t = std::clamp(float(frames_) / std::max(1.0f, seconds(r) * 60), 0.0f, 1.0f);
     return shot_pose(r, t, nullptr, out);
 }
 

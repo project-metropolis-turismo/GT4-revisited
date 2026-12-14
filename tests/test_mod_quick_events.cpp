@@ -382,3 +382,13 @@ TEST(mod_events_kudos_style_rules) {
     CHECK(l->kudos->car_points == 5 && l->kudos->wall_hit == 1.5f && l->kudos->hard_points == 2);
     CHECK(warnings.size() == 1); // the falling levels
 }
+
+TEST(mod_events_utc) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[event]\ncourse = msr_a\nutc = -8\n[event]\ncourse = msr_b\nutc = 5.5\n[event]\ncourse = msr_c\nutc = 40\n", "events/u.ini", &warnings);
+    CHECK(l && l->chapters.size() == 1 && l->chapters[0].events.size() == 3);
+    if (!l || l->chapters.empty() || l->chapters[0].events.size() != 3) return;
+    CHECK(l->chapters[0].events[0].utc == -8.0f && l->chapters[0].events[1].utc == 5.5f && l->chapters[0].events[2].utc == 99.0f);
+    CHECK(warnings.size() == 1); // 40
+}
