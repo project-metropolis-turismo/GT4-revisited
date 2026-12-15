@@ -255,7 +255,7 @@ TEST(mod_events_options_page) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
         "[home]\npicture = front/home.png\n[home_item]\nlabel = OPTIONS\nopens = options\n"
-        "[options_page]\npicture = front/options.png\ndim = 0.2\nscenery_all = EVERYTHING\nhelp_hud = Soon.\ntable_x = 300\nrow_scale = 0.75\nnope = 1\n"
+        "[options_page]\npicture = front/options.png\ndim = 0.2\nscenery_all = EVERYTHING\nhelp_hud = Soon.\nhud_gt4_grey = GREY\ntable_x = 300\nrow_scale = 0.75\nnope = 1\n"
         "[event]\ncourse = msr_a\n",
         "events/o.ini", &warnings);
     CHECK(l && l->home && l->home->items.size() == 1 && l->options_page);
@@ -263,7 +263,7 @@ TEST(mod_events_options_page) {
     if (l && l->options_page) {
         const db::ModEventList::OptionsPage& g = *l->options_page;
         CHECK(g.picture == "front/options.png" && g.dim > 0.19f && g.scenery_all == "EVERYTHING" && g.scenery == "SCENERY" && g.help_hud == "Soon.");
-        CHECK(g.table_x == 300 && g.row_height == 24 && g.row_scale > 0.74f && g.row_scale < 0.76f && g.help_x == -1 && g.hud_own == "OWN");
+        CHECK(g.table_x == 300 && g.row_height == 24 && g.row_scale > 0.74f && g.row_scale < 0.76f && g.help_x == -1 && g.hud_own == "OWN" && g.hud_gt4_grey == "GREY");
     }
     CHECK(warnings.size() == 1); // nope
 }
@@ -488,6 +488,7 @@ TEST(mod_events_race_hud) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
         "[race_hud]\ndial = front/hud/dial.png\nlap = LAP %dof%d\ngears = 1ST, 2ND\ndial_x = 482\npivot_x = 68.5\nred_value = x\nnope = 1\n"
+        "pause_title = ALL STOP\npause_reset = RESET\npause_y = 170\n"
         "[event]\ncourse = msr_a\n",
         "events/h.ini", &warnings);
     CHECK(l && l->race_hud);
@@ -495,5 +496,6 @@ TEST(mod_events_race_hud) {
     const db::ModRaceHud& h = *l->race_hud;
     CHECK(h.dial == "front/hud/dial.png" && h.lap == "LAP %dof%d" && h.gears == "1ST, 2ND");
     CHECK(h.dial_x == 482.0f && h.pivot_x == 68.5f && h.red_value == 62.0f);
+    CHECK(h.pause_title == "ALL STOP" && h.pause_reset == "RESET" && h.pause_quit == "QUIT RACE" && h.pause_y == 170.0f);
     CHECK(warnings.size() == 2); // red_value x, nope
 }

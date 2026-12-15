@@ -144,6 +144,9 @@ public:
     bool mph() const;
     // The speed in mph (else km/h): the options' unit (unit_velocity); the disc's region by default.
     void set_mph(bool on);
+    // Ours: the display's blues (its pictures, words and shapes bluer than red: blue, light blue, cyan) drawn in this grey times
+    // their brightness (0 as they are; a mod list's "GT4 grey" display). Before the display's first draw.
+    void set_grey(float level);
     // The menus' language (the options' `language`: Europe's player's choice): its pictures' pack
     // (race_display/gt4/<language>/display.gpb) and words (rtext/race<language>.rt2) where the disc has them.
     void set_language(App& app, const std::string& language);

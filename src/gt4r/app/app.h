@@ -547,6 +547,7 @@ class StyleCount;
 }
 namespace db {
 struct ModRaceHud;
+struct ModEventList;
 }
 
 struct RaceStart {
@@ -596,6 +597,12 @@ struct RaceStart {
     // target it shows (ms; 0 none), the player's car's odometer before the race (meters), and the meters the car ran told at
     // the race's end (not watched or replayed).
     std::shared_ptr<const db::ModRaceHud> own_hud;
+    // Ours: the mod list of the race (its menus' look: the race's pause drawn as its pages are, with own_hud's words).
+    std::shared_ptr<const db::ModEventList> mod_list;
+    // Ours: the list's own display's words and looks for the race's pause alone (the game's display kept: own_hud empty), and the
+    // game's display with its blues in this grey (0 as it is: the list's options' "GT4 grey").
+    std::shared_ptr<const db::ModRaceHud> pause_hud;
+    float hud_grey = 0;
     s64 hud_target_ms = 0;
     double odometer_m = 0;
     std::function<void(double)> on_trip;

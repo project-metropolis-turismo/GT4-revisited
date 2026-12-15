@@ -4,7 +4,7 @@
 // text of the row under the cursor. Up and Down move; Cross on an option picks it: its value shaken instead of its words,
 // the arrows then go through its values, Cross keeps the one shown (a value not made yet: refused) and Triangle puts the
 // one before back. Cross on Back or Triangle returns. The options are kept for the list in config.ini
-// ([quickrace_mod_options] <list>#scenery = lists | all, <list>#hud = gt4 | own) and applied once kept.
+// ([quickrace_mod_options] <list>#scenery = lists | all, <list>#hud = gt4 | own | gt4_grey) and applied once kept.
 
 #include "gt4r/app/app.h"
 #include "gt4r/app/mod_menu_draw.h"
@@ -61,7 +61,8 @@ public:
             items_font_.set_scale(home_.item_scale);
         if (!home_.help_font.empty()) help_font_.load(app.renderer(), *vfs, home_.help_font);
         scenery_ = app.config().get(kOptionsSection, list_ + "#scenery").value_or("lists") == "all" ? 1 : 0;
-        hud_ = own_hud_ && app.config().get(kOptionsSection, list_ + "#hud").value_or("own") == "own" ? 1 : 0; // (the list's own: by default)
+        const std::string hud = app.config().get(kOptionsSection, list_ + "#hud").value_or("own"); // (the list's own: by default)
+        hud_ = hud == "gt4_grey" ? 2 : own_hud_ && hud == "own" ? 1 : 0;
     }
     ~ModOptionsScreen() override {
         if (picture_) SDL_DestroyTexture(picture_);
@@ -89,7 +90,8 @@ public:
                 return beep("ok");
             }
             const int step = (pressed(PadButton::Right) || pressed(PadButton::Down)) - (pressed(PadButton::Left) || pressed(PadButton::Up));
-            if (step) value(cursor_) = (value(cursor_) + step + 2) % 2, beep("cursor");
+            const int n = cursor_ == kHud ? 3 : 2;
+            if (step) value(cursor_) = (value(cursor_) + step + n) % n, beep("cursor");
             return;
         }
         if (pressed(PadButton::Triangle)) return beep("cancel"), app.pop();
@@ -144,7 +146,7 @@ public:
                                 !(under && editing_) || !shown_made);
         };
         const std::string* scenery[] = {&page_.scenery_lists, &page_.scenery_all};
-        const std::string* hud[] = {&page_.hud_gt4, &page_.hud_own};
+        const std::string* hud[] = {&page_.hud_gt4, &page_.hud_own, &page_.hud_gt4_grey};
         row(kScenery, page_.scenery, scenery[scenery_], true);
         row(kHud, page_.hud, hud[hud_], made(kHud, hud_));
         row(kBack, page_.back, nullptr, true);
@@ -164,17 +166,17 @@ private:
     db::ModEventList::OptionsPage page_;
     SDL_Texture* picture_ = nullptr;
     PictureFont items_font_, help_font_;
-    int scenery_ = 0, hud_ = 0; // (scenery: 0 the lists, 1 all; hud: 0 GT4's, 1 the list's own)
+    int scenery_ = 0, hud_ = 0; // (scenery: 0 the lists, 1 all; hud: 0 GT4's, 1 the list's own, 2 GT4's in the list's grey)
     bool own_hud_ = false;      // (the list has its own: [race_hud])
     int cursor_ = 0, before_ = 0;
     bool editing_ = false;
 
     int& value(int item) { return item == kHud ? hud_ : scenery_; }
-    bool made(int item, int v) const { return item != kHud || v == 0 || own_hud_; } // (the list's own HUD: with its [race_hud])
+    bool made(int item, int v) const { return item != kHud || v != 1 || own_hud_; } // (the list's own HUD: with its [race_hud])
     // The value kept: saved for the list and applied.
     void keep(App& app) {
         app.config().set(kOptionsSection, list_ + "#scenery", scenery_ ? "all" : "lists");
-        app.config().set(kOptionsSection, list_ + "#hud", hud_ ? "own" : "gt4");
+        app.config().set(kOptionsSection, list_ + "#hud", hud_ == 2 ? "gt4_grey" : hud_ ? "own" : "gt4");
         app.save_config();
         apply_mod_options(app, list_);
     }

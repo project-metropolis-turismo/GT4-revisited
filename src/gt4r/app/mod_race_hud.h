@@ -13,6 +13,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <memory>
 #include <string>
 
 namespace gt4r {
@@ -24,8 +25,10 @@ public:
     ModRaceHudDrawer& operator=(const ModRaceHudDrawer&) = delete;
     ~ModRaceHudDrawer();
 
-    // Its pictures and fonts from the mod's files (those missing left out).
-    void load(SDL_Renderer* r, gt3r::Vfs& vfs, const db::ModRaceHud& hud);
+    // Its pictures and fonts from the mod's files (those missing left out); `list` the race's mod list (its menus' look for
+    // the pause).
+    void load(SDL_Renderer* r, gt3r::Vfs& vfs, const db::ModRaceHud& hud, const db::ModEventList* list = nullptr);
+    bool has_pause() const { return pause_font_.ok() && home_ != nullptr; }
     bool loaded() const { return loaded_; }
 
     // What the game's display does not carry.
@@ -35,6 +38,9 @@ public:
     };
     // Over the picture: `page` the 640 x 480 page's pixel in the renderer's units, `x0` its left.
     void draw(SDL_Renderer* r, float x0, float page, const HudState& s, const Extra& e) const;
+    // The race's pause in the list's menus' look over the picture dimmed: its title, then OPTIONS (dimmed unless
+    // `options`), the ghost's reset (dimmed, if it has words), QUIT RACE; `cursor` 0 on OPTIONS, 1 on QUIT RACE.
+    void draw_pause(SDL_Renderer* r, float x0, float page, float width, float height, int cursor, bool options, float clock) const;
     // The two red lines of a hit (`head`, then the penalty's word), at `a`.
     void draw_penalty(SDL_Renderer* r, float x0, float page, const std::string& head, float a) const;
 
@@ -43,7 +49,8 @@ private:
     void picture(SDL_Renderer* r, SDL_Texture* t, float cx, float cy, float page, float a) const;
 
     db::ModRaceHud hud_;
-    PictureFont font_, figures_, odometer_, message_;
+    PictureFont font_, figures_, odometer_, message_, pause_font_;
+    std::shared_ptr<const db::ModEventList::Home> home_;
     SDL_Texture* dial_ = nullptr;
     SDL_Texture* count_[4] = {nullptr, nullptr, nullptr, nullptr}; // 3, 2, 1, go
     bool loaded_ = false;

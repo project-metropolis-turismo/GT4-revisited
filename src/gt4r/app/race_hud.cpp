@@ -104,6 +104,23 @@ struct TextFrameScope {
     std::optional<race::DisplayFrame> was;
 };
 
+// Ours: the display's blues drawn in this grey instead (RaceHud::set_grey; 0 as they are): a colour bluer than red and about as
+// blue as green (blue, light blue, cyan) as the grey times its brightest channel, any other colour as it is.
+float g_grey = 0;
+void regrey(float& r, float& g, float& b) {
+    if (g_grey > 0 && b > r + 0.06f && b + 0.1f >= g) r = g = b = std::max({r, g, b}) * g_grey;
+}
+void regrey(u8& r, u8& g, u8& b) {
+    if (g_grey <= 0) return;
+    float f[3] = {float(r) / 255, float(g) / 255, float(b) / 255};
+    regrey(f[0], f[1], f[2]);
+    r = u8(std::lround(f[0] * 255)), g = u8(std::lround(f[1] * 255)), b = u8(std::lround(f[2] * 255));
+}
+void color_mod(SDL_Texture* t, u8 r, u8 g, u8 b) {
+    regrey(r, g, b);
+    SDL_SetTextureColorMod(t, r, g, b);
+}
+
 } // namespace
 
 // A glyph's place in a font's disc picture (`src`) moved to the picture drawn (menu::shown_atlas).
@@ -179,7 +196,12 @@ struct RaceHud::Impl {
         if (!img.width || !img.height) return nullptr;
         SDL_Texture* t = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img.width), int(img.height));
         if (!t) return nullptr;
-        SDL_UpdateTexture(t, nullptr, img.rgba.data(), int(img.width * 4));
+        if (g_grey > 0) { // (ours: its blues in the grey)
+            std::vector<u8> px(reinterpret_cast<const u8*>(img.rgba.data()), reinterpret_cast<const u8*>(img.rgba.data()) + size_t(img.width) * img.height * 4);
+            for (size_t i = 0; i + 3 < px.size(); i += 4) regrey(px[i], px[i + 1], px[i + 2]);
+            SDL_UpdateTexture(t, nullptr, px.data(), int(img.width * 4));
+        } else
+            SDL_UpdateTexture(t, nullptr, img.rgba.data(), int(img.width * 4));
         shape::mark(t, img);
         SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
         SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
@@ -222,7 +244,7 @@ struct RaceHud::Impl {
         if (!p.texture || opacity <= 0 || part <= 0) return;
         Rgba8 c = race::gs_color(tint, opacity);
         if (straight) c.r = u8(tint & 0xFF), c.g = u8((tint >> 8) & 0xFF), c.b = u8((tint >> 16) & 0xFF);
-        SDL_SetTextureColorMod(p.texture, c.r, c.g, c.b);
+        color_mod(p.texture, c.r, c.g, c.b);
         SDL_SetTextureAlphaMod(p.texture, c.a);
         float w = 0, h = 0;
         SDL_GetTextureSize(p.texture, &w, &h);
@@ -306,7 +328,7 @@ struct RaceHud::Impl {
                 scale_to_atlas(src, *g.font, f.variant);
             }
             if (!atlas) continue;
-            SDL_SetTextureColorMod(atlas, c.r, c.g, c.b);
+            color_mod(atlas, c.r, c.g, c.b);
             SDL_SetTextureAlphaMod(atlas, c.a);
             const SDL_FRect dst = to_ui({left + g.x, race::frame_to_canvas_y(fr, float(at.top) + g.y), g.w, g.h * down});
             shape::render_texture(r, atlas, &src, &dst);
@@ -322,6 +344,7 @@ struct RaceHud::Impl {
         SDL_Vertex v{};
         v.position = to_ui(x, y);
         v.color = {float(red) / 255, float(green) / 255, float(blue) / 255, std::clamp(alpha, 0.0f, 1.0f)};
+        regrey(v.color.r, v.color.g, v.color.b);
         return v;
     }
 
@@ -466,6 +489,7 @@ void RaceHud::set_language(App& app, const std::string& language) {
 }
 
 RaceHud::~RaceHud() {
+    g_grey = 0; // (ours: the next display as it is)
     for (auto& [name, p] : impl_->pictures)
         if (p.texture) SDL_DestroyTexture(p.texture);
     for (auto& [key, t] : impl_->atlases)
@@ -542,6 +566,7 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
         for (int j = 0; j < 4; ++j)
             ch[j] = std::clamp(float((c >> (8 * j)) & 0xFF) / (j < 3 && !textured ? 255.0f : 128.0f) * d.mul[j] + d.add[j], 0.0f, 1.0f);
         o.r = ch[0], o.g = ch[1], o.b = ch[2], o.a = ch[3];
+        regrey(o.r, o.g, o.b);
         return o;
     };
     // A gradient (fill kind 1) as a ramp along the fill matrix's u, 256 texels for 0 .. 1, held at its ends: each texel the
@@ -731,7 +756,7 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
             SDL_FColor c = colour(t.color, d);
             float* rgb[3] = {&c.r, &c.g, &c.b};
             for (int j = 0; j < 3; ++j) *rgb[j] = std::clamp(float((t.color >> (8 * j)) & 0xFF) / 255.0f * d.mul[j] + d.add[j], 0.0f, 1.0f);
-            SDL_SetTextureColorMod(atlas, u8(c.r * 255), u8(c.g * 255), u8(c.b * 255));
+            color_mod(atlas, u8(c.r * 255), u8(c.g * 255), u8(c.b * 255));
             SDL_SetTextureAlphaMod(atlas, u8(std::clamp(c.a, 0.0f, 1.0f) * 255));
             const shape::Anchor anchor(to_ui(bx + (align == 1 ? bw * 0.5f : align == 2 ? bw : 0.0f), 0).x); // (picture_shape.h)
             for (const menu::PlacedGlyph& g : lay.glyphs) {
@@ -741,7 +766,7 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
                 if (!g.font) { // a double-byte cell, in the field's colour
                     SDL_Texture* cell = m.kanji_cell(st, f.variant, g, src);
                     if (!cell) continue;
-                    SDL_SetTextureColorMod(cell, u8(c.r * 255), u8(c.g * 255), u8(c.b * 255));
+                    color_mod(cell, u8(c.r * 255), u8(c.g * 255), u8(c.b * 255));
                     SDL_SetTextureAlphaMod(cell, u8(std::clamp(c.a, 0.0f, 1.0f) * 255));
                     shape::render_texture(m.r, cell, &src, &dst);
                     continue;
@@ -751,7 +776,7 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
                     if (!other) other = m.make_texture(menu::shown_atlas(*g.font, 1));
                     if (!other) continue;
                     scale_to_atlas(src, *g.font, 1);
-                    SDL_SetTextureColorMod(other, g.color.r, g.color.g, g.color.b);
+                    color_mod(other, g.color.r, g.color.g, g.color.b);
                     SDL_SetTextureAlphaMod(other, u8(float(g.color.a) * std::clamp(c.a, 0.0f, 1.0f)));
                     shape::render_texture(m.r, other, &src, &dst);
                     continue;
@@ -766,6 +791,7 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
 bool RaceHud::ready() const { return impl_->layout.valid() && impl_->pack && !impl_->font_by_name.empty(); }
 bool RaceHud::split_ready() const { return ready() && impl_->split[0].valid() && impl_->split[1].valid(); }
 bool RaceHud::mph() const { return impl_->mph; }
+void RaceHud::set_grey(float level) { g_grey = std::max(0.0f, level); }
 void RaceHud::set_mph(bool on) {
     if (impl_->mph == on) return;
     impl_->mph = on;
@@ -936,7 +962,7 @@ void RaceHud::Impl::draw_map(const HudState& s) {
     const bool lettered = s.letters.size() == s.cars.size() && !s.letters.empty(); // (the network races': carptr_0 .. carptr_5)
     auto letter = [&](size_t i) -> const Picture& { return picture("carptr_" + std::to_string(std::clamp(s.letters[i], 0, 5))); };
     if (!s.cars.empty() && !lettered) marker(target, s.cars[0], 0x80000000u, s.opacity); // the player's, black, under the map
-    SDL_SetTextureColorMod(map_texture, 255, 255, 255);
+    color_mod(map_texture, 255, 255, 255);
     SDL_SetTextureAlphaMod(map_texture, u8(255 * std::clamp(s.opacity, 0.0f, 1.0f)));
     const SDL_FRect dst = to_ui(at);
     SDL_RenderTexture(r, map_texture, nullptr, &dst); // (the map at its place: the cars are placed on it)
@@ -955,7 +981,7 @@ void RaceHud::draw_map_on_screen(float x, float y, float k, std::span<const Mark
     Impl& m = *impl_;
     if (!m.map_texture || opacity <= 0) return;
     const float w = float(m.map.image.width), h = float(m.map.image.height);
-    SDL_SetTextureColorMod(m.map_texture, 255, 255, 255);
+    color_mod(m.map_texture, 255, 255, 255);
     SDL_SetTextureAlphaMod(m.map_texture, u8(255 * std::clamp(opacity, 0.0f, 1.0f)));
     const SDL_FRect dst{x, y, w * k, h * k};
     SDL_RenderTexture(m.r, m.map_texture, nullptr, &dst); // (at its place: the cars are placed on it)
@@ -964,7 +990,7 @@ void RaceHud::draw_map_on_screen(float x, float y, float k, std::span<const Mark
         if (!pic.texture) continue;
         float mx, my;
         m.map.map(mk.x, mk.z, mx, my);
-        SDL_SetTextureColorMod(pic.texture, 255, 255, 255);
+        color_mod(pic.texture, 255, 255, 255);
         SDL_SetTextureAlphaMod(pic.texture, u8(255 * std::clamp(opacity, 0.0f, 1.0f)));
         const SDL_FRect d{x + (mx - pic.w / 2) * k, y + (my - pic.h / 2) * k, pic.w * k, pic.h * k};
         shape::render_texture(m.r, pic.texture, nullptr, &d);
@@ -989,7 +1015,7 @@ void RaceHud::draw_map_box(float cx, float cy, float size, std::span<const Lette
     if (!(w > 0) || !(h > 0)) return;
     const float k = size / std::max(w, h);
     const DisplayRect at{cx - w * k / 2, cy - h * k / 2, w * k, h * k};
-    SDL_SetTextureColorMod(m.map_texture, 255, 255, 255);
+    color_mod(m.map_texture, 255, 255, 255);
     SDL_SetTextureAlphaMod(m.map_texture, 255);
     const SDL_FRect dst = to_ui(at);
     SDL_RenderTexture(m.r, m.map_texture, nullptr, &dst); // (at its place: the cars are placed on it)
@@ -1313,7 +1339,7 @@ void RaceHud::Impl::draw_bars(const HudState& s, float x, float y) {
         // (The bars' pictures are white where lit and the program's tint brightens past 0x80, which a
         // texture's colour can't: the tint itself is the colour, as the original's light blue shows.)
         const Rgba8 c = race::gs_color(tint, o);
-        SDL_SetTextureColorMod(p.texture, u8(tint & 0xFF), u8((tint >> 8) & 0xFF), u8((tint >> 16) & 0xFF));
+        color_mod(p.texture, u8(tint & 0xFF), u8((tint >> 8) & 0xFF), u8((tint >> 16) & 0xFF));
         SDL_SetTextureAlphaMod(p.texture, c.a);
         float tw = 0, th = 0;
         SDL_GetTextureSize(p.texture, &tw, &th);
@@ -1548,7 +1574,7 @@ void RaceHud::Impl::draw_menu_text(const char* font_name, int variant, float x, 
             scale_to_atlas(src, *g.font, g.font == f.font ? f.variant : 1);
         }
         if (!atlas) continue;
-        SDL_SetTextureColorMod(atlas, g.color.r, g.color.g, g.color.b);
+        color_mod(atlas, g.color.r, g.color.g, g.color.b);
         SDL_SetTextureAlphaMod(atlas, u8(float(g.color.a) * std::clamp(opacity, 0.0f, 1.0f)));
         const SDL_FRect dst = to_ui({g.x, g.y, g.w, g.h});
         shape::render_texture(r, atlas, &src, &dst);

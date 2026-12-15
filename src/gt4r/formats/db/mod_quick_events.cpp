@@ -784,7 +784,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             using P = ModEventList::OptionsPage;
             static const std::map<std::string, std::string P::*> texts{
                 {"title", &P::title}, {"picture", &P::picture}, {"scenery", &P::scenery}, {"scenery_lists", &P::scenery_lists},
-                {"scenery_all", &P::scenery_all}, {"hud", &P::hud}, {"hud_gt4", &P::hud_gt4}, {"hud_own", &P::hud_own}, {"back", &P::back},
+                {"scenery_all", &P::scenery_all}, {"hud", &P::hud}, {"hud_gt4", &P::hud_gt4}, {"hud_own", &P::hud_own}, {"hud_gt4_grey", &P::hud_gt4_grey}, {"back", &P::back},
                 {"help_title", &P::help_title}, {"help_scenery", &P::help_scenery}, {"help_hud", &P::help_hud}, {"help_back", &P::help_back}};
             static const std::map<std::string, int P::*> numbers{
                 {"table_x", &P::table_x}, {"table_y", &P::table_y}, {"table_width", &P::table_width}, {"row_height", &P::row_height},
@@ -843,7 +843,8 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"dial", &P::dial}, {"font", &P::font}, {"figures_font", &P::figures_font}, {"odometer_font", &P::odometer_font},
                 {"count_3", &P::count_3}, {"count_2", &P::count_2}, {"count_1", &P::count_1}, {"count_go", &P::count_go},
                 {"this_lap", &P::this_lap}, {"target", &P::target}, {"fastest", &P::fastest}, {"lap", &P::lap}, {"penalty", &P::penalty},
-                {"unit", &P::unit}, {"gears", &P::gears}, {"reverse", &P::reverse}, {"neutral", &P::neutral}, {"none", &P::none}};
+                {"unit", &P::unit}, {"gears", &P::gears}, {"reverse", &P::reverse}, {"neutral", &P::neutral}, {"none", &P::none},
+                {"pause_title", &P::pause_title}, {"pause_options", &P::pause_options}, {"pause_reset", &P::pause_reset}, {"pause_quit", &P::pause_quit}};
             static const std::map<std::string, float P::*> numbers{
                 {"dial_x", &P::dial_x}, {"dial_y", &P::dial_y}, {"pivot_x", &P::pivot_x}, {"pivot_y", &P::pivot_y},
                 {"needle_from", &P::needle_from}, {"needle_sweep", &P::needle_sweep}, {"needle_top", &P::needle_top},
@@ -854,7 +855,8 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"odometer_y", &P::odometer_y}, {"odometer_step", &P::odometer_step}, {"gear_x", &P::gear_x}, {"gear_y", &P::gear_y},
                 {"speed_right", &P::speed_right}, {"speed_y", &P::speed_y}, {"message_x", &P::message_x}, {"message_y", &P::message_y},
                 {"message_step", &P::message_step}, {"message_scale", &P::message_scale}, {"count_x", &P::count_x}, {"count_y", &P::count_y},
-                {"count_r", &P::count_r}, {"count_g", &P::count_g}, {"count_b", &P::count_b}, {"shadow", &P::shadow}, {"shadow_alpha", &P::shadow_alpha}, {"grey", &P::grey}, {"mile_m", &P::mile_m}, {"speed_k", &P::speed_k}};
+                {"count_r", &P::count_r}, {"count_g", &P::count_g}, {"count_b", &P::count_b}, {"shadow", &P::shadow}, {"shadow_alpha", &P::shadow_alpha}, {"pause_title_y", &P::pause_title_y}, {"pause_y", &P::pause_y},
+                {"pause_step", &P::pause_step}, {"pause_scale", &P::pause_scale}, {"grey", &P::grey}, {"mile_m", &P::mile_m}, {"speed_k", &P::speed_k}};
             if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
             else if (const auto f = numbers.find(key); f != numbers.end()) {
                 char* end = nullptr;

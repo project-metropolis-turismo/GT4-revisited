@@ -1,6 +1,7 @@
 #include "gt4r/app/mod_race_hud.h"
 
 #include "base/config.h"
+#include "gt4r/app/mod_menu_draw.h"
 #include "vfs/vfs.h"
 
 #include <algorithm>
@@ -38,8 +39,12 @@ ModRaceHudDrawer::~ModRaceHudDrawer() {
         if (t) SDL_DestroyTexture(t);
 }
 
-void ModRaceHudDrawer::load(SDL_Renderer* r, gt3r::Vfs& vfs, const db::ModRaceHud& hud) {
+void ModRaceHudDrawer::load(SDL_Renderer* r, gt3r::Vfs& vfs, const db::ModRaceHud& hud, const db::ModEventList* list) {
     hud_ = hud;
+    if (list && list->home && !list->home->item_font.empty() && pause_font_.load(r, vfs, list->home->item_font)) {
+        home_ = std::make_shared<const db::ModEventList::Home>(*list->home);
+        pause_font_.set_scale(hud.pause_scale);
+    }
     const auto png = [&](const std::string& path) -> SDL_Texture* {
         return !path.empty() && vfs.exists(path) ? load_mod_png(r, vfs, path, SDL_SCALEMODE_LINEAR) : nullptr;
     };
@@ -102,7 +107,7 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
         if (dial_) {
             float w = 0, h = 0;
             SDL_GetTextureSize(dial_, &w, &h);
-            SDL_SetTextureColorModFloat(dial_, 1, 1, 1), SDL_SetTextureAlphaModFloat(dial_, a);
+            SDL_SetTextureColorModFloat(dial_, g, g, g), SDL_SetTextureAlphaModFloat(dial_, a); // (the display's grey: its red too)
             const SDL_FRect d{X(hud_.dial_x), Y(hud_.dial_y), w * page, h * page};
             SDL_RenderTexture(r, dial_, nullptr, &d);
         }
@@ -147,10 +152,14 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
         for (std::string_view t : gt3r::split(hud_.gears, ',')) gears.emplace_back(gt3r::trim(t));
         const std::string gear = s.gear < 0 ? hud_.reverse : s.gear == 0 ? hud_.neutral
                                  : size_t(s.gear) <= gears.size() ? gears[size_t(s.gear - 1)] : std::to_string(s.gear);
-        text(r, figures_, gear, X(hud_.gear_x), Y(hud_.gear_y), page, grey);
-        char sp[32];
-        std::snprintf(sp, sizeof sp, "%d ", int(std::lround(std::fabs(s.speed) * hud_.speed_k)));
-        right(figures_, sp + hud_.unit, hud_.speed_right, hud_.speed_y, grey);
+        // (no shadow under the dial's words: the meter's own figures)
+        if (figures_.ok()) {
+            figures_.draw(r, gear, X(hud_.gear_x), Y(hud_.gear_y), page, grey);
+            char sp[32];
+            std::snprintf(sp, sizeof sp, "%d ", int(std::lround(std::fabs(s.speed) * hud_.speed_k)));
+            const std::string speed = sp + hud_.unit;
+            figures_.draw(r, speed, X(hud_.speed_right) - figures_.width(speed, page), Y(hud_.speed_y), page, grey);
+        }
     }
 
     // The middle: the start's count as its pictures, any other message in the display's font.
@@ -159,6 +168,32 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
         const int k = s.message == "3" ? 0 : s.message == "2" ? 1 : s.message == "1" ? 2 : s.message == "START" || s.message == "GO" ? 3 : -1;
         if (k >= 0 && count_[k]) picture(r, count_[k], X(hud_.count_x), Y(hud_.count_y), page, ma);
         else if (message_.ok()) text(r, message_, s.message, X(hud_.message_x) - message_.width(s.message, page) / 2, Y(hud_.count_y), page, {g, g, g, ma});
+    }
+}
+
+void ModRaceHudDrawer::draw_pause(SDL_Renderer* r, float x0, float page, float width, float height, int cursor, bool options,
+                                  float clock) const {
+    if (!has_pause()) return;
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColorFloat(r, 0, 0, 0, 0.7f);
+    const SDL_FRect all{0, 0, width, height};
+    SDL_RenderFillRect(r, &all);
+    const float cx = x0 + hud_.message_x * page;
+    const float g = 0.67f;
+    pause_font_.draw(r, hud_.pause_title, cx - pause_font_.width(hud_.pause_title, page) / 2, hud_.pause_title_y * page, page, {g, g, g, 1});
+    struct Item {
+        const std::string* words;
+        bool on;
+        int index;
+    };
+    std::vector<Item> items{{&hud_.pause_options, options, 0}};
+    if (!hud_.pause_reset.empty()) items.push_back({&hud_.pause_reset, false, -1});
+    items.push_back({&hud_.pause_quit, true, 1});
+    float y = hud_.pause_y * page;
+    for (const Item& it : items) {
+        mod_menu::draw_item(r, pause_font_, *home_, *it.words, cx - pause_font_.width(*it.words, page) / 2, y, page, 1, it.on && cursor == it.index, clock,
+                            !it.on);
+        y += hud_.pause_step * page;
     }
 }
 

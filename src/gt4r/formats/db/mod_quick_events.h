@@ -156,7 +156,7 @@
 //                                   ; Cross keeps it, Triangle puts it back. Triangle or back return.
 //   picture = front/options.png     ; optional: its picture (else [home]'s), darkened by `dim`; title: the tab
 //   scenery = SCENERY, scenery_lists = VISIBLE ONLY, scenery_all = ALL ; the item and its values' words
-//   hud = HUD, hud_gt4 = GT4, hud_own = OWN, back = BACK
+//   hud = HUD, hud_gt4 = GT4, hud_own = OWN, hud_gt4_grey = GT4 GREY (GT4's display, its blues in [race_hud] grey), back = BACK
 //   help_scenery =, help_hud =, help_back = ; each item's help text (help_title: their gold line)
 //   table_x = 56, table_y = 93      ; (each its own line) the table's left and top, table_width wide, row_height a row
 //   table_width = 280, row_height = 24
@@ -302,6 +302,10 @@ struct ModRaceHud {
     std::string dial, font, figures_font, odometer_font, count_3, count_2, count_1, count_go;
     std::string this_lap = "This Lap", target = "Target", fastest = "Best", lap = "LAP %d/%d", penalty = "Penalty", unit = "MPH";
     std::string gears = "1,2,3,4,5,6,7", reverse = "R", neutral = "N", none = "-:--.---";
+    // The race's pause in the list's menus' look: its title and items (the items' font at pause_scale of its size, centred
+    // on message_x), grey, white, the unavailable dimmed.
+    std::string pause_title = "PAUSED", pause_options = "OPTIONS", pause_reset = "", pause_quit = "QUIT RACE";
+    float pause_title_y = 129.6f, pause_y = 166.6f, pause_step = 23.4f, pause_scale = 0.695f;
     float dial_x = 482, dial_y = 316, pivot_x = 68.5f, pivot_y = 68.5f, needle_from = 145.2f, needle_sweep = 251.3f, needle_top = 80;
     float needle_length = 68, needle_tail = 16, needle_width = 4.5f, red_value = 62;
     float label_x = 19, this_lap_y = 32, lap_time_y = 51, right_x = 637, target_y = 32, target_value_y = 51, fastest_y = 92;
@@ -421,7 +425,7 @@ struct ModEventList {
     // The list's options ([options_page]).
     struct OptionsPage {
         std::string title = "Options", picture, scenery = "SCENERY", scenery_lists = "VISIBLE ONLY", scenery_all = "ALL", hud = "HUD", hud_gt4 = "GT4",
-                    hud_own = "OWN", back = "BACK", help_title, help_scenery, help_hud, help_back;
+                    hud_own = "OWN", hud_gt4_grey = "GT4 GREY", back = "BACK", help_title, help_scenery, help_hud, help_back;
         float dim = -1; // (below 0: [home]'s)
         int table_x = 56, table_y = 93, table_width = 280, row_height = 24, text_x = 64;
         int help_x = -1, help_y = -1, help_width = -1; // (below 0: [home]'s)

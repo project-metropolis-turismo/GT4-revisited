@@ -4191,12 +4191,17 @@ public:
             mod_after_ = 0, mod_fade_ = -1, mod_tv_ = mod_replay_ = mod_paused_ = false;
             fly_font_path_ = chosen->flythrough_font;
             style_shown_ = chosen->style_shown, pop_slide_ = chosen->pop_slide, pop_hit_ = chosen->pop_hit;
-            own_hud_draw_.reset();
+            own_hud_draw_.reset(), pause_draw_.reset();
             if (chosen->own_hud && app.vfs()) {
                 own_hud_draw_ = std::make_unique<ModRaceHudDrawer>();
-                own_hud_draw_->load(app.renderer(), *app.vfs(), *chosen->own_hud);
+                own_hud_draw_->load(app.renderer(), *app.vfs(), *chosen->own_hud, chosen->mod_list.get());
                 if (!own_hud_draw_->loaded()) own_hud_draw_.reset();
+            } else if (chosen->pause_hud && app.vfs()) { // (the game's display: the list's pause alone)
+                pause_draw_ = std::make_unique<ModRaceHudDrawer>();
+                pause_draw_->load(app.renderer(), *app.vfs(), *chosen->pause_hud, chosen->mod_list.get());
+                if (!pause_draw_->has_pause()) pause_draw_.reset();
             }
+            hud_grey_ = chosen->hud_grey;
             hud_target_ms_ = chosen->hud_target_ms, odometer_m_ = chosen->odometer_m, on_trip_ = chosen->on_trip, trip_live_ = 0, go_t_ = -1;
             if (pop_picture_) SDL_DestroyTexture(pop_picture_), pop_picture_ = nullptr;
             if (!chosen->pop_picture.empty() && app.vfs() && app.vfs()->exists(chosen->pop_picture))
@@ -5031,11 +5036,12 @@ public:
                     // Its count: 3, 2, 1 (the game's 5 and 4 left out), then GO held 3 s, its last quarter fading.
                     HudState own = hud_state_;
                     if (own.message == "5" || own.message == "4") own.message.clear();
-                    if (own.message == "START") go_t_ = std::max(go_t_, 0.0f);
+                    const bool start = !own.message.empty() && own.message == hud_->word("RaceStart"); // (the game's word for it)
+                    if (start) go_t_ = std::max(go_t_, 0.0f);
                     if (go_t_ >= 0) {
                         go_t_ += float(double(App::frame_time_ns()) / 1e9);
                         if (go_t_ < 3) own.message = "GO", own.message_opacity = std::clamp((3 - go_t_) / 0.25f, 0.0f, 1.0f);
-                        else if (own.message == "START") own.message.clear();
+                        else if (start) own.message.clear();
                     }
                     const float page = float(Ui::kHeight) / 480.0f, x0 = (ui.width() - 640 * page) / 2;
                     own_hud_draw_->draw(app.renderer(), x0, page, own, {hud_target_ms_, odometer_m_});
@@ -5165,6 +5171,10 @@ public:
         if (paused_) {
             if (online_) {
                 online_ui_.draw_pause(ui, gt3r::net::online().is_host(), pause_leaving_);
+            } else if (own_paused_) {
+                const float page = float(Ui::kHeight) / 480.0f;
+                pauser()->draw_pause(app.renderer(), (ui.width() - 640 * page) / 2, page, ui.width(), float(Ui::kHeight), own_item_, true,
+                                          float(fly_t_));
             } else if (pause_ && hud_) {
                 hud_->draw_movie(*pause_movie_, *pause_);
             } else {
@@ -5834,6 +5844,21 @@ private:
             return;
         }
         race_->pause_sound(true);
+        if (own_pause()) { // (ours: the list's own pause first; its OPTIONS opens the game's)
+            own_paused_ = true, own_item_ = 1;
+            return;
+        }
+        open_pause_movie(app);
+    }
+    // Ours: a mod event's pause in its list's look (RaceStart::own_hud, mod_list).
+    bool own_pause() const { return pauser() && mod_event_; }
+    // The list's pause's drawer: its own display's, else the one kept for the pause alone (none: the game's pause).
+    const ModRaceHudDrawer* pauser() const {
+        if (own_hud_draw_ && own_hud_draw_->has_pause()) return own_hud_draw_.get();
+        return pause_draw_.get();
+    }
+    // The game's pause: its movie.
+    void open_pause_movie(App& app) {
         if (!pause_movie_) {
             try {
                 for (const std::string& path : race_movie(app, "pause.strb"))
@@ -5907,7 +5932,13 @@ private:
             const int held = pressed ? pressed : m.held(PadButton::R1) ? 1 : m.held(PadButton::L1) ? -1 : 0;
             if (const int dir = pause_song_hold_.update(pressed, held, dt)) skip_song(dir);
         }
-        if (!pause_) {
+        if (own_paused_) { // (ours: Start or Triangle go on; OPTIONS the game's pause, QUIT RACE leaves)
+            fly_t_ += dt;
+            if (m.pressed(PadButton::Up) || m.pressed(PadButton::Down)) own_item_ ^= 1;
+            if (m.pressed(PadButton::Start) || m.pressed(PadButton::Triangle)) close_pause("continue");
+            else if (m.pressed(PadButton::Cross) && own_item_ == 0) own_paused_ = false, open_pause_movie(app);
+            else if (m.pressed(PadButton::Cross) && own_item_ == 1) close_pause("exit");
+        } else if (!pause_) {
             // No movie: Start goes on, Triangle leaves.
             if (m.pressed(PadButton::Start)) close_pause("continue");
             else if (m.pressed(PadButton::Triangle)) close_pause("exit");
@@ -5946,7 +5977,7 @@ private:
         }
     }
     void close_pause(std::string result) { // (by value: the result given is often pause_result_ itself)
-        paused_ = false;
+        paused_ = false, own_paused_ = false;
         pause_.reset();
         pause_result_.clear();
         race_->pause_sound(false);
@@ -6388,7 +6419,8 @@ private:
     // Start pauses it (the shots held, Continue and Quit Race over them); any other button, or the shots run, starts the race.
     void update_flythrough(App& app, const MenuInput& m, double dt) {
         if (fly_paused_) {
-            if (m.pressed(PadButton::Up) || m.pressed(PadButton::Down)) fly_item_ ^= 1;
+            fly_t_ += dt;
+            if ((m.pressed(PadButton::Up) || m.pressed(PadButton::Down)) && !pauser()) fly_item_ ^= 1;
             if (m.pressed(PadButton::Start) || m.pressed(PadButton::Triangle) || (m.pressed(PadButton::Cross) && fly_item_ == 0)) fly_paused_ = false;
             else if (m.pressed(PadButton::Cross) && fly_item_ == 1) {
                 fly_on_ = fly_paused_ = false;
@@ -6398,7 +6430,7 @@ private:
             return;
         }
         if (m.pressed(PadButton::Start)) {
-            fly_paused_ = true, fly_item_ = 0;
+            fly_paused_ = true, fly_item_ = pauser() ? 1 : 0; // (the list's look: on QUIT RACE)
             return;
         }
         clock_ += dt;
@@ -6453,7 +6485,14 @@ private:
         if (mod_paused_) draw_two_items(ui, "CONTINUE", "SKIP REPLAY", mod_item_);
     }
     // The flythrough's pause: the picture dimmed, its two items centred, the one under the cursor bright.
-    void draw_fly_pause(Ui& ui) const { draw_two_items(ui, "CONTINUE", "QUIT RACE", fly_item_); }
+    void draw_fly_pause(Ui& ui) const {
+        if (const ModRaceHudDrawer* p = pauser()) { // (the list's look: OPTIONS not there yet, the cursor on QUIT RACE)
+            const float page = float(Ui::kHeight) / 480.0f;
+            return p->draw_pause(app_.renderer(), (ui.width() - 640 * page) / 2, page, ui.width(), float(Ui::kHeight), 1, false,
+                                             float(fly_t_));
+        }
+        draw_two_items(ui, "CONTINUE", "QUIT RACE", fly_item_);
+    }
     void draw_two_items(Ui& ui, const char* a, const char* b, int at) const {
         ui.fill(0, 0, ui.width(), Ui::kHeight, Color{0, 0, 0, 140});
         const char* items[] = {a, b};
@@ -7430,6 +7469,7 @@ private:
             }
             if (setup_.bspec) spectator_ = true;
             hud_ = std::make_unique<RaceHud>(app, race_->course().section(course::kSlotMiniMap));
+            hud_->set_grey(hud_grey_);
             prologue_hud_.reset();
             if (!hud_->ready()) { // (Prologue's display)
                 auto p = std::make_unique<PrologueHud>(app, race_->course().section(course::kSlotMiniMap));
@@ -7607,11 +7647,16 @@ private:
     std::shared_ptr<const race::StyleCount> style_shown_; // RaceStart::style_shown and its pop-ups
     std::string pop_slide_, pop_hit_;
     std::unique_ptr<ModRaceHudDrawer> own_hud_draw_; // RaceStart::own_hud
+    std::unique_ptr<ModRaceHudDrawer> pause_draw_;   // RaceStart::pause_hud (the game's display: the list's pause alone)
+    float hud_grey_ = 0;                             // RaceStart::hud_grey
     s64 hud_target_ms_ = 0;
     double odometer_m_ = 0;
     std::function<void(double)> on_trip_;
     float trip_live_ = 0; // (the meters the car ran, as the live race's display had them)
     float go_t_ = -1;     // (the own display's GO: seconds shown, below 0 not yet)
+    bool own_paused_ = false; // (the list's own pause up: own_pause())
+    int own_item_ = 1;        // (its item under the cursor: 0 OPTIONS, 1 QUIT RACE)
+    double fly_t_ = 0;        // (the pauses' own clock: their cursor's shake)
     SDL_Texture* pop_picture_ = nullptr;
     int pop_ups_ = 0, pop_hits_ = 0, pop_kind_ = 0; // (the counts seen; 0 none shown, 1 a slide's, 2 a hit's)
     float pop_t_ = 0;

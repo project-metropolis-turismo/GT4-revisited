@@ -527,7 +527,8 @@ private:
         for (const db::ModEventList& l : lists) {
             const int li = int(mod_lists_.size());
             mod_lists_.push_back({l.file, l.title, l.garage_slots, l.cars, l.chapters, l.kudos, l.car_cpf, l.home ? l.home->help_font : std::string(),
-                                  l.race_hud ? std::make_shared<const db::ModRaceHud>(*l.race_hud) : nullptr});
+                                  l.race_hud ? std::make_shared<const db::ModRaceHud>(*l.race_hud) : nullptr,
+                                  std::make_shared<const db::ModEventList>(l)});
             const std::string group = "Mods' events: " + l.title;
             Category garage{"Garage", group, {}};
             for (size_t k = 0; k < l.cars.size(); ++k) {
@@ -1112,8 +1113,11 @@ private:
                                 s.flythrough_font = l.help_font;
                                 if (l.kudos && style) s.pop_picture = l.kudos->pop_picture, s.pop_slide = l.kudos->pop_slide, s.pop_hit = l.kudos->pop_hit;
                                 // Its own display (the list's options: by default), the target on it, the car's odometer.
-                                if (l.race_hud && app.config().get("quickrace_mod_options", l.file + "#hud").value_or("own") == "own") {
-                                    s.own_hud = l.race_hud;
+                                const std::string hud = app.config().get("quickrace_mod_options", l.file + "#hud").value_or("own");
+                                if (l.race_hud) s.pause_hud = l.race_hud, s.mod_list = l.list; // (its pause in any case)
+                                if (hud == "gt4_grey") s.hud_grey = l.race_hud ? l.race_hud->grey : 0.75f;
+                                if (l.race_hud && hud == "own") {
+                                    s.own_hud = l.race_hud, s.mod_list = l.list;
                                     if (fly->goal == db::ModEvent::Goal::Lap || fly->goal == db::ModEvent::Goal::Time || fly->goal == db::ModEvent::Goal::Average)
                                         s.hud_target_ms = fly->time_ms;
                                     const std::string key = l.file + "#odometer:" + custom.car.label;
@@ -1654,6 +1658,7 @@ private:
         std::map<std::string, float> car_cpf;
         std::string help_font; // ([home]'s: the flythrough's caption)
         std::shared_ptr<const db::ModRaceHud> race_hud; // ([race_hud]: its own race display, as its options say)
+        std::shared_ptr<const db::ModEventList> list;   // (all of it: its menus' look for the race's pause)
     };
 
     // An event with a time goal: its race's outcome kept for the page before the Kudos (make_mod_results_screen):

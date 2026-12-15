@@ -422,7 +422,9 @@ A list's `[race_hud]` is its own race display, drawn over its events' races in p
 HUD OWN, by default; the game's map stays): the lap's time, the target and the fastest lap, the lap count once the line
 is crossed, a dial whose needle shows the revolutions (the car's red line where the dial's red begins), the car's
 odometer under it (kept for each car, `<list>#odometer:<car>`, its last figure rolling), the gear and the speed; the
-start's count as its pictures; a hit's two red lines. During the race, `[kudos]` `pop_picture` shows large and
+start's count as its pictures (then GO), a hit's two red lines; HUD GT4 GREY keeps the game's display with its blues in
+the list's grey. The list's pause (with `[race_hud]`, whichever display) dims the picture under its title and OPTIONS
+(the game's pause), the reset item dimmed and QUIT RACE, Start or Triangle going on. During the race, `[kudos]` `pop_picture` shows large and
 see-through in the middle as a slide climbs a level, `pop_slide`'s words over it (`pop_hit`'s alone as a hit counts).
 A home item with `opens = options`
 opens the list's `[options_page]`: whether the courses use their visibility lists or draw all their scenery (F7's
