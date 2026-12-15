@@ -2735,6 +2735,7 @@ public:
         // over 0.5 s. The picture under it: black at first (✔ the original's replays: until about 2.1 s, there by 2.9; its
         // fader was not read).
         h.card_opacity = h.replay_cover = 0, h.replay_shown = h.mini_logo = 1;
+        h.no_logo = bare_replay_ && replaying_;
         if ((replaying_ || demo) && view_time_ < 20 && !bare_replay_) { // (ours: a mod event's replay without its card)
             const float t = view_time_;
             h.card_opacity = std::clamp(std::min(t - 0.1f, 6.1f - t), 0.0f, 1.0f);
