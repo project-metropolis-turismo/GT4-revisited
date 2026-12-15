@@ -467,9 +467,11 @@ std::unique_ptr<Screen> make_quick_race_screen(App& app);
 // (an event's id): that event's page alone, leaving it leaves the screen.
 // `go`: with `event`, its race (Race) or its first race alone, not counted (Practice) started at once, the screen left when
 // it is over. `goal_ms` (above 0): with `event`, the time its goal asks for instead of its own (the player's target).
+// `joker`: a joker played on its race ([kudos] jokers_*: its Kudos doubled, the joker spent with its result).
 enum class ModListGo { Page, Race, Practice };
 std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list, const std::string& music = {}, bool garage = false,
-                                             const std::string& event = {}, ModListGo go = ModListGo::Page, long long goal_ms = 0);
+                                             const std::string& event = {}, ModListGo go = ModListGo::Page, long long goal_ms = 0,
+                                             bool joker = false);
 // A mod events list's front page (title_menu = yes): its picture and music, then the list (make_mod_list_screen). `on_leave`
 // runs as it closes (the title's music back).
 std::unique_ptr<Screen> make_mod_front_screen(App& app, const std::string& list, std::function<void()> on_leave);

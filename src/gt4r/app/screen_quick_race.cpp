@@ -187,8 +187,8 @@ public:
     // `only_list`: a mod events list's file (a front page's): its garage and chapters alone, under the list's title.
     // `garage`: open on the list's garage alone (Triangle there closes the screen).
     explicit QuickRaceScreen(App& app, std::string only_list = {}, std::string music = {}, bool garage = false, const std::string& event = {},
-                             ModListGo go = ModListGo::Page, long long goal_ms = 0)
-        : app_(app), music_(std::move(music)) {
+                             ModListGo go = ModListGo::Page, long long goal_ms = 0, bool joker = false)
+        : app_(app), music_(std::move(music)), joker_(joker && go == ModListGo::Race) {
         db::SpecDb* sdb = app.db();
         if (!sdb || !app.vfs()) throw FormatError("This disc's events are not read yet.");
         prologue_ = sdb->prologue();
@@ -1349,7 +1349,7 @@ private:
         }
         if (db::is_series(m)) {
             Series sr;
-            sr.event = int(&e - events_.data()), sr.grid = grid;
+            sr.event = int(&e - events_.data()), sr.grid = grid, sr.joker = joker_;
             sr.points.assign(grid.opponents.size() + 1, 0);
             sr.names.push_back("You (" + cars_->name(grid.car.label) + ")");
             for (const PickedCar& o : grid.opponents) sr.names.push_back(cars_->name(o.label));
@@ -1377,7 +1377,7 @@ private:
         if (kudos && rules) style = std::make_shared<race::StyleCount>(style_rules(*rules));
         std::function<void(const race::CarState&, float)> on_step;
         if (style) on_step = [style](const race::CarState& c, float dt) { style->step(c, dt); };
-        start_grid(app, grid, [this, id, key, m, kudos, kudos_key, rules, style](const menu::RaceResult& r) {
+        start_grid(app, grid, [this, id, key, m, kudos, kudos_key, rules, style, joker = joker_, list_at = e.list](const menu::RaceResult& r) {
             if (r.watched) return;
             const auto [won, said] = judge(m, r);
             mod_last_[id] = said;
@@ -1396,12 +1396,13 @@ private:
                     style->finish();
                     k.slides = style->slides(), k.slide_points = style->slide_points(), k.penalty_points = style->penalty_points();
                 }
-                const db::KudosParts parts = db::event_kudos_parts(*rules, m, k);
+                const db::KudosParts raw = db::event_kudos_parts(*rules, m, k), parts = joker ? db::with_joker(raw) : raw;
                 keep_parts(kudos_key, parts);
                 char b[32];
                 std::snprintf(b, sizeof b, "%.1f", double(parts.total));
-                app_.config().set(kModEventsSection, kudos_key, b), app_.save_config(); // (its last race's)
-                mod_last_[id] += std::string(", Kudos ") + b;
+                app_.config().set(kModEventsSection, kudos_key, b); // (its last race's)
+                settle_jokers(mod_lists_[size_t(list_at)], joker); // (saves the config)
+                mod_last_[id] += std::string(", Kudos ") + b + (joker ? " (joker)" : "");
                 LOG_INFO("Quick race: Kudos skill %.1f, style %.1f (%d slides, %d points), penalty %.1f (%d points)", double(parts.skill),
                          double(parts.style), k.slides, k.slide_points, double(parts.penalty), k.penalty_points);
             }
@@ -1423,6 +1424,7 @@ private:
         std::string said;
         std::optional<db::KudosRace> kudos;      // its Kudos' inputs ([kudos]), the style counted over all its races
         std::shared_ptr<race::StyleCount> style;
+        bool joker = false; // (a joker played on it: its Kudos doubled)
     };
 
     static db::ModEventRace series_race(const db::ModEvent& m, int i) {
@@ -1509,12 +1511,13 @@ private:
                     sr.style->finish();
                     k.slides = sr.style->slides(), k.slide_points = sr.style->slide_points(), k.penalty_points = sr.style->penalty_points();
                 }
-                const db::KudosParts parts = db::event_kudos_parts(*list.kudos, m, k);
+                const db::KudosParts raw = db::event_kudos_parts(*list.kudos, m, k), parts = sr.joker ? db::with_joker(raw) : raw;
                 keep_parts(list.file + "#kudos:" + m.id, parts);
                 char b[32];
                 std::snprintf(b, sizeof b, "%.1f", double(parts.total));
-                app_.config().set(kModEventsSection, list.file + "#kudos:" + m.id, b), app_.save_config();
-                mod_last_[id] = sr.said += std::string(", Kudos ") + b;
+                app_.config().set(kModEventsSection, list.file + "#kudos:" + m.id, b);
+                settle_jokers(list, sr.joker); // (saves the config)
+                mod_last_[id] = sr.said += std::string(", Kudos ") + b + (sr.joker ? " (joker)" : "");
                 LOG_INFO("Quick race: Kudos skill %.1f, style %.1f (%d slides, %d points), penalty %.1f (%d points)", double(parts.skill),
                          double(parts.style), k.slides, k.slide_points, double(parts.penalty), k.penalty_points);
             }
@@ -1646,6 +1649,26 @@ private:
         result_list_ = kudos_key.substr(0, hash), result_event_ = kudos_key.substr(hash + 7);
     }
 
+    // A race's Kudos given ([kudos] jokers_*): the joker played on it spent, then the jokers the list's Kudos (all its
+    // chapters') now bring given; how many is kept for the results page (<list>#jokers_new). Saves the config.
+    void settle_jokers(const ModList& list, bool joker) {
+        gt3r::IniDocument& c = app_.config();
+        if (list.kudos && list.kudos->jokers_every > 0) {
+            db::Jokers j = db::parse_jokers(*list.kudos, c.get(kModEventsSection, list.file + "#jokers").value_or(""));
+            if (joker && j.held > 0) --j.held;
+            float total = 0;
+            for (const db::ModEventChapter& ch : list.chapters)
+                for (const db::ModEvent& ev : ch.events)
+                    if (const std::optional<std::string> v = c.get(kModEventsSection, list.file + "#kudos:" + ev.id)) total += std::strtof(v->c_str(), nullptr);
+            const int given = db::give_jokers(*list.kudos, j, total);
+            c.set(kModEventsSection, list.file + "#jokers", db::jokers_text(j));
+            c.set(kModEventsSection, list.file + "#jokers_new", std::to_string(given));
+            if (joker || given) LOG_INFO("Quick race: jokers %d held%s, %d given (Kudos %.1f, the next at %.1f)", j.held, joker ? " (one spent)" : "",
+                                         given, double(total), double(j.next));
+        }
+        app_.save_config();
+    }
+
     // How a race counts its style and penalties ([kudos]: race/style_count.h).
     static race::StyleRules style_rules(const db::ModEventList::Kudos& k) {
         race::StyleRules sr;
@@ -1682,6 +1705,7 @@ private:
     int aids_ = 0;          // a mod event's or car challenge's driving aids: 0 none, 1 the TCS, 2 the TCS and ASM ([quickrace] aids)
     bool mod_aids_ = false; // start_grid for a mod event (its aids_)
     ModListGo direct_go_ = ModListGo::Page; // an event's page asked for its race (or practice) at once
+    bool joker_ = false; // a joker played on that race (its Kudos doubled, spent with its result)
     bool went_ = false, practice_ = false; // (that race started; a practice: its first race alone, not counted)
     std::string result_list_, result_event_; // (keep_parts: the results page to show once back)
     // The custom race.
@@ -1708,8 +1732,8 @@ private:
 
 std::unique_ptr<Screen> make_quick_race_screen(App& app) { return std::make_unique<QuickRaceScreen>(app); }
 std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list, const std::string& music, bool garage, const std::string& event,
-                                             ModListGo go, long long goal_ms) {
-    return std::make_unique<QuickRaceScreen>(app, list, music, garage, event, go, goal_ms);
+                                             ModListGo go, long long goal_ms, bool joker) {
+    return std::make_unique<QuickRaceScreen>(app, list, music, garage, event, go, goal_ms, joker);
 }
 
 } // namespace gt4r

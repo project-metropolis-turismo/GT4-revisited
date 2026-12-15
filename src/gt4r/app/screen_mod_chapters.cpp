@@ -105,6 +105,11 @@ protected:
             if (!chapter_won(k)) return false;
         return true;
     }
+    // The jokers held ([kudos] jokers_*: [quickrace_mod_events] `<list>#jokers`; 0 without them).
+    int jokers() const {
+        if (!data_.kudos || !(data_.kudos->jokers_every > 0)) return 0;
+        return db::parse_jokers(*data_.kudos, app_.config().get(kEventsSection, list_ + "#jokers").value_or("")).held;
+    }
     // An event's Kudos (its last race's: [quickrace_mod_events] `<list>#kudos:<id>`; none: not raced for them), the
     // player's (every event's), a chapter's; an event opens once its chapter's reach its `kudos`.
     std::optional<float> event_kudos(const db::ModEvent& e) const {
@@ -279,8 +284,9 @@ std::string goal_words(const db::ModEventList::EventPage& p, const db::ModEvent&
 class ModIntroScreen : public ModChapterBase {
 public:
     // `goal_ms` (above 0): the player's target time (the setup page's), the race's goal.
-    ModIntroScreen(App& app, std::string list, std::string music, size_t chapter, size_t event, long long goal_ms = 0)
-        : ModChapterBase(app, std::move(list), std::move(music)), chapter_(chapter), event_(event), goal_ms_(goal_ms) {
+    // `joker`: one played on its race (the setup page's).
+    ModIntroScreen(App& app, std::string list, std::string music, size_t chapter, size_t event, long long goal_ms = 0, bool joker = false)
+        : ModChapterBase(app, std::move(list), std::move(music)), chapter_(chapter), event_(event), goal_ms_(goal_ms), joker_(joker) {
         if (data_.intro_page) page_ = *data_.intro_page;
     }
 
@@ -291,7 +297,7 @@ public:
         if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
             beep("ok");
             went_ = true;
-            app.push(make_mod_list_screen(app, list_, music_, false, e->id, ModListGo::Race, goal_ms_));
+            app.push(make_mod_list_screen(app, list_, music_, false, e->id, ModListGo::Race, goal_ms_, joker_));
         }
     }
 
@@ -347,6 +353,7 @@ private:
     db::ModEventList::IntroPage page_;
     size_t chapter_ = 0, event_ = 0;
     long long goal_ms_ = 0;
+    bool joker_ = false;
     bool went_ = false; // (the race started: back on this page, it is over)
 };
 
@@ -394,13 +401,22 @@ public:
         };
         if (moved(PadButton::Left, left_held_) && target_ > lowest()) target_ = std::max(lowest(), target_ - step_ms), less_lit_ = 0.15f, beep("cursor");
         if (moved(PadButton::Right, right_held_) && target_ < allowed_) target_ = std::min(allowed_, target_ + step_ms), more_lit_ = 0.15f, beep("cursor");
+        // The joker item (jokers held, none played yet): Up and Down between it and go; Cross on it plays one.
+        const bool can_joker = !joker_ && jokers() > 0;
+        if (!can_joker) on_joker_ = false;
+        if (can_joker && (app.menu().pressed(PadButton::Up) || app.menu().pressed(PadButton::Down))) on_joker_ = !on_joker_, beep("cursor");
+        if (on_joker_ && app.menu().pressed(PadButton::Cross)) {
+            beep("ok");
+            joker_ = true, on_joker_ = false;
+            return;
+        }
         if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
             beep("ok");
             app.config().set(kEventsSection, list_ + "#target:" + e->id, std::to_string(target_));
             app.save_config();
             went_ = true;
-            if (data_.intro_page) app.push(std::make_unique<ModIntroScreen>(app, list_, music_, chapter_, event_, target_));
-            else app.push(make_mod_list_screen(app, list_, music_, false, e->id, ModListGo::Race, target_));
+            if (data_.intro_page) app.push(std::make_unique<ModIntroScreen>(app, list_, music_, chapter_, event_, target_, joker_));
+            else app.push(make_mod_list_screen(app, list_, music_, false, e->id, ModListGo::Race, target_, joker_));
         }
     }
 
@@ -489,9 +505,11 @@ public:
         };
         arrow(page_.less, page_.less_x, page_.less_y, less_lit_);
         arrow(page_.more, page_.more_x, page_.more_y, more_lit_);
-        // No jokers yet: their item dimmed; the go item under the cursor.
-        mod_menu::draw_item(r, items_font_, home_, page_.joker, X(page_.joker_x), Y(page_.joker_y), px, level, false, clock_, true);
-        mod_menu::draw_item(r, items_font_, home_, page_.go, X(page_.go_x), Y(page_.go_y), px, level, true, clock_);
+        // The joker item: dimmed with no jokers held, "play" with some, "played" once one is; the go item.
+        const bool held = jokers() > 0;
+        const std::string& jw = joker_ ? page_.joker_played : held ? page_.play_joker : page_.joker;
+        mod_menu::draw_item(r, items_font_, home_, jw, X(page_.joker_x), Y(page_.joker_y), px, level, on_joker_, clock_, !held && !joker_);
+        mod_menu::draw_item(r, items_font_, home_, page_.go, X(page_.go_x), Y(page_.go_y), px, level, !on_joker_, clock_);
     }
 
 private:
@@ -510,6 +528,7 @@ private:
     long long allowed_ = 0, par_ = 0, target_ = 0;
     float left_held_ = 0, right_held_ = 0, less_lit_ = 0, more_lit_ = 0;
     bool went_ = false;
+    bool joker_ = false, on_joker_ = false; // a joker played on the race (spent with its result); the cursor on its item
 };
 
 class ModEventScreen : public ModChapterBase {
@@ -837,6 +856,11 @@ public:
             for (const db::ModEvent& e : data_.chapters[c].events)
                 if (e.id == event_id) chapter_ = c, event_ = &e;
         if (!event_) return;
+        // The jokers the race brought (settled with its result), said once.
+        if (const std::optional<std::string> g = app.config().get(kEventsSection, list_ + "#jokers_new")) {
+            gained_ = std::atoi(g->c_str());
+            app.config().set(kEventsSection, list_ + "#jokers_new", "0");
+        }
         // Its kept parts: skill, style, penalty, total, the event's Kudos before ("-": none).
         const std::string kept = app.config().get(kEventsSection, list_ + "#kudos_parts:" + event_id).value_or("");
         std::vector<std::string> f;
@@ -908,6 +932,14 @@ public:
         for (const db::ModEvent& e : data_.chapters[chapter_].events)
             if (e.kudos > 0 && e.kudos > shown_ + 0.0001f && !event_kudos(e) && (!next || e.kudos < *next)) next = e.kudos; // (not open yet)
         if (next) row(page_.next, *next - shown_, page_.next_x, page_.next_y);
+        // The jokers it brought, once the figures are counted: centred under them.
+        if (done() && gained_ > 0 && items_font_.ok()) {
+            std::string b = gained_ == 1 ? page_.joker_gained : page_.jokers_gained;
+            if (const size_t at = b.find("%d"); at != std::string::npos) b.replace(at, 2, std::to_string(gained_));
+            const float w = items_font_.width(b, px), x = x0 + 320 * px - w / 2, y = float(page_.next_y + 56) * px;
+            items_font_.draw(app_.renderer(), b, x + 2 * px, y + 2 * px, px, {0, 0, 0, 0.7f * level});
+            items_font_.draw(app_.renderer(), b, x, y, px, {0.95f, 0.8f, 0.1f, level});
+        }
     }
 
 private:
@@ -918,6 +950,7 @@ private:
     const db::ModEvent* event_ = nullptr;
     std::vector<std::pair<std::string, float>> steps_; // (each step's word and figure)
     float before_ = 0, after_ = 0, shown_ = 0, base_ = 0, counted_ = 0, wait_ = 0.6f;
+    int gained_ = 0; // (the jokers the race brought)
 };
 
 std::unique_ptr<Screen> make_mod_results_screen(App& app, const std::string& list, const std::string& music, const std::string& event_id) {

@@ -411,7 +411,10 @@ after 5.3 s the course's cameras follow the car for 10 s; then (or at Cross) a f
 same music, Start pausing it (Continue, Skip Replay), without the race's own result pages. After a race
 worth Kudos, its `[results_page]` counts the chapter's Kudos from before the race to after it: the event's last Kudos
 taken off, then the race's skill, style and penalty in turn, with the Kudos the chapter's next event still wants under
-them (Cross: all at once, then back to the chapter's page). During the race, `[kudos]` `pop_picture` shows large and
+them (Cross: all at once, then back to the chapter's page). With `[kudos]` `jokers_every`, the list's jokers: `jokers_first`
+held at first, one more each time the Kudos of all its chapters pass the next `jokers_every` (`jokers_max` held at most);
+the setup page's joker item plays one on the race (Up and Down to it, Cross), doubling its Kudos won or lost, spent with
+its result; the results page says the jokers a race brought. During the race, `[kudos]` `pop_picture` shows large and
 see-through in the middle as a slide climbs a level, `pop_slide`'s words over it (`pop_hit`'s alone as a hit counts).
 A home item with `opens = options`
 opens the list's `[options_page]`: whether the courses use their visibility lists or draw all their scenery (F7's

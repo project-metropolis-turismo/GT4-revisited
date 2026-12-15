@@ -437,3 +437,34 @@ TEST(mod_events_results_page) {
     CHECK(p.mark_scale == 0.8f);
     CHECK(warnings.size() == 2); // mark_scale 0, nope
 }
+
+TEST(mod_events_jokers) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[kudos]\njokers_every = 1000\njokers_first = 0\njokers_max = 5\njokers_max = 2.5\n[setup_page]\nplay_joker = PLAY\n"
+        "[event]\ncourse = msr_a\n",
+        "events/j.ini", &warnings);
+    CHECK(l && l->kudos && l->setup_page);
+    if (!l || !l->kudos || !l->setup_page) return;
+    const db::ModEventList::Kudos& k = *l->kudos;
+    CHECK(k.jokers_every == 1000.0f && k.jokers_first == 0 && k.jokers_max == 5);
+    CHECK(l->setup_page->play_joker == "PLAY" && l->setup_page->joker_played == "JOKER PLAYED");
+    CHECK(warnings.size() == 1); // jokers_max 2.5
+    // None kept: the first held, the next at the first step; 2,500 Kudos bring two, the next at 3,000.
+    db::Jokers j = db::parse_jokers(k, "");
+    CHECK(j.held == 0 && j.next == 0);
+    CHECK(db::give_jokers(k, j, 999) == 0 && j.next == 1000.0f);
+    CHECK(db::give_jokers(k, j, 2500) == 2 && j.held == 2 && j.next == 3000.0f);
+    // At the most held the next stays where it is: one spent, the next race brings it back.
+    j.held = 5;
+    CHECK(db::give_jokers(k, j, 3500) == 0 && j.next == 3000.0f);
+    --j.held;
+    CHECK(db::give_jokers(k, j, 3500) == 1 && j.held == 5 && j.next == 4000.0f);
+    // Kept and read back.
+    const db::Jokers back = db::parse_jokers(k, db::jokers_text(j));
+    CHECK(back.held == 5 && back.next == 4000.0f);
+    // A joker doubles every part, a loss too.
+    const db::KudosParts p = db::with_joker({21.6f, 17.2f, -4.6f, 34.2f});
+    CHECK(p.skill == 43.2f && p.style == 34.4f && p.penalty == -9.2f && p.total == 68.4f);
+    CHECK(db::with_joker({0, 0, 0, -25}).total == -50.0f);
+}

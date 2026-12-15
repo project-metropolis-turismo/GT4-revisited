@@ -120,6 +120,31 @@ KudosParts event_kudos_parts(const ModEventList::Kudos& k, const ModEvent& e, co
 
 float event_kudos(const ModEventList::Kudos& k, const ModEvent& e, const KudosRace& race) { return event_kudos_parts(k, e, race).total; }
 
+KudosParts with_joker(const KudosParts& p) { return {p.skill * 2, p.style * 2, p.penalty * 2, p.total * 2}; }
+
+int give_jokers(const ModEventList::Kudos& k, Jokers& j, float total) {
+    if (!(k.jokers_every > 0)) return 0;
+    if (!(j.next > 0)) j.next = k.jokers_every;
+    int given = 0;
+    while (total > j.next && j.held < k.jokers_max) j.next += k.jokers_every, ++j.held, ++given;
+    return given;
+}
+
+Jokers parse_jokers(const ModEventList::Kudos& k, const std::string& kept) {
+    Jokers j;
+    j.held = k.jokers_first;
+    int held = 0;
+    float next = 0;
+    if (std::sscanf(kept.c_str(), "%d %f", &held, &next) == 2) j.held = std::max(0, held), j.next = next;
+    return j;
+}
+
+std::string jokers_text(const Jokers& j) {
+    char b[48];
+    std::snprintf(b, sizeof b, "%d %g", j.held, double(j.next));
+    return b;
+}
+
 std::optional<long long> parse_lap_time(const std::string& text) {
     const std::string t(trim(text));
     if (t.empty()) return std::nullopt;
@@ -712,7 +737,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             using P = ModEventList::SetupPage;
             static const std::map<std::string, std::string P::*> texts{
                 {"title", &P::title}, {"allowed", &P::allowed}, {"par", &P::par}, {"target", &P::target}, {"unit", &P::unit}, {"go", &P::go},
-                {"joker", &P::joker}, {"watch", &P::watch}, {"vs", &P::vs}, {"cpf_box", &P::cpf_box}, {"less", &P::less}, {"more", &P::more},
+                {"joker", &P::joker}, {"play_joker", &P::play_joker}, {"joker_played", &P::joker_played}, {"watch", &P::watch}, {"vs", &P::vs}, {"cpf_box", &P::cpf_box}, {"less", &P::less}, {"more", &P::more},
                 {"digits", &P::digits}};
             static const std::map<std::string, int P::*> numbers{
                 {"logo_x", &P::logo_x}, {"logo_y", &P::logo_y}, {"title_x", &P::title_x}, {"title_y", &P::title_y}, {"badge_x", &P::badge_x},
@@ -779,7 +804,8 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             using P = ModEventList::ResultsPage;
             static const std::map<std::string, std::string P::*> texts{
                 {"title", &P::title}, {"previous", &P::previous}, {"skill", &P::skill}, {"style", &P::style}, {"penalty", &P::penalty},
-                {"lost", &P::lost}, {"total", &P::total}, {"next", &P::next}};
+                {"lost", &P::lost}, {"total", &P::total}, {"next", &P::next}, {"joker_gained", &P::joker_gained},
+                {"jokers_gained", &P::jokers_gained}};
             static const std::map<std::string, int P::*> numbers{{"count_x", &P::count_x}, {"count_y", &P::count_y}, {"next_x", &P::next_x},
                                                                  {"next_y", &P::next_y}, {"word_gap", &P::word_gap}};
             static const std::map<std::string, float P::*> fractions{{"rate", &P::rate}, {"most", &P::most}, {"figure_scale", &P::figure_scale},
@@ -822,6 +848,13 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 const std::optional<int> k = number(v);
                 if (!k || *k < 1 || *k > 1000) warn(n, key + " = " + v + ": 1 .. 1000");
                 else (*out.kudos).*(w->second) = *k;
+            } else if (key == "jokers_every" || key == "jokers_first" || key == "jokers_max") {
+                char* end = nullptr;
+                const float x = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || x < 0 || x > 1000000 || (key != "jokers_every" && (x > 99 || x != std::floor(x))))
+                    warn(n, key + " = " + v + (key == "jokers_every" ? ": a number of Kudos" : ": 0 .. 99"));
+                else if (key == "jokers_every") out.kudos->jokers_every = x;
+                else (key == "jokers_first" ? out.kudos->jokers_first : out.kudos->jokers_max) = int(x);
             } else if (key == "pop_picture") out.kudos->pop_picture = v;
             else if (key == "pop_slide") out.kudos->pop_slide = v;
             else if (key == "pop_hit") out.kudos->pop_hit = v;

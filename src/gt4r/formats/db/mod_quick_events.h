@@ -129,6 +129,9 @@
 //                                   ; to the time allowed); the race's goal is the target
 //   title = Setup                   ; the line by the kind's logo (title_x, title_y; the logo at logo_x, logo_y)
 //   allowed = Allowed Time, par = Par for Car, target = Target Time, unit = Secs, go = RACE, joker = NO JOKER ; words
+//   play_joker = PLAY JOKER, joker_played = JOKER PLAYED ; the joker item with jokers held ([kudos] jokers_*): Up and
+//                                   ; Down move between it and go, Cross on it plays one (the race's Kudos doubled, won
+//                                   ; or lost; the joker spent with the race's result)
 //   par_per_cpf = 0.06              ; the par: the event's base_time x (1 - par_per_cpf x (the car's CPF - 1))
 //   step = 0.1                      ; seconds a press takes off or puts back (held: faster)
 //   car_yaw = 40                    ; the car's turn ([event_page]'s camera otherwise)
@@ -158,7 +161,8 @@
 //                                   ; [home]'s)
 //
 //   [results_page]                  ; optional: the page after an event's race worth Kudos (see ModEventList::ResultsPage):
-//                                   ; title, previous, skill, style, penalty, lost, total, next (words); count_x, count_y,
+//                                   ; title, previous, skill, style, penalty, lost, total, next, joker_gained,
+//                                   ; jokers_gained (%d: how many) (words); count_x, count_y,
 //                                   ; next_x, next_y, word_gap (pixels); rate, most, figure_scale, mark_scale (each its own line)
 //
 //   [car_cpf]                       ; optional: each car's CPF (its performance, 1 .. ; 1 without one): <car label> = 1.2
@@ -172,7 +176,7 @@
 //                                   ; slides and hits (race/style_count.h): slide_speed, full_speed, slide_angle,
 //                                   ; slide_rate, slide_levels (a list), wall_hit, hard_wall, car_hit, hit_gap,
 //                                   ; wall_points, hard_points, car_points; shown in the race: pop_picture (a PNG), pop_slide,
-//                                   ; pop_hit (words) (each its own line)
+//                                   ; pop_hit (words); jokers: jokers_first, jokers_every, jokers_max (each its own line)
 //
 //   [intro_page]                    ; optional: the page go opens before the race (with an [event_page]): the kind's logo
 //                                   ; and the title under it at the top left, the event's `area`, its laps and the weather,
@@ -369,7 +373,7 @@ struct ModEventList {
     // The page where the player sets the time to beat ([setup_page]).
     struct SetupPage {
         std::string title = "Setup", allowed = "Allowed Time", par = "Par for Car", target = "Target Time", unit = "Secs", go = "RACE",
-                    joker = "NO JOKER";
+                    joker = "NO JOKER", play_joker = "PLAY JOKER", joker_played = "JOKER PLAYED";
         std::string watch, vs, cpf_box, less, more, digits;
         float par_per_cpf = 0.06f, step = 0.1f, digits_scale = 0, car_yaw = 40, watch_grey = 1; // (watch_grey: the watch's tint)
         int logo_x = 32, logo_y = 60, title_x = 134, title_y = 86, badge_x = 22, badge_y = 140, cpf_x = 153, cpf_y = 205;
@@ -397,7 +401,8 @@ struct ModEventList {
     // in [home]'s kudos_font that much larger (`figure_scale`), the mark `mark_scale` of its size.
     struct ResultsPage {
         std::string title = "Kudos", previous = "Previous", skill = "Skill", style = "Style", penalty = "Penalty", lost = "Lost",
-                    total = "Total", next = "Next race in";
+                    total = "Total", next = "Next race in", joker_gained = "Joker gained",
+                    jokers_gained = "%d jokers gained"; // (the jokers a race brought, under the rows)
         int count_x = 303, count_y = 237, next_x = 435, next_y = 351, word_gap = 14;
         float rate = 8, most = 4, figure_scale = 1.5f, mark_scale = 0.8f;
     };
@@ -434,6 +439,11 @@ struct ModEventList {
         // Shown in the race as it happens: a picture large and see-through in the middle, words over it as a slide climbs a
         // level, other words as a hit counts ("": none).
         std::string pop_picture, pop_slide, pop_hit;
+        // Jokers: `jokers_first` held at the start, one more each time the Kudos of all the chapters pass the next
+        // `jokers_every` (the next counted only as one is given), `jokers_max` held at most; one played on a race doubles its
+        // Kudos, won or lost (0 every: none).
+        float jokers_every = 0;
+        int jokers_first = 0, jokers_max = 0;
     };
     std::optional<Kudos> kudos;
     int garage_slots = 0; // 0: no garage (the player picks any car)
@@ -471,6 +481,19 @@ struct KudosParts {
     float skill = 0, style = 0, penalty = 0, total = 0;
 };
 KudosParts event_kudos_parts(const ModEventList::Kudos& k, const ModEvent& e, const KudosRace& race);
+// A race's Kudos with a joker played on it: every part doubled.
+KudosParts with_joker(const KudosParts& p);
+// A list's jokers: those held and the Kudos that bring the next (0: not counted yet, the rules' first then).
+struct Jokers {
+    int held = 0;
+    float next = 0;
+};
+// The jokers `total` Kudos (all the chapters') bring by the rules: given while the total is past the next and fewer than the
+// most are held, the next moved on each time; how many were given.
+int give_jokers(const ModEventList::Kudos& k, Jokers& j, float total);
+// Kept as "<held> <next>" ([quickrace_mod_events] <list>#jokers).
+Jokers parse_jokers(const ModEventList::Kudos& k, const std::string& kept);
+std::string jokers_text(const Jokers& j);
 float event_kudos(const ModEventList::Kudos& k, const ModEvent& e, const KudosRace& race);
 
 // A list file's text. Events that cannot be run (no course, an unknown goal, a bad value) are left out, each with a line in
