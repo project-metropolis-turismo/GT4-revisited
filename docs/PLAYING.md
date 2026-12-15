@@ -413,8 +413,16 @@ worth Kudos, its `[results_page]` counts the chapter's Kudos from before the rac
 taken off, then the race's skill, style and penalty in turn, with the Kudos the chapter's next event still wants under
 them (Cross: all at once, then back to the chapter's page). With `[kudos]` `jokers_every`, the list's jokers: `jokers_first`
 held at first, one more each time the Kudos of all its chapters pass the next `jokers_every` (`jokers_max` held at most);
-the setup page's joker item plays one on the race (Up and Down to it, Cross), doubling its Kudos won or lost, spent with
-its result; the results page says the jokers a race brought. During the race, `[kudos]` `pop_picture` shows large and
+the setup page's joker item plays one on the race (Cross on it), doubling its Kudos won or lost, spent with its result;
+the results page says the jokers a race brought. The setup page's cursor goes between its two arrows (Cross: a step of
+the target, held: on) and its joker and race items; Square practises the event. An event with a time goal shows its
+race's outcome (`[outcome_page]`: the car, the time made, the target, the verdict) before the Kudos.
+
+A list's `[race_hud]` is its own race display, drawn over its events' races in place of the game's (the list's options:
+HUD OWN, by default; the game's map stays): the lap's time, the target and the fastest lap, the lap count once the line
+is crossed, a dial whose needle shows the revolutions (the car's red line where the dial's red begins), the car's
+odometer under it (kept for each car, `<list>#odometer:<car>`, its last figure rolling), the gear and the speed; the
+start's count as its pictures; a hit's two red lines. During the race, `[kudos]` `pop_picture` shows large and
 see-through in the middle as a slide climbs a level, `pop_slide`'s words over it (`pop_hit`'s alone as a hit counts).
 A home item with `opens = options`
 opens the list's `[options_page]`: whether the courses use their visibility lists or draw all their scenery (F7's

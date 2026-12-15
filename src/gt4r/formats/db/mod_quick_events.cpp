@@ -195,7 +195,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
     out.file = file, out.title = stem(file);
 
     // The lines in order: [events], [chapter] and [event] start a block each; keys belong to the last one.
-    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, EventPage, IntroPage, SetupPage, OptionsPage, ResultsPage, CarCpf, Kudos, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
+    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, EventPage, IntroPage, SetupPage, OptionsPage, ResultsPage, OutcomePage, RaceHud, CarCpf, Kudos, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
     struct Pending {
         ModEvent e;
         int line = 0;
@@ -287,6 +287,12 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             } else if (name == "results_page") {
                 block = Block::ResultsPage;
                 if (!out.results_page) out.results_page.emplace();
+            } else if (name == "outcome_page") {
+                block = Block::OutcomePage;
+                if (!out.outcome_page) out.outcome_page.emplace();
+            } else if (name == "race_hud") {
+                block = Block::RaceHud;
+                if (!out.race_hud) out.race_hud.emplace();
             } else if (name == "car_cpf")
                 block = Block::CarCpf;
             else if (name == "kudos") {
@@ -738,7 +744,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             static const std::map<std::string, std::string P::*> texts{
                 {"title", &P::title}, {"allowed", &P::allowed}, {"par", &P::par}, {"target", &P::target}, {"unit", &P::unit}, {"go", &P::go},
                 {"joker", &P::joker}, {"play_joker", &P::play_joker}, {"joker_played", &P::joker_played}, {"watch", &P::watch}, {"vs", &P::vs}, {"cpf_box", &P::cpf_box}, {"less", &P::less}, {"more", &P::more},
-                {"digits", &P::digits}};
+                {"digits", &P::digits}, {"joker_picture", &P::joker_picture}};
             static const std::map<std::string, int P::*> numbers{
                 {"logo_x", &P::logo_x}, {"logo_y", &P::logo_y}, {"title_x", &P::title_x}, {"title_y", &P::title_y}, {"badge_x", &P::badge_x},
                 {"badge_y", &P::badge_y}, {"cpf_x", &P::cpf_x}, {"cpf_y", &P::cpf_y}, {"vs_x", &P::vs_x}, {"vs_y", &P::vs_y},
@@ -747,10 +753,12 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"watch_cx", &P::watch_cx}, {"allowed_y", &P::allowed_y}, {"par_y", &P::par_y}, {"centre_x", &P::centre_x},
                 {"target_y", &P::target_y}, {"digits_y", &P::digits_y}, {"unit_y", &P::unit_y}, {"less_x", &P::less_x}, {"less_y", &P::less_y},
                 {"more_x", &P::more_x}, {"more_y", &P::more_y}, {"joker_x", &P::joker_x}, {"joker_y", &P::joker_y}, {"go_x", &P::go_x},
-                {"go_y", &P::go_y}};
+                {"go_y", &P::go_y}, {"jokers_x", &P::jokers_x}, {"jokers_y", &P::jokers_y}, {"jokers_step", &P::jokers_step}};
             static const std::map<std::string, std::pair<float P::*, std::array<float, 2>>> fractions{
                 {"par_per_cpf", {&P::par_per_cpf, {0, 1}}}, {"step", {&P::step, {0.01f, 60}}}, {"digits_scale", {&P::digits_scale, {0.05f, 20}}},
-                {"car_yaw", {&P::car_yaw, {-360, 360}}}, {"watch_grey", {&P::watch_grey, {0, 1}}}};
+                {"car_yaw", {&P::car_yaw, {-360, 360}}}, {"watch_grey", {&P::watch_grey, {0, 1}}}, {"unit_scale", {&P::unit_scale, {0, 20}}},
+                {"target_r", {&P::target_r, {0, 1}}}, {"target_g", {&P::target_g, {0, 1}}}, {"target_b", {&P::target_b, {0, 1}}},
+                {"joker_dim", {&P::joker_dim, {0, 1}}}};
             if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
             else if (const auto i = numbers.find(key); i != numbers.end()) {
                 const std::optional<int> k = number(v);
@@ -819,6 +827,62 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 char* end = nullptr;
                 const float x = std::strtof(v.c_str(), &end);
                 if (end == v.c_str() || x <= 0 || x > 1000) warn(n, key + " = " + v + ": a number above 0");
+                else g.*(f->second) = x;
+            } else warn(n, key + " is not read");
+            break;
+        }
+        case Block::RaceHud: {
+            ModRaceHud& g = *out.race_hud;
+            using P = ModRaceHud;
+            static const std::map<std::string, std::string P::*> texts{
+                {"dial", &P::dial}, {"font", &P::font}, {"figures_font", &P::figures_font}, {"odometer_font", &P::odometer_font},
+                {"count_3", &P::count_3}, {"count_2", &P::count_2}, {"count_1", &P::count_1}, {"count_go", &P::count_go},
+                {"this_lap", &P::this_lap}, {"target", &P::target}, {"fastest", &P::fastest}, {"lap", &P::lap}, {"penalty", &P::penalty},
+                {"unit", &P::unit}, {"gears", &P::gears}, {"reverse", &P::reverse}, {"neutral", &P::neutral}, {"none", &P::none}};
+            static const std::map<std::string, float P::*> numbers{
+                {"dial_x", &P::dial_x}, {"dial_y", &P::dial_y}, {"pivot_x", &P::pivot_x}, {"pivot_y", &P::pivot_y},
+                {"needle_from", &P::needle_from}, {"needle_sweep", &P::needle_sweep}, {"needle_top", &P::needle_top},
+                {"needle_length", &P::needle_length}, {"needle_tail", &P::needle_tail}, {"needle_width", &P::needle_width},
+                {"red_value", &P::red_value}, {"label_x", &P::label_x}, {"this_lap_y", &P::this_lap_y}, {"lap_time_y", &P::lap_time_y},
+                {"right_x", &P::right_x}, {"target_y", &P::target_y}, {"target_value_y", &P::target_value_y}, {"fastest_y", &P::fastest_y},
+                {"fastest_value_y", &P::fastest_value_y}, {"lap_x", &P::lap_x}, {"lap_y", &P::lap_y}, {"odometer_x", &P::odometer_x},
+                {"odometer_y", &P::odometer_y}, {"odometer_step", &P::odometer_step}, {"gear_x", &P::gear_x}, {"gear_y", &P::gear_y},
+                {"speed_right", &P::speed_right}, {"speed_y", &P::speed_y}, {"message_x", &P::message_x}, {"message_y", &P::message_y},
+                {"message_step", &P::message_step}, {"message_scale", &P::message_scale}, {"count_x", &P::count_x}, {"count_y", &P::count_y},
+                {"shadow", &P::shadow}, {"shadow_alpha", &P::shadow_alpha}, {"grey", &P::grey}, {"mile_m", &P::mile_m}, {"speed_k", &P::speed_k}};
+            if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
+            else if (const auto f = numbers.find(key); f != numbers.end()) {
+                char* end = nullptr;
+                const float x = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || !std::isfinite(x) || std::fabs(x) > 100000) warn(n, key + " = " + v + ": a number");
+                else g.*(f->second) = x;
+            } else warn(n, key + " is not read");
+            break;
+        }
+        case Block::OutcomePage: {
+            ModEventList::OutcomePage& g = *out.outcome_page;
+            using P = ModEventList::OutcomePage;
+            static const std::map<std::string, std::string P::*> texts{
+                {"title", &P::title}, {"car", &P::car}, {"lap", &P::lap}, {"time", &P::time}, {"target", &P::target}, {"won", &P::won},
+                {"failed", &P::failed}, {"abandoned", &P::abandoned}};
+            static const std::map<std::string, int P::*> numbers{
+                {"label_y", &P::label_y}, {"car_x", &P::car_x}, {"time_x", &P::time_x}, {"box_y", &P::box_y}, {"box_height", &P::box_height},
+                {"car_box_x", &P::car_box_x}, {"car_box_width", &P::car_box_width}, {"time_box_x", &P::time_box_x},
+                {"time_box_width", &P::time_box_width}, {"badge_x", &P::badge_x}, {"badge_y", &P::badge_y}, {"badge_height", &P::badge_height},
+                {"value_y", &P::value_y}, {"value_x", &P::value_x}, {"centre_x", &P::centre_x}, {"target_y", &P::target_y},
+                {"verdict_y", &P::verdict_y}};
+            static const std::map<std::string, float P::*> fractions{{"label_scale", &P::label_scale}, {"value_scale", &P::value_scale},
+                                                                     {"target_scale", &P::target_scale}, {"verdict_scale", &P::verdict_scale},
+                                                                     {"box_alpha", &P::box_alpha}};
+            if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
+            else if (const auto i = numbers.find(key); i != numbers.end()) {
+                const std::optional<int> k = number(v);
+                if (!k || *k < -1280 || *k > 1280) warn(n, key + " = " + v + ": a number of pixels");
+                else g.*(i->second) = *k;
+            } else if (const auto f = fractions.find(key); f != fractions.end()) {
+                char* end = nullptr;
+                const float x = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || x < 0 || x > 20) warn(n, key + " = " + v + ": a number, 0 .. 20");
                 else g.*(f->second) = x;
             } else warn(n, key + " is not read");
             break;

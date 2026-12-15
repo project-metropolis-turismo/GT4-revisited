@@ -52,6 +52,7 @@ public:
         if (const std::optional<db::ModEventList> l = read_list(app, list_)) {
             if (l->home) home_ = *l->home;
             if (l->options_page) page_ = *l->options_page;
+            own_hud_ = l->race_hud.has_value();
         }
         if (!vfs) return;
         const std::string pic = page_.picture.empty() ? home_.picture : page_.picture;
@@ -60,6 +61,7 @@ public:
             items_font_.set_scale(home_.item_scale);
         if (!home_.help_font.empty()) help_font_.load(app.renderer(), *vfs, home_.help_font);
         scenery_ = app.config().get(kOptionsSection, list_ + "#scenery").value_or("lists") == "all" ? 1 : 0;
+        hud_ = own_hud_ && app.config().get(kOptionsSection, list_ + "#hud").value_or("own") == "own" ? 1 : 0; // (the list's own: by default)
     }
     ~ModOptionsScreen() override {
         if (picture_) SDL_DestroyTexture(picture_);
@@ -160,11 +162,12 @@ private:
     SDL_Texture* picture_ = nullptr;
     PictureFont items_font_, help_font_;
     int scenery_ = 0, hud_ = 0; // (scenery: 0 the lists, 1 all; hud: 0 GT4's, 1 the list's own)
+    bool own_hud_ = false;      // (the list has its own: [race_hud])
     int cursor_ = 0, before_ = 0;
     bool editing_ = false;
 
     int& value(int item) { return item == kHud ? hud_ : scenery_; }
-    static bool made(int item, int v) { return item != kHud || v == 0; } // (the list's own HUD not made yet)
+    bool made(int item, int v) const { return item != kHud || v == 0 || own_hud_; } // (the list's own HUD: with its [race_hud])
     // The value kept: saved for the list and applied.
     void keep(App& app) {
         app.config().set(kOptionsSection, list_ + "#scenery", scenery_ ? "all" : "lists");

@@ -526,7 +526,8 @@ private:
         for (const std::string& w : warnings) LOG_WARN("Mod events: %s", w.c_str());
         for (const db::ModEventList& l : lists) {
             const int li = int(mod_lists_.size());
-            mod_lists_.push_back({l.file, l.title, l.garage_slots, l.cars, l.chapters, l.kudos, l.car_cpf, l.home ? l.home->help_font : std::string()});
+            mod_lists_.push_back({l.file, l.title, l.garage_slots, l.cars, l.chapters, l.kudos, l.car_cpf, l.home ? l.home->help_font : std::string(),
+                                  l.race_hud ? std::make_shared<const db::ModRaceHud>(*l.race_hud) : nullptr});
             const std::string group = "Mods' events: " + l.title;
             Category garage{"Garage", group, {}};
             for (size_t k = 0; k < l.cars.size(); ++k) {
@@ -1110,6 +1111,21 @@ private:
                             if (&ev == fly || ev.id == fly->id) {
                                 s.flythrough_font = l.help_font;
                                 if (l.kudos && style) s.pop_picture = l.kudos->pop_picture, s.pop_slide = l.kudos->pop_slide, s.pop_hit = l.kudos->pop_hit;
+                                // Its own display (the list's options: by default), the target on it, the car's odometer.
+                                if (l.race_hud && app.config().get("quickrace_mod_options", l.file + "#hud").value_or("own") == "own") {
+                                    s.own_hud = l.race_hud;
+                                    if (fly->goal == db::ModEvent::Goal::Lap || fly->goal == db::ModEvent::Goal::Time || fly->goal == db::ModEvent::Goal::Average)
+                                        s.hud_target_ms = fly->time_ms;
+                                    const std::string key = l.file + "#odometer:" + custom.car.label;
+                                    s.odometer_m = std::max(0.0, std::strtod(app.config().get(kModEventsSection, key).value_or("0").c_str(), nullptr));
+                                    App* a = &app;
+                                    const double before = s.odometer_m;
+                                    s.on_trip = [a, key, before](double m) {
+                                        char b[48];
+                                        std::snprintf(b, sizeof b, "%.1f", before + m);
+                                        a->config().set(kModEventsSection, key, b), a->save_config();
+                                    };
+                                }
                             }
                 s.style_shown = std::move(style);
                 s.flythrough_caption = !fly->area.empty() ? fly->area : !fly->where.empty() ? fly->where : fly->name;
@@ -1389,6 +1405,7 @@ private:
                               : m.goal == db::ModEvent::Goal::Average ? (m.laps > 0 ? (long long)r.time_ms / m.laps : 0)
                                                                       : (long long)r.time_ms;
                 k.place = r.place;
+                keep_outcome(kudos_key, m, won, r.finished, k.result_ms);
                 // (a race won: its margin, the next car's time less the player's, in tenths of a second)
                 if (won && r.order.size() > 1 && r.order[1].finished && r.order[1].time_ms > r.time_ms)
                     k.margin_tenths = int((r.order[1].time_ms - r.time_ms) / 100);
@@ -1511,6 +1528,7 @@ private:
                     sr.style->finish();
                     k.slides = sr.style->slides(), k.slide_points = sr.style->slide_points(), k.penalty_points = sr.style->penalty_points();
                 }
+                keep_outcome(list.file + "#kudos:" + m.id, m, k.won, k.finished, k.result_ms);
                 const db::KudosParts raw = db::event_kudos_parts(*list.kudos, m, k), parts = sr.joker ? db::with_joker(raw) : raw;
                 keep_parts(list.file + "#kudos:" + m.id, parts);
                 char b[32];
@@ -1635,7 +1653,19 @@ private:
         std::optional<db::ModEventList::Kudos> kudos; // ([kudos]: its events' races are worth Kudos)
         std::map<std::string, float> car_cpf;
         std::string help_font; // ([home]'s: the flythrough's caption)
+        std::shared_ptr<const db::ModRaceHud> race_hud; // ([race_hud]: its own race display, as its options say)
     };
+
+    // An event with a time goal: its race's outcome kept for the page before the Kudos (make_mod_results_screen):
+    // `<list>#outcome:<id>` = won | failed | abandoned, the time made, the goal's (ms). `kudos_key`: `<list>#kudos:<id>`.
+    void keep_outcome(const std::string& kudos_key, const db::ModEvent& m, bool won, bool finished, long long result_ms) {
+        if (m.goal != db::ModEvent::Goal::Lap && m.goal != db::ModEvent::Goal::Time && m.goal != db::ModEvent::Goal::Average) return;
+        const size_t hash = kudos_key.rfind("#kudos:");
+        if (hash == std::string::npos) return;
+        char b[96];
+        std::snprintf(b, sizeof b, "%s, %lld, %lld", won ? "won" : finished ? "failed" : "abandoned", result_ms, m.time_ms);
+        app_.config().set(kModEventsSection, kudos_key.substr(0, hash) + "#outcome:" + kudos_key.substr(hash + 7), b);
+    }
 
     // A race's Kudos parts kept for the results page (make_mod_results_screen): `<list>#kudos_parts:<id>` = skill, style,
     // penalty, total, the event's Kudos before it ("-": none), and the page asked for when the race's screen comes back.

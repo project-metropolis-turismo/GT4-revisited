@@ -468,3 +468,32 @@ TEST(mod_events_jokers) {
     CHECK(p.skill == 43.2f && p.style == 34.4f && p.penalty == -9.2f && p.total == 68.4f);
     CHECK(db::with_joker({0, 0, 0, -25}).total == -50.0f);
 }
+
+TEST(mod_events_outcome_and_setup_keys) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[outcome_page]\ntitle = Result\nfailed = Missed\nlabel_y = 230\nvalue_scale = 1.1\nbox_alpha = 30\n"
+        "[setup_page]\nunit_scale = 0.75\njokers_step = 17\njoker_dim = 0.12\njoker_picture = front/kinds/joker.png\n[event]\ncourse = msr_a\n",
+        "events/o.ini", &warnings);
+    CHECK(l && l->outcome_page && l->setup_page);
+    if (!l || !l->outcome_page || !l->setup_page) return;
+    CHECK(l->outcome_page->title == "Result" && l->outcome_page->failed == "Missed" && l->outcome_page->won == "Target beaten");
+    CHECK(l->outcome_page->label_y == 230 && l->outcome_page->value_scale == 1.1f && l->outcome_page->box_alpha == 0.6f);
+    CHECK(l->setup_page->unit_scale == 0.75f && l->setup_page->jokers_step == 17 && l->setup_page->joker_dim == 0.12f);
+    CHECK(l->setup_page->joker_picture == "front/kinds/joker.png");
+    CHECK(warnings.size() == 1); // box_alpha 30
+}
+
+TEST(mod_events_race_hud) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[race_hud]\ndial = front/hud/dial.png\nlap = LAP %dof%d\ngears = 1ST, 2ND\ndial_x = 482\npivot_x = 68.5\nred_value = x\nnope = 1\n"
+        "[event]\ncourse = msr_a\n",
+        "events/h.ini", &warnings);
+    CHECK(l && l->race_hud);
+    if (!l || !l->race_hud) return;
+    const db::ModRaceHud& h = *l->race_hud;
+    CHECK(h.dial == "front/hud/dial.png" && h.lap == "LAP %dof%d" && h.gears == "1ST, 2ND");
+    CHECK(h.dial_x == 482.0f && h.pivot_x == 68.5f && h.red_value == 62.0f);
+    CHECK(warnings.size() == 2); // red_value x, nope
+}

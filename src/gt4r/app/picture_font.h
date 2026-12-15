@@ -1,8 +1,8 @@
 #pragma once
 // Ours: a picture font from a mod's files, for its front and home pages (app/screen_mod_front.cpp,
 // app/screen_mod_home.cpp). An .ini: [font] picture = <a PNG in the mod's files, its letters white on clear>, height =
-// <pixels>, scale = <the size it is drawn at, default 1>; [glyphs] <character code> = x, y, width (its place in the
-// picture, its height the font's). Letters a pixel apart (at the font's size); the space a gap of its glyph's width.
+// <pixels>, scale = <the size it is drawn at, default 1>, gap = <the pixels between letters, default 1>; [glyphs]
+// <character code> = x, y, width (its place in the picture, its height the font's). The space a gap of its glyph's width.
 
 #include "base/log.h"
 #include "formats/png_reader.h"
@@ -82,6 +82,7 @@ public:
             if (section == "[font]" && key == "picture") picture = value;
             else if (section == "[font]" && key == "height") height_ = float(std::atof(value.c_str()));
             else if (section == "[font]" && key == "scale") scale_ = std::clamp(float(std::atof(value.c_str())), 0.1f, 8.0f);
+            else if (section == "[font]" && key == "gap") gap_ = std::clamp(float(std::atof(value.c_str())), -8.0f, 8.0f);
             else if (section == "[glyphs]") {
                 int gx = 0, gy = 0, gw = 0;
                 if (std::sscanf(value.c_str(), "%d , %d , %d", &gx, &gy, &gw) == 3) glyphs_[std::atoi(key.c_str())] = SDL_FRect{float(gx), float(gy), float(gw), 0};
@@ -100,7 +101,7 @@ public:
     float width(const std::string& s, float px) const {
         float w = 0;
         for (const unsigned char ch : s)
-            if (const auto it = glyphs_.find(ch); it != glyphs_.end()) w += it->second.w + 1;
+            if (const auto it = glyphs_.find(ch); it != glyphs_.end()) w += it->second.w + gap_;
         return w * px * scale_;
     }
 
@@ -117,7 +118,7 @@ public:
             const SDL_FRect& src = it->second;
             const SDL_FRect dst{x, y, src.w * k, src.h * ky};
             if (ch != ' ') SDL_RenderTexture(r, picture_, &src, &dst);
-            x += (src.w + 1) * k;
+            x += (src.w + gap_) * k;
         }
     }
 
@@ -150,6 +151,7 @@ private:
     }
 
     SDL_Texture* picture_ = nullptr;
+    float gap_ = 1; // ([font] gap)
     float height_ = 0, scale_ = 1;
     std::map<int, SDL_FRect> glyphs_;
 };

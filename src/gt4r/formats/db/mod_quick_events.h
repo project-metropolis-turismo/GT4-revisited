@@ -129,9 +129,14 @@
 //                                   ; to the time allowed); the race's goal is the target
 //   title = Setup                   ; the line by the kind's logo (title_x, title_y; the logo at logo_x, logo_y)
 //   allowed = Allowed Time, par = Par for Car, target = Target Time, unit = Secs, go = RACE, joker = NO JOKER ; words
-//   play_joker = PLAY JOKER, joker_played = JOKER PLAYED ; the joker item with jokers held ([kudos] jokers_*): Up and
-//                                   ; Down move between it and go, Cross on it plays one (the race's Kudos doubled, won
-//                                   ; or lost; the joker spent with the race's result)
+//   play_joker = PLAY JOKER, joker_played = JOKER PLAYED ; the joker item with jokers held ([kudos] jokers_*): Cross
+//                                   ; on it plays one (the race's Kudos doubled, won or lost; the joker spent with the
+//                                   ; race's result). The cursor goes between the arrows (above) and the joker and go
+//                                   ; items (below) with the pad; Cross on an arrow moves the target a step (held: on)
+//   joker_picture, jokers_x, jokers_y, jokers_step, joker_dim ; a joker's card: a row of [kudos] jokers_max of them, the
+//                                   ; held ones lit, the others at joker_dim
+//   unit_scale, target_r, target_g, target_b ; the unit in the items' font at that size (0: the help font); the target
+//                                   ; line's colour (0 .. 1)
 //   par_per_cpf = 0.06              ; the par: the event's base_time x (1 - par_per_cpf x (the car's CPF - 1))
 //   step = 0.1                      ; seconds a press takes off or puts back (held: faster)
 //   car_yaw = 40                    ; the car's turn ([event_page]'s camera otherwise)
@@ -164,6 +169,13 @@
 //                                   ; title, previous, skill, style, penalty, lost, total, next, joker_gained,
 //                                   ; jokers_gained (%d: how many) (words); count_x, count_y,
 //                                   ; next_x, next_y, word_gap (pixels); rate, most, figure_scale, mark_scale (each its own line)
+//
+//   [outcome_page]                  ; optional: before it, for an event with a time goal, its race's outcome (see
+//                                   ; ModEventList::OutcomePage): title, car, lap, time, target, won, failed, abandoned
+//                                   ; (words); its places and sizes (pixels; scales)
+//
+//   [race_hud]                      ; optional: the list's own race display (see ModRaceHud): its pictures and fonts,
+//                                   ; words and places (each its own line)
 //
 //   [car_cpf]                       ; optional: each car's CPF (its performance, 1 .. ; 1 without one): <car label> = 1.2
 //
@@ -280,6 +292,23 @@ struct ModEventChapter {
     std::vector<ModEvent> events;
 };
 
+// A list's own race display ([race_hud]), drawn over a mod event's race in place of the game's when the list's options
+// ask for it (<list>#hud = own): the lap's time and the target and fastest under their labels, the lap count, a dial whose
+// needle shows the engine's revolutions (the car's red line put at `red_value` of its scale), the car's odometer rolling
+// under it, the gear and the speed; the start's count and the race's messages in the middle. Places in the 640 x 480 page.
+struct ModRaceHud {
+    std::string dial, font, figures_font, odometer_font, count_3, count_2, count_1, count_go;
+    std::string this_lap = "This Lap", target = "Target", fastest = "Best", lap = "LAP %d/%d", penalty = "Penalty", unit = "MPH";
+    std::string gears = "1,2,3,4,5,6,7", reverse = "R", neutral = "N", none = "-:--.---";
+    float dial_x = 482, dial_y = 316, pivot_x = 68.5f, pivot_y = 68.5f, needle_from = 145.2f, needle_sweep = 251.3f, needle_top = 80;
+    float needle_length = 68, needle_tail = 16, needle_width = 4.5f, red_value = 62;
+    float label_x = 19, this_lap_y = 32, lap_time_y = 51, right_x = 637, target_y = 32, target_value_y = 51, fastest_y = 92;
+    float fastest_value_y = 112, lap_x = 19, lap_y = 432, odometer_x = 518, odometer_y = 395, odometer_step = 10.6f;
+    float gear_x = 532, gear_y = 409, speed_right = 598, speed_y = 434, message_x = 329, message_y = 112, message_step = 25;
+    float message_scale = 1.35f, count_x = 320, count_y = 180, shadow = 1.5f, shadow_alpha = 0.6f;
+    float grey = 0.75f, mile_m = 1609.344f, speed_k = 2.2369363f; // (the texts' grey; the odometer's unit; m/s to the unit)
+};
+
 struct ModEventList {
     std::string file;  // its path (events/<name>.ini)
     std::string title;
@@ -374,13 +403,17 @@ struct ModEventList {
     struct SetupPage {
         std::string title = "Setup", allowed = "Allowed Time", par = "Par for Car", target = "Target Time", unit = "Secs", go = "RACE",
                     joker = "NO JOKER", play_joker = "PLAY JOKER", joker_played = "JOKER PLAYED";
-        std::string watch, vs, cpf_box, less, more, digits;
+        std::string watch, vs, cpf_box, less, more, digits, joker_picture;
         float par_per_cpf = 0.06f, step = 0.1f, digits_scale = 0, car_yaw = 40, watch_grey = 1; // (watch_grey: the watch's tint)
+        // The unit in the items' font at this size (0: the help font's); the target's line's colour; the jokers' cards
+        // not held at this brightness.
+        float unit_scale = 0, target_r = 0.78f, target_g = 0.78f, target_b = 0.78f, joker_dim = 0.15f;
         int logo_x = 32, logo_y = 60, title_x = 134, title_y = 86, badge_x = 22, badge_y = 140, cpf_x = 153, cpf_y = 205;
         int vs_x = 290, vs_y = 200, car_x = 40, car_y = 215, car_width = 200, car_height = 140;
         int watch_x = 330, watch_y = 92, watch_width = 256, watch_height = 256, watch_cx = 482, allowed_y = 166, par_y = 224;
         int centre_x = 324, target_y = 302, digits_y = 333, unit_y = 386, less_x = 140, less_y = 330, more_x = 434, more_y = 330;
         int joker_x = 128, joker_y = 403, go_x = 416, go_y = 403;
+        int jokers_x = 33, jokers_y = 87, jokers_step = 17; // (the row of the most jokers' cards, the held ones lit)
     };
     std::optional<SetupPage> setup_page;
     // The list's options ([options_page]).
@@ -407,6 +440,19 @@ struct ModEventList {
         float rate = 8, most = 4, figure_scale = 1.5f, mark_scale = 0.8f;
     };
     std::optional<ResultsPage> results_page;
+    // The page before it for an event with a time goal ([outcome_page]): the kind's logo and the title (the setup page's
+    // places), the car's badge and the time made in boxes under their labels (`lap` for a lap's goal, `time` else), the
+    // target and the verdict under them; Cross goes on to the Kudos.
+    struct OutcomePage {
+        std::string title = "Result", car = "Car", lap = "Best Lap", time = "Time", target = "Target - ", won = "Target beaten",
+                    failed = "Target missed", abandoned = "Not finished";
+        int label_y = 223, car_x = 155, time_x = 455, box_y = 241, box_height = 27, car_box_x = 130, car_box_width = 272;
+        int time_box_x = 406, time_box_width = 112, badge_x = 143, badge_y = 247, badge_height = 16, value_y = 245, value_x = 472;
+        int centre_x = 327, target_y = 356, verdict_y = 381;
+        float label_scale = 0.61f, value_scale = 0.9f, target_scale = 0.8f, verdict_scale = 0.7f, box_alpha = 0.6f;
+    };
+    std::optional<OutcomePage> outcome_page;
+    std::optional<ModRaceHud> race_hud; // ([race_hud])
     std::map<std::string, float> car_cpf; // [car_cpf]: by car label
     // How an event's race is worth Kudos ([kudos]): a time S scored 0 at the time allowed, 1 at the car's par (its base time
     // x (1 - par_per_cpf x (CPF - 1))), from 1 up to 2 under the par (the most `under_par` x CPF / (1 + under_par_step x

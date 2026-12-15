@@ -545,6 +545,9 @@ namespace race {
 struct CarState;
 class StyleCount;
 }
+namespace db {
+struct ModRaceHud;
+}
 
 struct RaceStart {
     std::string course; // a course file's name ("tsukuba")
@@ -589,6 +592,13 @@ struct RaceStart {
     // level, `pop_hit` (the picture's words alone) as a hit counts; "" none.
     std::shared_ptr<const race::StyleCount> style_shown;
     std::string pop_picture, pop_slide, pop_hit;
+    // Ours: a mod list's own race display (db::ModRaceHud) over the race in place of the game's (Quick race's mod events), the
+    // target it shows (ms; 0 none), the player's car's odometer before the race (meters), and the meters the car ran told at
+    // the race's end (not watched or replayed).
+    std::shared_ptr<const db::ModRaceHud> own_hud;
+    s64 hud_target_ms = 0;
+    double odometer_m = 0;
+    std::function<void(double)> on_trip;
     bool flythrough = false;
     std::string flythrough_caption, flythrough_font; // (its font: a picture font of the mod's files, app/picture_font.h; "": the app's)
     float flythrough_utc = 99, flythrough_seconds = 10, flythrough_start = 9;

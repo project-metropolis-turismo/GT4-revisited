@@ -28,6 +28,7 @@
 #include "gt4r/app/replay_picture.h"
 #include "gt4r/app/race_common.h"
 #include "gt4r/app/race_hud.h"
+#include "gt4r/app/mod_race_hud.h"
 #include "gt4r/app/race_hud_prologue.h"
 #include "gt4r/app/race_online_ui.h"
 #include "gt4r/app/race_world.h"
@@ -4190,6 +4191,13 @@ public:
             mod_after_ = 0, mod_fade_ = -1, mod_tv_ = mod_replay_ = mod_paused_ = false;
             fly_font_path_ = chosen->flythrough_font;
             style_shown_ = chosen->style_shown, pop_slide_ = chosen->pop_slide, pop_hit_ = chosen->pop_hit;
+            own_hud_draw_.reset();
+            if (chosen->own_hud && app.vfs()) {
+                own_hud_draw_ = std::make_unique<ModRaceHudDrawer>();
+                own_hud_draw_->load(app.renderer(), *app.vfs(), *chosen->own_hud);
+                if (!own_hud_draw_->loaded()) own_hud_draw_.reset();
+            }
+            hud_target_ms_ = chosen->hud_target_ms, odometer_m_ = chosen->odometer_m, on_trip_ = chosen->on_trip, trip_live_ = 0;
             if (pop_picture_) SDL_DestroyTexture(pop_picture_), pop_picture_ = nullptr;
             if (!chosen->pop_picture.empty() && app.vfs() && app.vfs()->exists(chosen->pop_picture))
                 pop_picture_ = load_mod_png(app.renderer(), *app.vfs(), chosen->pop_picture, SDL_SCALEMODE_LINEAR);
@@ -4516,6 +4524,12 @@ public:
         race::scenery_replaying.store(false);
         feedback_.stop(app_.input(), 0);
         report();
+        tell_trip();
+    }
+    // Ours: the meters the player's car ran this race told once (RaceStart::on_trip: its odometer).
+    void tell_trip() {
+        if (on_trip_ && trip_live_ > 0) on_trip_(double(trip_live_));
+        on_trip_ = nullptr;
     }
 
     bool follows_aspect() const override { return race_ != nullptr; } // (Drive's lists are the app's own page)
@@ -5007,7 +5021,17 @@ public:
                 } else {
                     caption_for_.clear();
                 }
-                hud_->draw(ui, hud_state_);
+                if (own_hud_draw_ && !race_->viewing()) {
+                    // Ours: a mod list's own display in place of the game's, the game's map alone left.
+                    trip_live_ = std::max(trip_live_, hud_state_.trip_m);
+                    HudState game = hud_state_;
+                    game.show_time = game.show_lap = game.show_position = game.show_meter = game.show_car_name = false;
+                    game.message.clear(), game.event.clear(), game.status.clear();
+                    hud_->draw(ui, game);
+                    const float page = float(Ui::kHeight) / 480.0f, x0 = (ui.width() - 640 * page) / 2;
+                    own_hud_draw_->draw(app.renderer(), x0, page, hud_state_, {hud_target_ms_, odometer_m_});
+                } else
+                    hud_->draw(ui, hud_state_);
                 // The gap's car picture beside a section time (RaceCarIconDisplay 0x2D14, set by 0x3A1098): the other car's
                 // picture from the front at an angle (the maker's kind 0, its left 96 x 64 texels in 64 x 32 units), its left 89 units left of the event line and its middle 22 below it, for 2.85 s with fades of
                 // 0.15 s (here with the gap's own fades). Like the line's words, not under the display's fade (✔ the original's
@@ -6191,6 +6215,7 @@ private:
     // and the page's rows after the run (0x114390: in finishing order, the times, the player's
     // place).
     void report_result() {
+        if (mod_event_) tell_trip();
         if (reported_ || demo_ || !menus_ || !race_->has_run()) return;
         reported_ = true;
         const race::RaceFlow& flow = race_->flow();
@@ -6459,6 +6484,11 @@ private:
             const SDL_FRect d{cx - w * k / 2, cy - h * k / 2, w * k, h * k};
             SDL_RenderTexture(app_.renderer(), pop_picture_, nullptr, &d);
             top = d.y;
+        }
+        if (pop_kind_ == 2 && own_hud_draw_ && race_ && !race_->viewing()) { // (the own display's: its two red lines)
+            const float page = float(Ui::kHeight) / 480.0f;
+            own_hud_draw_->draw_penalty(app_.renderer(), (ui.width() - 640 * page) / 2, page, pop_hit_, a);
+            return;
         }
         const std::string& words = pop_kind_ == 1 ? pop_slide_ : pop_hit_;
         if (words.empty()) return;
@@ -7567,6 +7597,11 @@ private:
     std::string fly_caption_, fly_font_path_;
     std::shared_ptr<const race::StyleCount> style_shown_; // RaceStart::style_shown and its pop-ups
     std::string pop_slide_, pop_hit_;
+    std::unique_ptr<ModRaceHudDrawer> own_hud_draw_; // RaceStart::own_hud
+    s64 hud_target_ms_ = 0;
+    double odometer_m_ = 0;
+    std::function<void(double)> on_trip_;
+    float trip_live_ = 0; // (the meters the car ran, as the live race's display had them)
     SDL_Texture* pop_picture_ = nullptr;
     int pop_ups_ = 0, pop_hits_ = 0, pop_kind_ = 0; // (the counts seen; 0 none shown, 1 a slide's, 2 a hit's)
     float pop_t_ = 0;

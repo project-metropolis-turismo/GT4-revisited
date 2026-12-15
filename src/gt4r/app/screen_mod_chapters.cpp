@@ -359,8 +359,10 @@ private:
 
 // An event with a time goal's page before its introduction ([setup_page]): its car (badge, CPF) against the watch of the
 // time allowed (the event's own) and the car's par (its base time made shorter by its CPF), and the player's target time
-// between them, Left taking `step` off it, Right putting it back (held: faster); the go item opens the introduction (or
-// the race) with the target as the goal. The target is kept for the event ([quickrace_mod_events] <list>#target:<id>).
+// between them. Four places for the cursor, moved by the pad: the arrows above (Cross on the left one takes `step` off it,
+// on the right one puts it back; held: on and on), the joker item and the go item below (the introduction, or the race,
+// with the target as the goal; Start too). Square practises the event. The target is kept for the event
+// ([quickrace_mod_events] <list>#target:<id>).
 class ModSetupScreen : public ModChapterBase {
 public:
     ModSetupScreen(App& app, std::string list, std::string music, size_t chapter, size_t ev)
@@ -369,6 +371,8 @@ public:
         if (data_.event_page) car_page_ = *data_.event_page;
         if (!page_.digits.empty() && app.vfs() && digits_.load(app.renderer(), *app.vfs(), page_.digits) && page_.digits_scale > 0)
             digits_.set_scale(page_.digits_scale);
+        if (page_.unit_scale > 0 && !home_.item_font.empty() && app.vfs() && unit_font_.load(app.renderer(), *app.vfs(), home_.item_font))
+            unit_font_.set_scale((home_.item_scale > 0 ? home_.item_scale : unit_font_.scale()) * page_.unit_scale); // (the items' size times it)
         try {
             cars_ = CarCatalog::of(app);
         } catch (const std::exception&) {
@@ -391,31 +395,38 @@ public:
         const db::ModEvent* e = event();
         if (!e || went_ || app.menu().pressed(PadButton::Triangle)) return app.pop(); // (back from the introduction or the race)
         const long long step_ms = std::max(10LL, (long long)std::lround(page_.step * 1000));
-        // A press moves it a step; held, a step every 1/20 s after a third of a second.
-        const auto moved = [&](PadButton b, float& held) {
-            if (app.menu().pressed(b)) return held = 0, true;
-            if (!app.menu().held(b)) return held = 0, false;
-            const float before = held;
-            held += float(dt);
-            return held > 0.33f && int((held - 0.33f) * 20) != int(std::max(0.0f, before - 0.33f) * 20);
+        // The cursor: 0 the left arrow, 1 the right one, 2 the joker item, 3 the go item (Left and Right across, Up and Down
+        // between the rows).
+        const MenuInput& m = app.menu();
+        if (m.pressed(PadButton::Left) || m.pressed(PadButton::Right)) cursor_ ^= 1, beep("cursor");
+        if (m.pressed(PadButton::Up) || m.pressed(PadButton::Down)) cursor_ ^= 2, beep("cursor");
+        // Cross on an arrow: a step; held, a step every 1/20 s after a third of a second.
+        const auto stepped = [&]() {
+            if (m.pressed(PadButton::Cross)) return held_ = 0, true;
+            if (!m.held(PadButton::Cross)) return held_ = 0, false;
+            const float before = held_;
+            held_ += float(dt);
+            return held_ > 0.33f && int((held_ - 0.33f) * 20) != int(std::max(0.0f, before - 0.33f) * 20);
         };
-        if (moved(PadButton::Left, left_held_) && target_ > lowest()) target_ = std::max(lowest(), target_ - step_ms), less_lit_ = 0.15f, beep("cursor");
-        if (moved(PadButton::Right, right_held_) && target_ < allowed_) target_ = std::min(allowed_, target_ + step_ms), more_lit_ = 0.15f, beep("cursor");
-        // The joker item (jokers held, none played yet): Up and Down between it and go; Cross on it plays one.
-        const bool can_joker = !joker_ && jokers() > 0;
-        if (!can_joker) on_joker_ = false;
-        if (can_joker && (app.menu().pressed(PadButton::Up) || app.menu().pressed(PadButton::Down))) on_joker_ = !on_joker_, beep("cursor");
-        if (on_joker_ && app.menu().pressed(PadButton::Cross)) {
-            beep("ok");
-            joker_ = true, on_joker_ = false;
+        if (cursor_ < 2) {
+            if (stepped()) {
+                if (cursor_ == 0 && target_ > lowest()) target_ = std::max(lowest(), target_ - step_ms), less_lit_ = 0.15f, beep("cursor");
+                else if (cursor_ == 1 && target_ < allowed_) target_ = std::min(allowed_, target_ + step_ms), more_lit_ = 0.15f, beep("cursor");
+            }
+            if (!m.pressed(PadButton::Start)) return;
+        }
+        if (cursor_ == 2 && m.pressed(PadButton::Cross)) { // (the joker: one played, with jokers held, none played yet)
+            if (!joker_ && jokers() > 0) beep("ok"), joker_ = true;
             return;
         }
-        if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
+        const bool practice = m.pressed(PadButton::Square);
+        if (m.pressed(PadButton::Cross) || m.pressed(PadButton::Start) || practice) {
             beep("ok");
             app.config().set(kEventsSection, list_ + "#target:" + e->id, std::to_string(target_));
             app.save_config();
             went_ = true;
-            if (data_.intro_page) app.push(std::make_unique<ModIntroScreen>(app, list_, music_, chapter_, event_, target_, joker_));
+            if (practice) app.push(make_mod_list_screen(app, list_, music_, false, e->id, ModListGo::Practice));
+            else if (data_.intro_page) app.push(std::make_unique<ModIntroScreen>(app, list_, music_, chapter_, event_, target_, joker_));
             else app.push(make_mod_list_screen(app, list_, music_, false, e->id, ModListGo::Race, target_, joker_));
         }
     }
@@ -429,13 +440,10 @@ public:
         const auto X = [&](int v) { return x0 + float(v) * px; };
         const auto Y = [&](int v) { return float(v) * px; };
         const SDL_FColor white{0.9f, 0.9f, 0.9f, level};
-        // A line of the help font centred on x.
+        // A line of the help font centred on x (this page's lines without the help's shadow).
         const auto centred = [&](const std::string& t, float x, float y, SDL_FColor c) {
             if (!help_font_.ok()) return;
-            const float lx = x - help_font_.width(t, px) / 2;
-            if (home_.help_shadow_a > 0)
-                help_font_.draw(r, t, lx + home_.help_shadow_x * px, y + home_.help_shadow_y * px, px, {0, 0, 0, home_.help_shadow_a * c.a});
-            help_font_.draw(r, t, lx, y, px, c);
+            help_font_.draw(r, t, x - help_font_.width(t, px) / 2, y, px, c);
         };
         const auto secs = [](long long ms) {
             char b[32];
@@ -451,12 +459,14 @@ public:
                 const SDL_FRect d{X(page_.logo_x), Y(page_.logo_y), w * px, h * px};
                 SDL_RenderTexture(r, logo, nullptr, &d);
             }
-        if (help_font_.ok())
-            {
-            if (home_.help_shadow_a > 0)
-                help_font_.draw(r, page_.title, X(page_.title_x) + home_.help_shadow_x * px, Y(page_.title_y) + home_.help_shadow_y * px, px,
-                                {0, 0, 0, home_.help_shadow_a * level});
-            help_font_.draw(r, page_.title, X(page_.title_x), Y(page_.title_y), px, {0.9f, 0.9f, 0.9f, level});
+        if (help_font_.ok()) help_font_.draw(r, page_.title, X(page_.title_x), Y(page_.title_y), px, {0.9f, 0.9f, 0.9f, level});
+        // The jokers: as many cards as may be held, those held lit.
+        if (SDL_Texture* card = data_.kudos && data_.kudos->jokers_max > 0 ? picture(page_.joker_picture) : nullptr) {
+            const int held = jokers();
+            for (int k = 0; k < data_.kudos->jokers_max; ++k) {
+                const float g = k < held ? 1.0f : page_.joker_dim;
+                draw_picture(card, X(page_.jokers_x + k * page_.jokers_step), Y(page_.jokers_y), px, {g, g, g, level});
+            }
         }
         // The car: its picture, its badge (else its name), its CPF in its box.
         if (const std::optional<PickedCar> car = driven()) {
@@ -495,21 +505,28 @@ public:
         centred(page_.par, X(page_.watch_cx), Y(page_.par_y), white);
         centred(par_ > 0 ? secs(par_) + "s" : std::string("-"), X(page_.watch_cx), Y(page_.par_y + 22), white);
         // The target: its line, its figure in gold, its unit; the arrows either side, lit a moment as they are used.
-        centred(page_.target, X(page_.centre_x), Y(page_.target_y), {0.78f, 0.78f, 0.78f, level});
+        centred(page_.target, X(page_.centre_x), Y(page_.target_y), {page_.target_r, page_.target_g, page_.target_b, level});
         const std::string t = secs(target_);
         if (digits_.ok()) digits_.draw(r, t, X(page_.centre_x) - digits_.width(t, px) / 2, Y(page_.digits_y), px, {0.95f, 0.8f, 0.1f, level});
         else centred(t, X(page_.centre_x), Y(page_.digits_y), {0.95f, 0.8f, 0.1f, level});
-        centred(page_.unit, X(page_.centre_x), Y(page_.unit_y), white);
-        const auto arrow = [&](const std::string& path, int x, int y, float lit) {
-            if (SDL_Texture* a = picture(path)) draw_picture(a, X(x), Y(y), px, lit > 0 ? SDL_FColor{0.85f, 0.15f, 0.1f, level} : SDL_FColor{0.8f, 0.8f, 0.8f, level});
+        if (unit_font_.ok()) unit_font_.draw(r, page_.unit, X(page_.centre_x) - unit_font_.width(page_.unit, px) / 2, Y(page_.unit_y), px, white);
+        else centred(page_.unit, X(page_.centre_x), Y(page_.unit_y), white);
+        // The arrows (under the cursor: as the items are), lit a moment as they are used.
+        const auto arrow = [&](const std::string& path, int x, int y, float lit, bool under) {
+            SDL_Texture* a = picture(path);
+            if (!a) return;
+            float w = 0, h = 0;
+            SDL_GetTextureSize(a, &w, &h);
+            const SDL_FColor c = lit > 0 ? SDL_FColor{1, 1, 1, level} : SDL_FColor{0.8f, 0.8f, 0.8f, level};
+            mod_menu::draw_picture_item(r, a, home_, X(x), Y(y), w * px, h * px, px, c, under, clock_);
         };
-        arrow(page_.less, page_.less_x, page_.less_y, less_lit_);
-        arrow(page_.more, page_.more_x, page_.more_y, more_lit_);
+        arrow(page_.less, page_.less_x, page_.less_y, less_lit_, cursor_ == 0);
+        arrow(page_.more, page_.more_x, page_.more_y, more_lit_, cursor_ == 1);
         // The joker item: dimmed with no jokers held, "play" with some, "played" once one is; the go item.
         const bool held = jokers() > 0;
         const std::string& jw = joker_ ? page_.joker_played : held ? page_.play_joker : page_.joker;
-        mod_menu::draw_item(r, items_font_, home_, jw, X(page_.joker_x), Y(page_.joker_y), px, level, on_joker_, clock_, !held && !joker_);
-        mod_menu::draw_item(r, items_font_, home_, page_.go, X(page_.go_x), Y(page_.go_y), px, level, !on_joker_, clock_);
+        mod_menu::draw_item(r, items_font_, home_, jw, X(page_.joker_x), Y(page_.joker_y), px, level, cursor_ == 2, clock_, !held && !joker_);
+        mod_menu::draw_item(r, items_font_, home_, page_.go, X(page_.go_x), Y(page_.go_y), px, level, cursor_ == 3, clock_);
     }
 
 private:
@@ -521,14 +538,15 @@ private:
 
     db::ModEventList::SetupPage page_;
     db::ModEventList::EventPage car_page_;
-    PictureFont digits_;
+    PictureFont digits_, unit_font_;
     size_t chapter_ = 0, event_ = 0;
     std::shared_ptr<CarCatalog> cars_;
     CarPreview preview_;
     long long allowed_ = 0, par_ = 0, target_ = 0;
-    float left_held_ = 0, right_held_ = 0, less_lit_ = 0, more_lit_ = 0;
+    float held_ = 0, less_lit_ = 0, more_lit_ = 0; // (held_: Cross held on an arrow)
     bool went_ = false;
-    bool joker_ = false, on_joker_ = false; // a joker played on the race (spent with its result); the cursor on its item
+    bool joker_ = false; // a joker played on the race (spent with its result)
+    int cursor_ = 3;     // the left arrow, the right one, the joker item, the go item
 };
 
 class ModEventScreen : public ModChapterBase {
@@ -953,7 +971,118 @@ private:
     int gained_ = 0; // (the jokers the race brought)
 };
 
+// The page before the Kudos for an event with a time goal ([outcome_page]): its race's outcome as kept
+// (<list>#outcome:<id>: won | failed | abandoned, the time made, the goal's); Cross goes on to the Kudos.
+class ModOutcomeScreen : public ModChapterBase {
+public:
+    ModOutcomeScreen(App& app, std::string list, std::string music, std::string event_id, std::string kept)
+        : ModChapterBase(app, std::move(list), std::move(music)), event_id_(std::move(event_id)) {
+        if (data_.outcome_page) page_ = *data_.outcome_page;
+        if (data_.setup_page) setup_ = *data_.setup_page;
+        for (const db::ModEventChapter& c : data_.chapters)
+            for (const db::ModEvent& e : c.events)
+                if (e.id == event_id_) event_ = &e;
+        std::vector<std::string> f;
+        for (std::string_view x : gt3r::split(kept, ',')) f.emplace_back(gt3r::trim(x));
+        if (f.size() >= 3) verdict_ = f[0], made_ms_ = std::atoll(f[1].c_str()), goal_ms_ = std::atoll(f[2].c_str());
+    }
+
+    void update(App& app, double dt) override {
+        step(app, dt);
+        if (went_) return app.pop(); // (back from the Kudos: on to the chapter's page)
+        if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start) || app.menu().pressed(PadButton::Triangle)) {
+            beep("ok");
+            went_ = true;
+            app.push(std::make_unique<ModResultsScreen>(app, list_, music_, event_id_));
+        }
+    }
+
+    void render(App&, Ui& ui) override {
+        float px = 1, x0 = 0, level = 0;
+        backdrop(ui, px, x0, level);
+        if (!event_) return;
+        SDL_Renderer* r = app_.renderer();
+        const auto X = [&](int v) { return x0 + float(v) * px; };
+        const auto Y = [&](int v) { return float(v) * px; };
+        // A line of the help font at `k` of its size, centred on x.
+        const auto line = [&](const std::string& t, float x, float y, float k, SDL_FColor c) {
+            if (help_font_.ok()) help_font_.draw(r, t, x - help_font_.width(t, px * k) / 2, y, px * k, c);
+        };
+        const SDL_FColor gold{0.75f, 0.565f, 0, level}, grey{0.69f, 0.69f, 0.69f, level}, figure{0.88f, 0.75f, 0.06f, level};
+        // The kind's logo and the title by it (the setup page's places).
+        if (const db::ModEventList::Kind* k = kind_of(*event_))
+            if (SDL_Texture* logo = picture(k->logo)) {
+                float w = 0, h = 0;
+                SDL_GetTextureSize(logo, &w, &h);
+                SDL_SetTextureColorModFloat(logo, 1, 1, 1), SDL_SetTextureAlphaModFloat(logo, level);
+                const SDL_FRect d{X(setup_.logo_x), Y(setup_.logo_y), w * px, h * px};
+                SDL_RenderTexture(r, logo, nullptr, &d);
+            }
+        if (help_font_.ok()) help_font_.draw(r, page_.title, X(setup_.title_x), Y(setup_.title_y), px, {0.9f, 0.9f, 0.9f, level});
+        // The labels, the boxes, the car's badge (else its name) and the time made.
+        line(page_.car, X(page_.car_x), Y(page_.label_y), page_.label_scale, gold);
+        line(event_->goal == db::ModEvent::Goal::Lap ? page_.lap : page_.time, X(page_.time_x), Y(page_.label_y), page_.label_scale, gold);
+        const Color box{26, 28, 30, u8(255 * page_.box_alpha * level)};
+        ui.fill(X(page_.car_box_x), Y(page_.box_y), float(page_.car_box_width) * px, float(page_.box_height) * px, box);
+        ui.fill(X(page_.time_box_x), Y(page_.box_y), float(page_.time_box_width) * px, float(page_.box_height) * px, box);
+        if (const std::optional<PickedCar> car = driven()) {
+            if (SDL_Texture* b = badge(car->label)) {
+                float w = 0, h = 0;
+                SDL_GetTextureSize(b, &w, &h);
+                const float bh = float(page_.badge_height) * px, bw = h > 0 ? w * bh / h : 0;
+                SDL_SetTextureColorModFloat(b, 1, 1, 1), SDL_SetTextureAlphaModFloat(b, level);
+                const SDL_FRect d{X(page_.badge_x), Y(page_.badge_y), bw, bh};
+                SDL_RenderTexture(r, b, nullptr, &d);
+            } else if (help_font_.ok())
+                help_font_.draw(r, car->label, X(page_.badge_x), Y(page_.badge_y), px, {0.9f, 0.9f, 0.9f, level});
+        }
+        if (made_ms_ > 0 && verdict_ != "abandoned") line(clock_text(made_ms_), X(page_.value_x), Y(page_.value_y), page_.value_scale, grey);
+        // The target, its figure in gold; the verdict.
+        if (goal_ms_ > 0 && help_font_.ok()) {
+            char b[32];
+            std::snprintf(b, sizeof b, "%.1f", double(goal_ms_) / 1000);
+            const float k = page_.target_scale, w0 = help_font_.width(page_.target, px * k), w1 = help_font_.width(b, px * k);
+            const float x = X(page_.centre_x) - (w0 + w1) / 2;
+            help_font_.draw(r, page_.target, x, Y(page_.target_y), px * k, {0.9f, 0.9f, 0.9f, level});
+            help_font_.draw(r, b, x + w0, Y(page_.target_y), px * k, figure);
+        }
+        const std::string& said = verdict_ == "won" ? page_.won : verdict_ == "failed" ? page_.failed : page_.abandoned;
+        line(said, X(page_.centre_x), Y(page_.verdict_y), page_.verdict_scale, grey);
+    }
+
+private:
+    // A time as m:ss.mmm (under a minute: s.mmm).
+    static std::string clock_text(long long ms) {
+        char b[32];
+        if (ms >= 60000) std::snprintf(b, sizeof b, "%lld:%02lld.%03lld", ms / 60000, ms / 1000 % 60, ms % 1000);
+        else std::snprintf(b, sizeof b, "%lld.%03lld", ms / 1000, ms % 1000);
+        return b;
+    }
+
+    db::ModEventList::OutcomePage page_;
+    db::ModEventList::SetupPage setup_;
+
+public:
+    bool has_page() const { return data_.outcome_page.has_value() && event_; }
+
+private:
+    std::string event_id_, verdict_;
+    const db::ModEvent* event_ = nullptr;
+    long long made_ms_ = 0, goal_ms_ = 0;
+    bool went_ = false;
+};
+
+// The Kudos page, after the outcome's for an event with a time goal (kept: <list>#outcome:<id>) when the list has one.
 std::unique_ptr<Screen> make_mod_results_screen(App& app, const std::string& list, const std::string& music, const std::string& event_id) {
+    const std::string key = list + "#outcome:" + event_id;
+    if (const std::optional<std::string> kept = app.config().get(kEventsSection, key)) {
+        const std::string k = *kept;
+        app.config().set(kEventsSection, key, ""); // (shown once)
+        if (!k.empty()) {
+            auto s = std::make_unique<ModOutcomeScreen>(app, list, music, event_id, k);
+            if (s->has_page()) return s;
+        }
+    }
     return std::make_unique<ModResultsScreen>(app, list, music, event_id);
 }
 
