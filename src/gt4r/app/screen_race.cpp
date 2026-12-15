@@ -178,7 +178,7 @@ struct Setup {
     bool rail = false;     // the stand-in simulation instead of the game's
     bool scripted = false; // from GT4R_RACE: no lists
     bool start_jingle = true; // the start's and the finish's jingles (a mod event's race: none, its music on past the line)
-    bool quick_count = false; // a mod event's race: a standing start's hold of 6 s (its way in, then the count from 5), not 8 or 10;
+    bool quick_count = false; // a mod event's race: a standing start's hold of 4 s (its way in under the count from 3), not 8 or 10;
                               // its player's car driven on past the line
     race::StartType start = race::StartType::Ten;
     int start_seconds = 0;
@@ -982,7 +982,7 @@ public:
         fs.start = setup_.skip > 0 ? race::StartType::None : setup_.start;
         fs.start_seconds = setup_.start_seconds;
         if (setup_.quick_count && (fs.start == race::StartType::Ten || fs.start == race::StartType::Eight))
-            fs.start = race::StartType::Given, fs.start_seconds = 6;
+            fs.start = race::StartType::Given, fs.start_seconds = 4;
         fs.laps = setup_.laps;
         fs.limit_ms = setup_.online || setup_.conductor != race::Conductor::Other ? 0 : race::row_time_limit_ms(setup_.event_row);
         if (setup_.limit_seconds > 0) fs.limit_ms = s64(setup_.limit_seconds) * 1000;
@@ -4197,7 +4197,7 @@ public:
                 own_hud_draw_->load(app.renderer(), *app.vfs(), *chosen->own_hud);
                 if (!own_hud_draw_->loaded()) own_hud_draw_.reset();
             }
-            hud_target_ms_ = chosen->hud_target_ms, odometer_m_ = chosen->odometer_m, on_trip_ = chosen->on_trip, trip_live_ = 0;
+            hud_target_ms_ = chosen->hud_target_ms, odometer_m_ = chosen->odometer_m, on_trip_ = chosen->on_trip, trip_live_ = 0, go_t_ = -1;
             if (pop_picture_) SDL_DestroyTexture(pop_picture_), pop_picture_ = nullptr;
             if (!chosen->pop_picture.empty() && app.vfs() && app.vfs()->exists(chosen->pop_picture))
                 pop_picture_ = load_mod_png(app.renderer(), *app.vfs(), chosen->pop_picture, SDL_SCALEMODE_LINEAR);
@@ -5028,8 +5028,17 @@ public:
                     game.show_time = game.show_lap = game.show_position = game.show_meter = game.show_car_name = false;
                     game.message.clear(), game.event.clear(), game.status.clear();
                     hud_->draw(ui, game);
+                    // Its count: 3, 2, 1 (the game's 5 and 4 left out), then GO held 3 s, its last quarter fading.
+                    HudState own = hud_state_;
+                    if (own.message == "5" || own.message == "4") own.message.clear();
+                    if (own.message == "START") go_t_ = std::max(go_t_, 0.0f);
+                    if (go_t_ >= 0) {
+                        go_t_ += float(double(App::frame_time_ns()) / 1e9);
+                        if (go_t_ < 3) own.message = "GO", own.message_opacity = std::clamp((3 - go_t_) / 0.25f, 0.0f, 1.0f);
+                        else if (own.message == "START") own.message.clear();
+                    }
                     const float page = float(Ui::kHeight) / 480.0f, x0 = (ui.width() - 640 * page) / 2;
-                    own_hud_draw_->draw(app.renderer(), x0, page, hud_state_, {hud_target_ms_, odometer_m_});
+                    own_hud_draw_->draw(app.renderer(), x0, page, own, {hud_target_ms_, odometer_m_});
                 } else
                     hud_->draw(ui, hud_state_);
                 // The gap's car picture beside a section time (RaceCarIconDisplay 0x2D14, set by 0x3A1098): the other car's
@@ -7602,6 +7611,7 @@ private:
     double odometer_m_ = 0;
     std::function<void(double)> on_trip_;
     float trip_live_ = 0; // (the meters the car ran, as the live race's display had them)
+    float go_t_ = -1;     // (the own display's GO: seconds shown, below 0 not yet)
     SDL_Texture* pop_picture_ = nullptr;
     int pop_ups_ = 0, pop_hits_ = 0, pop_kind_ = 0; // (the counts seen; 0 none shown, 1 a slide's, 2 a hit's)
     float pop_t_ = 0;

@@ -849,7 +849,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"odometer_y", &P::odometer_y}, {"odometer_step", &P::odometer_step}, {"gear_x", &P::gear_x}, {"gear_y", &P::gear_y},
                 {"speed_right", &P::speed_right}, {"speed_y", &P::speed_y}, {"message_x", &P::message_x}, {"message_y", &P::message_y},
                 {"message_step", &P::message_step}, {"message_scale", &P::message_scale}, {"count_x", &P::count_x}, {"count_y", &P::count_y},
-                {"shadow", &P::shadow}, {"shadow_alpha", &P::shadow_alpha}, {"grey", &P::grey}, {"mile_m", &P::mile_m}, {"speed_k", &P::speed_k}};
+                {"count_r", &P::count_r}, {"count_g", &P::count_g}, {"count_b", &P::count_b}, {"shadow", &P::shadow}, {"shadow_alpha", &P::shadow_alpha}, {"grey", &P::grey}, {"mile_m", &P::mile_m}, {"speed_k", &P::speed_k}};
             if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
             else if (const auto f = numbers.find(key); f != numbers.end()) {
                 char* end = nullptr;

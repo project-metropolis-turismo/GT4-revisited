@@ -64,7 +64,7 @@ void ModRaceHudDrawer::picture(SDL_Renderer* r, SDL_Texture* t, float cx, float 
     if (!t || a <= 0) return;
     float w = 0, h = 0;
     SDL_GetTextureSize(t, &w, &h);
-    SDL_SetTextureColorModFloat(t, 1, 1, 1), SDL_SetTextureAlphaModFloat(t, a);
+    SDL_SetTextureColorModFloat(t, hud_.count_r, hud_.count_g, hud_.count_b), SDL_SetTextureAlphaModFloat(t, a); // (the count's tint)
     const SDL_FRect d{cx - w * page / 2, cy - h * page / 2, w * page, h * page};
     SDL_RenderTexture(r, t, nullptr, &d);
 }

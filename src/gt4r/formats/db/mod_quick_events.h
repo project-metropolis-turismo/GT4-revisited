@@ -305,7 +305,7 @@ struct ModRaceHud {
     float label_x = 19, this_lap_y = 32, lap_time_y = 51, right_x = 637, target_y = 32, target_value_y = 51, fastest_y = 92;
     float fastest_value_y = 112, lap_x = 19, lap_y = 432, odometer_x = 518, odometer_y = 395, odometer_step = 10.6f;
     float gear_x = 532, gear_y = 409, speed_right = 598, speed_y = 434, message_x = 329, message_y = 112, message_step = 25;
-    float message_scale = 1.35f, count_x = 320, count_y = 180, shadow = 1.5f, shadow_alpha = 0.6f;
+    float message_scale = 1.35f, count_x = 329, count_y = 191, count_r = 0.75f, count_g = 0.75f, count_b = 0.5f, shadow = 1.5f, shadow_alpha = 0.6f;
     float grey = 0.75f, mile_m = 1609.344f, speed_k = 2.2369363f; // (the texts' grey; the odometer's unit; m/s to the unit)
 };
 
