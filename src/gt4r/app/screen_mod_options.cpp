@@ -130,15 +130,18 @@ public:
         // A row: its words (shaken under the cursor), then " - " and its value (shaken instead while it is being changed).
         const float fp = px * page_.row_scale, fh = items_font_.ok() ? items_font_.height() * fp : 0;
         const auto row = [&](int i, const std::string& words, const std::string* shown, bool shown_made) {
-            const float x = x0 + float(page_.text_x) * px, y = ty + rh * float(i) + (rh - fh) / 2;
+            // (text_y: the capitals' top that far down the row, the items' font's capitals 2 of its pixels down its line)
+            const float x = x0 + float(page_.text_x) * px,
+                        y = page_.text_y >= 0 ? ty + rh * float(i) + page_.text_y * px - 2 * items_font_.scale() * fp : ty + rh * float(i) + (rh - fh) / 2;
             const bool under = cursor_ == i;
             mod_menu::draw_item(r, items_font_, home_, words, x, y, fp, level, under && !editing_, clock_);
             if (!shown) return;
             const std::string dash = " - ";
             const float vx = x + items_font_.width(words, fp);
-            mod_menu::draw_item(r, items_font_, home_, dash, vx, y, fp, level, false, clock_);
+            // (the dash and the value dimmer than the words, as long as the value is not being changed)
+            mod_menu::draw_item(r, items_font_, home_, dash, vx, y, fp, level, false, clock_, true);
             mod_menu::draw_item(r, items_font_, home_, *shown, vx + items_font_.width(dash, fp), y, fp, level, under && editing_, clock_,
-                                !shown_made);
+                                !(under && editing_) || !shown_made);
         };
         const std::string* scenery[] = {&page_.scenery_lists, &page_.scenery_all};
         const std::string* hud[] = {&page_.hud_gt4, &page_.hud_own};

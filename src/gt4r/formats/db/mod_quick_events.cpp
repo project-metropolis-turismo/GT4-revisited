@@ -799,6 +799,11 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 const float d = std::strtof(v.c_str(), &end);
                 if (end == v.c_str() || d < 0 || d > 1) warn(n, "dim = " + v + ": 0 .. 1");
                 else g.dim = d;
+            } else if (key == "text_y") {
+                char* end = nullptr;
+                const float d = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || d > 100) warn(n, "text_y = " + v + ": page pixels, below 100");
+                else g.text_y = d;
             } else if (key == "row_scale") {
                 char* end = nullptr;
                 const float d = std::strtof(v.c_str(), &end);

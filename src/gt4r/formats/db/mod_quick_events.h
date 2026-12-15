@@ -162,6 +162,8 @@
 //   table_width = 280, row_height = 24
 //   text_x = 64                     ; the rows' words' left
 //   row_scale = 0.8                 ; the rows' words: the items' font that much of its size
+//   text_y = 6.5                    ; optional: their capitals' top that far down their row (default: the line centred);
+//                                   ; the dash and the values dimmer than the words
 //   help_x = 446, help_y = 258, help_width = 220 ; (each its own line) the help text's centre, top and width (else
 //                                   ; [home]'s)
 //
@@ -424,6 +426,7 @@ struct ModEventList {
         int table_x = 56, table_y = 93, table_width = 280, row_height = 24, text_x = 64;
         int help_x = -1, help_y = -1, help_width = -1; // (below 0: [home]'s)
         float row_scale = 0.8f;
+        float text_y = -1; // the words' capitals' top in their row (page pixels from its top; below 0: the font's line centred)
     };
     std::optional<OptionsPage> options_page;
     // The page after an event's race worth Kudos ([results_page]): the chapter's count at the top left going from before the
