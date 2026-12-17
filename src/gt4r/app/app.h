@@ -245,8 +245,9 @@ public:
     const std::string& config_path() const { return config_path_; }
 
     void push(std::unique_ptr<Screen> s) { pending_.push_back(std::move(s)); }
-    // Ours: the sideways wipe over the picture from now (a mod's pages and races, as the game it brings): black from a soft
-    // edge rightwards, the edge crossing the screen from its left in kWipeSeconds (app_settings.cpp).
+    // Ours: the sideways wipe over the picture from now (a mod's pages and races, as the game it brings): right of a soft
+    // edge the page before (a page coming up over it or back to it), else black, the edge crossing the screen from its
+    // left in kWipeSeconds (app_settings.cpp).
     void start_wipe() { wipe_t_ = 0, wipe_on_ = true; }
     void pop() { ++pops_; }
     // Ours: the screens over the nearest one with back_stop() popped (none: the top one alone).
@@ -336,6 +337,7 @@ private:
     void draw_fps(bool own_page);
     void draw_inputs(); // ([video] show_inputs: app_settings.cpp)
     void draw_wipe(); // (start_wipe: app_settings.cpp)
+    void keep_wipe_picture(); // (the frame drawn so far as wipe_from_)
     void idle_cursor(Uint64 now);
     void mouse_event(const SDL_Event& e);
     void use_texture_packs();
@@ -417,6 +419,10 @@ private:
     std::vector<std::unique_ptr<Screen>> screens_, pending_;
     bool wipe_on_ = false; // start_wipe
     float wipe_t_ = 0;     // its seconds
+    // (ours: a change to a page that wipes in waits a frame, the page before it drawn once more and kept as wipe_from_,
+    // which the wipe then draws right of its edge in place of black)
+    bool wipe_hold_ = false, wipe_snap_ = false;
+    SDL_Texture* wipe_from_ = nullptr;
     int pops_ = 0;
     bool quit_ = false;
     Uint64 last_ticks_ = 0;
@@ -468,10 +474,11 @@ std::unique_ptr<Screen> make_quick_race_screen(App& app);
 // `go`: with `event`, its race (Race) or its first race alone, not counted (Practice) started at once, the screen left when
 // it is over. `goal_ms` (above 0): with `event`, the time its goal asks for instead of its own (the player's target).
 // `joker`: a joker played on its race ([kudos] jokers_*: its Kudos doubled, the joker spent with its result).
+// `head_start_s`: a one-on-one's opponent's head start (seconds; below 0 the player's), held after the start's count.
 enum class ModListGo { Page, Race, Practice };
 std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list, const std::string& music = {}, bool garage = false,
                                              const std::string& event = {}, ModListGo go = ModListGo::Page, long long goal_ms = 0,
-                                             bool joker = false);
+                                             bool joker = false, int head_start_s = 0);
 // A mod events list's front page (title_menu = yes): its picture and music, then the list (make_mod_list_screen). `on_leave`
 // runs as it closes (the title's music back).
 std::unique_ptr<Screen> make_mod_front_screen(App& app, const std::string& list, std::function<void()> on_leave);
@@ -569,6 +576,8 @@ struct RaceStart {
     std::map<std::string, std::variant<s32, float, std::string>> options;
     // Each entry's start place (0 the front) by the entry's number, 0 the player's (Quick race's custom race); empty: the race's own.
     std::vector<int> grid_slots;
+    // Ours: a head start (seconds) after the start's count: above 0 the player's car held that long, below 0 the others'.
+    float head_start_s = 0;
     // Called with each run's result as the race gives it to the menus (menu::RaceResult; Quick race's mod events).
     std::function<void(const menu::RaceResult&)> on_result;
     // Called with the player's car after each step of the race itself (not the start's countdown, not past the line, not
@@ -602,6 +611,8 @@ struct RaceStart {
     // Ours: the list's own display's words and looks for the race's pause alone (the game's display kept: own_hud empty), and the
     // game's display with its blues in this grey (0 as it is: the list's options' "GT4 grey").
     std::shared_ptr<const db::ModRaceHud> pause_hud;
+    // Ours: the race's Kudos so far for the own display (its style and penalties, [kudos]; empty: none shown).
+    std::function<std::optional<float>()> kudos_so_far;
     float hud_grey = 0;
     s64 hud_target_ms = 0;
     double odometer_m = 0;

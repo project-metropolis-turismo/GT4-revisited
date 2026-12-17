@@ -97,6 +97,14 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
             right(font_, hud_.fastest, hud_.right_x, hud_.fastest_y, grey);
             right(figures_, clock_text(s.best_ms), hud_.right_x, hud_.fastest_value_y, grey);
         }
+        // The race's Kudos so far, under the lap's time (its value lit toward white as it changes).
+        if (e.kudos && !hud_.kudos.empty()) {
+            char k[32];
+            std::snprintf(k, sizeof k, "%.1f", double(*e.kudos));
+            const float lit = std::clamp(e.kudos_lit, 0.0f, 1.0f), v = g + (1 - g) * lit;
+            text(r, font_, hud_.kudos, X(hud_.label_x), Y(hud_.kudos_y), page, grey);
+            text(r, figures_, k, X(hud_.label_x), Y(hud_.kudos_value_y), page, SDL_FColor{v, v, v, a});
+        }
     }
     // The lap count, once the line is crossed.
     if (s.show_lap && !s.no_lap && s.laps > 0 && s.lap >= 1 && s.lap_ms >= 0)

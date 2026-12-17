@@ -81,7 +81,7 @@ KudosParts event_kudos_parts(const ModEventList::Kudos& k, const ModEvent& e, co
             const auto score = [&](float x) { return tenth(most > goal ? (x - goal) / (most - goal) * g : 0.0f); };
             sum = tenth(k.per_points * score(float(race.points)) + k.per_points * score(goal));
         } else if (race.opponents == 1 && races == 1) {
-            const float m = float(race.margin_tenths) / std::max(k.margin_scale, 0.001f);
+            const float m = float(race.margin_tenths + 10 * race.head_start_s) / std::max(k.margin_scale, 0.001f);
             sum = tenth(k.per_margin * (1 + (m > 0 ? std::sqrt(m) : -std::sqrt(-m))) * 2 * g);
         } else {
             const float n = float(std::max(1, race.opponents));
@@ -743,7 +743,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             using P = ModEventList::SetupPage;
             static const std::map<std::string, std::string P::*> texts{
                 {"title", &P::title}, {"allowed", &P::allowed}, {"par", &P::par}, {"target", &P::target}, {"unit", &P::unit}, {"go", &P::go},
-                {"joker", &P::joker}, {"play_joker", &P::play_joker}, {"joker_played", &P::joker_played}, {"watch", &P::watch}, {"vs", &P::vs}, {"cpf_box", &P::cpf_box}, {"less", &P::less}, {"more", &P::more},
+                {"joker", &P::joker}, {"play_joker", &P::play_joker}, {"joker_played", &P::joker_played}, {"head_start", &P::head_start}, {"unit_one", &P::unit_one}, {"watch", &P::watch}, {"vs", &P::vs}, {"cpf_box", &P::cpf_box}, {"less", &P::less}, {"more", &P::more},
                 {"digits", &P::digits}, {"joker_picture", &P::joker_picture}};
             static const std::map<std::string, int P::*> numbers{
                 {"logo_x", &P::logo_x}, {"logo_y", &P::logo_y}, {"title_x", &P::title_x}, {"title_y", &P::title_y}, {"badge_x", &P::badge_x},
@@ -753,7 +753,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"watch_cx", &P::watch_cx}, {"allowed_y", &P::allowed_y}, {"par_y", &P::par_y}, {"centre_x", &P::centre_x},
                 {"target_y", &P::target_y}, {"digits_y", &P::digits_y}, {"unit_y", &P::unit_y}, {"less_x", &P::less_x}, {"less_y", &P::less_y},
                 {"more_x", &P::more_x}, {"more_y", &P::more_y}, {"joker_x", &P::joker_x}, {"joker_y", &P::joker_y}, {"go_x", &P::go_x},
-                {"go_y", &P::go_y}, {"jokers_x", &P::jokers_x}, {"jokers_y", &P::jokers_y}, {"jokers_step", &P::jokers_step}};
+                {"go_y", &P::go_y}, {"jokers_x", &P::jokers_x}, {"jokers_y", &P::jokers_y}, {"jokers_step", &P::jokers_step}, {"head_most", &P::head_most}};
             static const std::map<std::string, std::pair<float P::*, std::array<float, 2>>> fractions{
                 {"par_per_cpf", {&P::par_per_cpf, {0, 1}}}, {"step", {&P::step, {0.01f, 60}}}, {"digits_scale", {&P::digits_scale, {0.05f, 20}}},
                 {"car_yaw", {&P::car_yaw, {-360, 360}}}, {"watch_grey", {&P::watch_grey, {0, 1}}}, {"unit_scale", {&P::unit_scale, {0, 20}}},
@@ -818,7 +818,8 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             static const std::map<std::string, std::string P::*> texts{
                 {"title", &P::title}, {"previous", &P::previous}, {"skill", &P::skill}, {"style", &P::style}, {"penalty", &P::penalty},
                 {"lost", &P::lost}, {"total", &P::total}, {"next", &P::next}, {"joker_gained", &P::joker_gained},
-                {"jokers_gained", &P::jokers_gained}};
+                {"jokers_gained", &P::jokers_gained}, {"chapter_won", &P::chapter_won}, {"chapter_next", &P::chapter_next},
+                {"chapter_last", &P::chapter_last}};
             static const std::map<std::string, int P::*> numbers{{"count_x", &P::count_x}, {"count_y", &P::count_y}, {"next_x", &P::next_x},
                                                                  {"next_y", &P::next_y}, {"word_gap", &P::word_gap}};
             static const std::map<std::string, float P::*> fractions{{"rate", &P::rate}, {"most", &P::most}, {"figure_scale", &P::figure_scale},
@@ -842,7 +843,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             static const std::map<std::string, std::string P::*> texts{
                 {"dial", &P::dial}, {"font", &P::font}, {"figures_font", &P::figures_font}, {"odometer_font", &P::odometer_font},
                 {"count_3", &P::count_3}, {"count_2", &P::count_2}, {"count_1", &P::count_1}, {"count_go", &P::count_go},
-                {"this_lap", &P::this_lap}, {"target", &P::target}, {"fastest", &P::fastest}, {"lap", &P::lap}, {"penalty", &P::penalty},
+                {"this_lap", &P::this_lap}, {"target", &P::target}, {"fastest", &P::fastest}, {"kudos", &P::kudos}, {"lap", &P::lap}, {"penalty", &P::penalty},
                 {"unit", &P::unit}, {"gears", &P::gears}, {"reverse", &P::reverse}, {"neutral", &P::neutral}, {"none", &P::none},
                 {"pause_title", &P::pause_title}, {"pause_options", &P::pause_options}, {"pause_reset", &P::pause_reset}, {"pause_quit", &P::pause_quit}};
             static const std::map<std::string, float P::*> numbers{
@@ -850,7 +851,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"needle_from", &P::needle_from}, {"needle_sweep", &P::needle_sweep}, {"needle_top", &P::needle_top},
                 {"needle_length", &P::needle_length}, {"needle_tail", &P::needle_tail}, {"needle_width", &P::needle_width},
                 {"red_value", &P::red_value}, {"label_x", &P::label_x}, {"this_lap_y", &P::this_lap_y}, {"lap_time_y", &P::lap_time_y},
-                {"right_x", &P::right_x}, {"target_y", &P::target_y}, {"target_value_y", &P::target_value_y}, {"fastest_y", &P::fastest_y},
+                {"right_x", &P::right_x}, {"target_y", &P::target_y}, {"target_value_y", &P::target_value_y}, {"fastest_y", &P::fastest_y}, {"kudos_y", &P::kudos_y}, {"kudos_value_y", &P::kudos_value_y}, {"kudos_flash", &P::kudos_flash},
                 {"fastest_value_y", &P::fastest_value_y}, {"lap_x", &P::lap_x}, {"lap_y", &P::lap_y}, {"odometer_x", &P::odometer_x},
                 {"odometer_y", &P::odometer_y}, {"odometer_step", &P::odometer_step}, {"gear_x", &P::gear_x}, {"gear_y", &P::gear_y},
                 {"speed_right", &P::speed_right}, {"speed_y", &P::speed_y}, {"message_x", &P::message_x}, {"message_y", &P::message_y},

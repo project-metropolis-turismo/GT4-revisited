@@ -197,6 +197,7 @@ struct Setup {
     // at the back, the others ahead in entry order. A championship's races from the second on
     // (0x3EE9F8 / 0x3EE7C0: the entries keep their order, only their places change).
     std::vector<int> grid_slots;
+    float head_start_s = 0; // (RaceStart::head_start_s)
     std::string sequence; // `menus=single_race`: the race's own menus (the sequence's quick project) round the race
     std::optional<std::array<u8, 0x40>> bspec_info; // a recorded race's (WorldSetup)
     std::array<u16, 3 * 64> bspec_book{}; // the B-spec driver's book and the course's marks (the request's)
@@ -814,6 +815,7 @@ public:
         ws.conductor = setup.conductor, ws.section = setup.rules.section;
         ws.own_hold = setup.skip == 0 && race::start_hold_steps(setup.start, setup.start_seconds) > 0;
         ws.pace = setup.pace;
+        ws.head_start_s = setup.head_start_s;
         if (setup.online) ws.lan_wear = setup.online->rules.tire_wear ? 1 : 0, ws.lan_boost = setup.online->rules.boost;
         ws.bspec_book = setup.bspec_book, ws.bspec_course_marks = setup.bspec_course_marks, ws.bspec_course_known = setup.bspec_course_known;
         ws.bspec_info = setup.bspec_info;
@@ -4202,6 +4204,8 @@ public:
                 if (!pause_draw_->has_pause()) pause_draw_.reset();
             }
             hud_grey_ = chosen->hud_grey;
+            kudos_so_far_ = own_hud_draw_ ? chosen->kudos_so_far : nullptr, kudos_seen_.reset(), kudos_lit_ = 0;
+            own_kudos_flash_ = chosen->own_hud ? chosen->own_hud->kudos_flash : 1;
             hud_target_ms_ = chosen->hud_target_ms, odometer_m_ = chosen->odometer_m, on_trip_ = chosen->on_trip, trip_live_ = 0, go_t_ = -1;
             if (pop_picture_) SDL_DestroyTexture(pop_picture_), pop_picture_ = nullptr;
             if (!chosen->pop_picture.empty() && app.vfs() && app.vfs()->exists(chosen->pop_picture))
@@ -4250,6 +4254,7 @@ public:
                 if (sequence_ == "championship") menu::resumed_championship_field(*menus_, grid_q);
                 if (chosen->alone) setup_.cars = 1, setup_.opponents.clear(); // (no field drawn from the race's own pool)
                 else draw_grid(app, setup_, grid_q);
+                setup_.head_start_s = chosen->head_start_s;
                 if (!chosen->grid_slots.empty() && chosen->grid_slots.size() == setup_.opponents.size() + 1) setup_.grid_slots = chosen->grid_slots;
                 // A kept championship taken up again lines up by its entrants' cars; a new one in its drawn order
                 // (menu::championship_start_places).
@@ -5044,7 +5049,16 @@ public:
                         else if (start) own.message.clear();
                     }
                     const float page = float(Ui::kHeight) / 480.0f, x0 = (ui.width() - 640 * page) / 2;
-                    own_hud_draw_->draw(app.renderer(), x0, page, own, {hud_target_ms_, odometer_m_});
+                    ModRaceHudDrawer::Extra extra{hud_target_ms_, odometer_m_};
+                    if (kudos_so_far_) { // (its value lit as it changes)
+                        extra.kudos = kudos_so_far_();
+                        const float now = extra.kudos.value_or(0);
+                        if (kudos_seen_ && now != *kudos_seen_) kudos_lit_ = 1;
+                        kudos_seen_ = now;
+                        extra.kudos_lit = kudos_lit_;
+                        kudos_lit_ = std::max(0.0f, kudos_lit_ - float(double(App::frame_time_ns()) / 1e9) / std::max(0.05f, own_kudos_flash_));
+                    }
+                    own_hud_draw_->draw(app.renderer(), x0, page, own, extra);
                 } else
                     hud_->draw(ui, hud_state_);
                 // The gap's car picture beside a section time (RaceCarIconDisplay 0x2D14, set by 0x3A1098): the other car's
@@ -7649,6 +7663,9 @@ private:
     std::unique_ptr<ModRaceHudDrawer> own_hud_draw_; // RaceStart::own_hud
     std::unique_ptr<ModRaceHudDrawer> pause_draw_;   // RaceStart::pause_hud (the game's display: the list's pause alone)
     float hud_grey_ = 0;                             // RaceStart::hud_grey
+    std::function<std::optional<float>()> kudos_so_far_; // RaceStart::kudos_so_far (the own display's)
+    std::optional<float> kudos_seen_;                // (its last value drawn)
+    float kudos_lit_ = 0, own_kudos_flash_ = 1;      // (its value's light, 1 as it changed; the seconds it fades over)
     s64 hud_target_ms_ = 0;
     double odometer_m_ = 0;
     std::function<void(double)> on_trip_;

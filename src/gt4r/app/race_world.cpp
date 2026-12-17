@@ -678,6 +678,12 @@ void RaceWorld::build_simulation() {
                     // (its record and skill at the race's start, the conductor's virtual 28 0x3F1E60: after the set-up's plans)
                     if (computer_player_) arm_bspec(program);
                     field_->apply_start_delays(*session_); // (a mission's held places)
+                    // (ours: a head start, the player's car or the others held after the count)
+                    if (setup_.head_start_s != 0) {
+                        const u32 steps = u32(std::lround(std::fabs(setup_.head_start_s) * 60));
+                        for (size_t i = 0; i < setup_.entries.size(); ++i)
+                            if ((i < size_t(setup_.players)) == (setup_.head_start_s > 0)) session_->set_start_delay(i, steps); // (the players' cars, else the others)
+                    }
                     // Their pit stops (the program's pit pass, request and stop, the fuel, wear and tires the session's).
                     sim::ai::PitHooks pit_hooks;
                     if (program.known()) {

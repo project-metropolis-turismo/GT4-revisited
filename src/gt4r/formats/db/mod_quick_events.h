@@ -143,6 +143,10 @@
 //   watch = front/kinds/watch.png, vs = .., cpf_box = .., less = .., more = .. ; optional pictures: the watch the two
 //                                   ; times are in, the word between the car and it, the box of the car's CPF, the arrows
 //   digits = front/digits.ini       ; the target's font (gold, digits_scale its size); the rest in [home]'s help font
+//   head_start = Opponents Head Start, unit_one = Sec, head_most = 60 ; a one-on-one (one opponent, one race): the
+//                                   ; opponent's head start set instead of a target, -head_most (the player's) to
+//                                   ; head_most seconds; the opponent's car in the watch's place. Other races against cars:
+//                                   ; the page with the joker and go items alone (with [kudos] jokers_*)
 //   (and each place: car_x/_y/_width/_height, badge_x/_y, cpf_x/_y, vs_x/_y, watch_x/_y/_width/_height, allowed_y,
 //   par_y, target_y, digits_y, unit_y, less_x/_y, more_x/_y, joker_x/_y, go_x/_y, centre_x for the target's lines,
 //   watch_cx for the times'; default: as the game's own page)
@@ -169,7 +173,8 @@
 //
 //   [results_page]                  ; optional: the page after an event's race worth Kudos (see ModEventList::ResultsPage):
 //                                   ; title, previous, skill, style, penalty, lost, total, next, joker_gained,
-//                                   ; jokers_gained (%d: how many) (words); count_x, count_y,
+//                                   ; jokers_gained (%d: how many), chapter_won, chapter_next, chapter_last (a chapter
+//                                   ; the race made won, and the next or last one opened) (words); count_x, count_y,
 //                                   ; next_x, next_y, word_gap (pixels); rate, most, figure_scale, mark_scale (each its own line)
 //
 //   [outcome_page]                  ; optional: before it, for an event with a time goal, its race's outcome (see
@@ -301,6 +306,10 @@ struct ModEventChapter {
 struct ModRaceHud {
     std::string dial, font, figures_font, odometer_font, count_3, count_2, count_1, count_go;
     std::string this_lap = "This Lap", target = "Target", fastest = "Best", lap = "LAP %d/%d", penalty = "Penalty", unit = "MPH";
+    // The race's Kudos so far (its style and penalties as [kudos] counts them, a joker's doubled) under this word at the
+    // left, kudos_y and kudos_value_y; the value brighter for kudos_flash seconds as it changes ("": not shown).
+    std::string kudos = "Kudos";
+    float kudos_y = 92, kudos_value_y = 112, kudos_flash = 1.2f;
     std::string gears = "1,2,3,4,5,6,7", reverse = "R", neutral = "N", none = "-:--.---";
     // The race's pause in the list's menus' look: its title and items (the items' font at pause_scale of its size, centred
     // on message_x), grey, white, the unavailable dimmed.
@@ -409,6 +418,10 @@ struct ModEventList {
     struct SetupPage {
         std::string title = "Setup", allowed = "Allowed Time", par = "Par for Car", target = "Target Time", unit = "Secs", go = "RACE",
                     joker = "NO JOKER", play_joker = "PLAY JOKER", joker_played = "JOKER PLAYED";
+        // A one-on-one's (one opponent, one race): the opponent's head start instead of the target time, from -head_most
+        // (the player's) to head_most seconds a step of one, its unit `unit_one` at one second.
+        std::string head_start = "Opponents Head Start", unit_one = "Sec";
+        int head_most = 60;
         std::string watch, vs, cpf_box, less, more, digits, joker_picture;
         float par_per_cpf = 0.06f, step = 0.1f, digits_scale = 0, car_yaw = 40, watch_grey = 1; // (watch_grey: the watch's tint)
         // The unit in the items' font at this size (0: the help font's); the target's line's colour; the jokers' cards
@@ -443,6 +456,9 @@ struct ModEventList {
         std::string title = "Kudos", previous = "Previous", skill = "Skill", style = "Style", penalty = "Penalty", lost = "Lost",
                     total = "Total", next = "Next race in", joker_gained = "Joker gained",
                     jokers_gained = "%d jokers gained"; // (the jokers a race brought, under the rows)
+        // A chapter the race made won (each of its events won): its line, then whether a chapter after it opened or it was
+        // the next to last (the last one opened), once the figures are counted ("": not said).
+        std::string chapter_won = "Chapter won", chapter_next = "The next chapter is open", chapter_last = "The last chapter is open";
         int count_x = 303, count_y = 237, next_x = 435, next_y = 351, word_gap = 14;
         float rate = 8, most = 4, figure_scale = 1.5f, mark_scale = 0.8f;
     };
@@ -480,6 +496,8 @@ struct ModEventList {
         // mean CPF less the player's over `handicap`: alone with one opponent, per_margin x (1 +- the root of the winning
         // margin over margin_scale tenths of a second) x 2G; with more, per_place x (opponents - place) / opponents x 2G for
         // its place and again for the first place; a series to points, per_points x (points - goal) / (races x 10 - goal) x G.
+    // (One opponent: the margin with the opponent's head start added, KudosRace::head_start_s, negative a margin's root
+    // taken off.)
         // Times the kind's: kind_base + from duel_from to duel_to over 1 .. duel_laps laps (one opponent; its laps times its
         // races), from race_from to race_to over 1 .. race_laps (more: its laps times its opponents).
         float handicap = 4, per_place = 50, per_points = 50, per_margin = 50, margin_scale = 60;
@@ -527,6 +545,7 @@ struct KudosRace {
     // A race against other cars: the player's place (0 the first), the opponents and their mean CPF, the winning margin
     // (tenths of a second; 0 not won), a series' points.
     int place = 0, opponents = 0, margin_tenths = 0, points = 0;
+    int head_start_s = 0; // the opponent's head start (seconds, the setup page's; below 0 the player's): added to the margin
     float opponents_cpf = 1;
 };
 // A race's Kudos ([kudos]) and their parts (a race lost or not finished: all in `total`).

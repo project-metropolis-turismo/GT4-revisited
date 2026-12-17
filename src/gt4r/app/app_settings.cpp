@@ -322,9 +322,27 @@ void App::draw_fps(bool own_page) {
     SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
 }
 
-// The sideways wipe (start_wipe): black right of an edge that crosses the window from its left in kWipeSeconds, a soft
-// band left of the edge (a seventh of a 4:3 picture's width) going from clear to black. (The game's own: the edge
-// crossing its 4:3 picture in about a third of a second, its band about 90 of its 640 pixels.)
+// The page drawn so far kept as the wipe's page before (wipe_from_), at the output's pixels; then the change held for it
+// goes on (apply_screen_changes, next frame) and its wipe starts from it.
+void App::keep_wipe_picture() {
+    wipe_snap_ = false;
+    int lw = 0, lh = 0;
+    SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
+    SDL_GetRenderLogicalPresentation(renderer_, &lw, &lh, &mode);
+    SDL_SetRenderLogicalPresentation(renderer_, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+    SDL_Surface* s = SDL_GetRenderTarget(renderer_) ? nullptr : SDL_RenderReadPixels(renderer_, nullptr);
+    SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
+    if (wipe_from_) SDL_DestroyTexture(wipe_from_), wipe_from_ = nullptr;
+    if (!s) return;
+    wipe_from_ = SDL_CreateTextureFromSurface(renderer_, s);
+    SDL_DestroySurface(s);
+    if (wipe_from_) SDL_SetTextureBlendMode(wipe_from_, SDL_BLENDMODE_BLEND);
+}
+
+// The sideways wipe (start_wipe): right of an edge that crosses the window from its left in kWipeSeconds the page before
+// (wipe_from_, kept as the change was asked for), else black, over a soft band left of the edge (a seventh of a 4:3
+// picture's width) going from the new page to it. (The game's own: the edge crossing its 4:3 picture in about a third of
+// a second, its band about 90 of its 640 pixels.)
 void App::draw_wipe() {
     constexpr float kWipeSeconds = 0.33f;
     if (!wipe_on_) return;
@@ -337,21 +355,35 @@ void App::draw_wipe() {
     SDL_GetCurrentRenderOutputSize(renderer_, &pw, &ph);
     const float band = float(ph) * 4 / 3 / 7, w = float(pw);
     const float edge = -band + (w + 2 * band) * std::clamp(wipe_t_ / kWipeSeconds, 0.0f, 1.0f);
+    float tw = 0, th = 0;
+    SDL_Texture* from = wipe_from_ && SDL_GetTextureSize(wipe_from_, &tw, &th) && tw == w && th == float(ph) ? wipe_from_ : nullptr;
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+    // A strip from x0 to x1 of the page before (or black), at opacity a.
+    const auto strip = [&](float x0, float x1, float a) {
+        x0 = std::max(0.0f, x0), x1 = std::min(w, x1);
+        if (x1 <= x0) return;
+        const SDL_FRect r{x0, 0, x1 - x0, float(ph)};
+        if (from) {
+            SDL_SetTextureAlphaModFloat(from, a);
+            SDL_RenderTexture(renderer_, from, &r, &r);
+        } else {
+            SDL_SetRenderDrawColor(renderer_, 0, 0, 0, Uint8(std::lround(255.0f * a)));
+            SDL_RenderFillRect(renderer_, &r);
+        }
+    };
     if (edge < w) {
-        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
-        const SDL_FRect rest{std::max(0.0f, edge), 0, w - std::max(0.0f, edge), float(ph)};
-        SDL_RenderFillRect(renderer_, &rest);
+        strip(edge, w, 1);
         constexpr int kStrips = 24;
         for (int i = 0; i < kStrips; ++i) {
             const float x = edge - band + band * float(i) / kStrips;
-            SDL_SetRenderDrawColor(renderer_, 0, 0, 0, Uint8(std::lround(255.0f * float(i + 1) / (kStrips + 1))));
-            const SDL_FRect r{x, 0, band / kStrips + 0.5f, float(ph)};
-            SDL_RenderFillRect(renderer_, &r);
+            strip(x, x + band / kStrips + 0.5f, float(i + 1) / (kStrips + 1));
         }
     }
     SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
-    if (wipe_t_ >= kWipeSeconds) wipe_on_ = false;
+    if (wipe_t_ >= kWipeSeconds) {
+        wipe_on_ = false;
+        if (wipe_from_) SDL_DestroyTexture(wipe_from_), wipe_from_ = nullptr;
+    }
 }
 
 // The input display ([video] show_inputs): player 1's pad as the race and the menus read it (its buttons lit by how hard

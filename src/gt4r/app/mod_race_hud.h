@@ -14,6 +14,7 @@
 #include <SDL3/SDL.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace gt4r {
@@ -35,6 +36,8 @@ public:
     struct Extra {
         s64 target_ms = 0;     // the target shown (0: none)
         double odometer_m = 0; // the car's odometer before the race (meters)
+        std::optional<float> kudos; // the race's Kudos so far (none: not shown)
+        float kudos_lit = 0;        // how lit its value is, 1 as it changes down to 0
     };
     // Over the picture: `page` the 640 x 480 page's pixel in the renderer's units, `x0` its left.
     void draw(SDL_Renderer* r, float x0, float page, const HudState& s, const Extra& e) const;

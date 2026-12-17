@@ -403,7 +403,7 @@ times the car's CPF (the log has each race's count: "Kudos skill ..., style ...,
 race's. An event with `kudos` opens once the player has won that many Kudos in its chapter; the count is shown at the chapters' pages' top left
 (`[home]` `kudos_mark`, `kudos_font`). A mod event's race begins with a flythrough of its course: three of the course's scenic shots picked at random, ten
 seconds each, under the event's `area` and the time there (its `utc`), coming in with a sideways wipe as the list's
-own pages do, without the route's own barriers, boards and start gantry (a route over its city: its slot 17; the scenic shots behind
+own pages do (a page wiping in over the page before it: the old page right of the moving edge, black after a load), without the route's own barriers, boards and start gantry (a route over its city: its slot 17; the scenic shots behind
 any race's menus on such a course leave them out too); Start pauses it (Continue, Quit Race), any other button starts the race, and in the chase view the camera
 comes down to the car from high behind it; the race starts without the game's start jingle, its count at once (a hold of 6 s).
 Past the line the music plays on (no finish jingle): the camera lets the car go, gliding to a stop under the display, then
@@ -414,7 +414,11 @@ taken off, then the race's skill, style and penalty in turn, with the Kudos the 
 them (Cross: all at once, then back to the chapter's page). With `[kudos]` `jokers_every`, the list's jokers: `jokers_first`
 held at first, one more each time the Kudos of all its chapters pass the next `jokers_every` (`jokers_max` held at most);
 the setup page's joker item plays one on the race (Cross on it), doubling its Kudos won or lost, spent with its result;
-the results page says the jokers a race brought. The setup page's cursor goes between its two arrows (Cross: a step of
+the results page says the jokers a race brought, and a chapter the race made won (then the next chapter open, or the
+last). A one-on-one's setup page (one opponent, one race) sets the opponent's head start instead of a target: -60 (the
+player's) to 60 s, the car held that long after the start's count, the head start counted as winning margin in its Kudos;
+the opponent's car stands where the watch is. Other races against cars have the page too while the list has jokers: its
+joker and race items alone. The setup page's cursor goes between its two arrows (Cross: a step of
 the target, held: on) and its joker and race items; Square practises the event. An event with a time goal shows its
 race's outcome (`[outcome_page]`: the car, the time made, the target, the verdict) before the Kudos.
 
@@ -422,7 +426,8 @@ A list's `[race_hud]` is its own race display, drawn over its events' races in p
 HUD OWN, by default; the game's map stays): the lap's time, the target and the fastest lap, the lap count once the line
 is crossed, a dial whose needle shows the revolutions (the car's red line where the dial's red begins), the car's
 odometer under it (kept for each car, `<list>#odometer:<car>`, its last figure rolling), the gear and the speed; the
-start's count as its pictures (then GO), a hit's two red lines; HUD GT4 GREY keeps the game's display with its blues in
+start's count as its pictures (then GO), a hit's two red lines; the race's Kudos so far under the lap's time (its style
+and penalties as the result will count them, without the clean race's bonus; lit a moment as it changes); HUD GT4 GREY keeps the game's display with its blues in
 the list's grey. The list's pause (with `[race_hud]`, whichever display) dims the picture under its title and OPTIONS
 (the game's pause), the reset item dimmed and QUIT RACE, Start or Triangle going on. During the race, `[kudos]` `pop_picture` shows large and
 see-through in the middle as a slide climbs a level, `pop_slide`'s words over it (`pop_hit`'s alone as a hit counts).

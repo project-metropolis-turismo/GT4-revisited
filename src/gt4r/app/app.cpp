@@ -524,6 +524,16 @@ void App::request_disc(std::string path) {
 
 void App::apply_screen_changes() {
     const Screen* was = screens_.empty() ? nullptr : screens_.back().get();
+    // (ours: a change to a page that wipes in, from another page: held a frame, the page before drawn and kept for the wipe)
+    if (!wipe_hold_ && was && !run_.windowless) {
+        const size_t left = screens_.size() > size_t(pops_) ? screens_.size() - size_t(pops_) : 0;
+        const Screen* next = !pending_.empty() ? pending_.back().get() : left > 0 ? screens_[left - 1].get() : nullptr;
+        if (next && next != was && next->wipes_in()) {
+            wipe_hold_ = wipe_snap_ = true;
+            return;
+        }
+    }
+    wipe_hold_ = false;
     for (; pops_ > 0 && !screens_.empty(); --pops_) screens_.pop_back();
     pops_ = 0;
     for (auto& s : pending_) screens_.push_back(std::move(s));
@@ -795,7 +805,7 @@ SDL_AppResult App::iterate() {
         menu_.update(pad, dt);
     }
     if (modal) updates().dialog_update(*this);
-    else if (!screens_.empty()) screens_.back()->update(*this, dt);
+    else if (!screens_.empty() && !wipe_hold_) screens_.back()->update(*this, dt); // (not while held for the wipe's picture)
     apply_screen_changes();
     if (screens_.empty()) quit_ = true;
 
@@ -817,6 +827,7 @@ SDL_AppResult App::iterate() {
     ui_->clear();
     back_button_ = {}; // (the page draws it again: page_header)
     if (!screens_.empty()) screens_.back()->render(*this, *ui_);
+    if (wipe_snap_) keep_wipe_picture();
     draw_wipe();
     updates().dialog_render(*ui_); // (centered on whatever width the screen below laid out)
     if (touch_ui_) {

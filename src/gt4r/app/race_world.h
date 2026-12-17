@@ -98,6 +98,9 @@ struct WorldSetup {
     // Travel's (docs/formats/photo.md "The car").
     bool showroom_cars = false;
     bool computer_player = false; // the computer drivers drive the player's car too
+    // Ours: a head start (seconds) after the start's count: above 0 the player's car held that long, below 0 the others'
+    // (Session::set_start_delay).
+    float head_start_s = 0;
     u8 computer_cars = 0;         // a bit a player's car (two-player battle): the computer drivers drive it (videos: `ai=1`)
     // The B-spec driver's book (menu::bspec::Book: three tables of 8 x 8) and the course's marks, which give the race's
     // record of the player's driver (0x468710) when B-spec drives his car.

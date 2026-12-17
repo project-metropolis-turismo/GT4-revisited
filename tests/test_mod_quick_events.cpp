@@ -414,6 +414,13 @@ TEST(mod_events_kudos_races) {
     e.laps = 5;
     r.cpf = 1, r.opponents = 1, r.opponents_cpf = 1, r.margin_tenths = 60;
     CHECK(std::fabs(db::event_kudos_parts(k, e, r).skill - 109.8f) < 0.01f);
+    // The same after giving the opponent a 6 s head start and crossing the line together: the head start counts as margin.
+    r.margin_tenths = 0, r.head_start_s = 6;
+    CHECK(std::fabs(db::event_kudos_parts(k, e, r).skill - 109.8f) < 0.01f);
+    // A 6 s head start taken (the player's) and a 6 s win: no margin left, the root 0.
+    r.margin_tenths = 60, r.head_start_s = -6;
+    CHECK(db::event_kudos_parts(k, e, r).skill < 109.8f / 2 + 0.1f);
+    r.head_start_s = 0;
     // A series of two races to 12 points, 16 made, 5 opponents: (16 - 12) / (20 - 12) x 0.5 = 0.2, x 50, times 2.0 (6 laps
     // x 5 opponents: the most), times 0.96.
     e.goal = db::ModEvent::Goal::Points, e.laps = 3, e.points = 12;
@@ -428,13 +435,14 @@ TEST(mod_events_kudos_races) {
 TEST(mod_events_results_page) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
-        "[results_page]\ntitle = Result\nskill = + SKILL\ncount_x = 300\nrate = 10\nmark_scale = 0\nnope = 1\n[event]\ncourse = msr_a\n",
+        "[results_page]\ntitle = Result\nskill = + SKILL\ncount_x = 300\nrate = 10\nmark_scale = 0\nnope = 1\nchapter_won = DONE\n[event]\ncourse = msr_a\n",
         "events/r.ini", &warnings);
     CHECK(l && l->results_page);
     if (!l || !l->results_page) return;
     const db::ModEventList::ResultsPage& p = *l->results_page;
     CHECK(p.title == "Result" && p.skill == "+ SKILL" && p.style == "Style" && p.count_x == 300 && p.next_y == 351 && p.rate == 10.0f);
     CHECK(p.mark_scale == 0.8f);
+    CHECK(p.chapter_won == "DONE" && p.chapter_next == "The next chapter is open");
     CHECK(warnings.size() == 2); // mark_scale 0, nope
 }
 
@@ -473,7 +481,8 @@ TEST(mod_events_outcome_and_setup_keys) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
         "[outcome_page]\ntitle = Result\nfailed = Missed\nlabel_y = 230\nvalue_scale = 1.1\nbox_alpha = 30\n"
-        "[setup_page]\nunit_scale = 0.75\njokers_step = 17\njoker_dim = 0.12\njoker_picture = front/kinds/joker.png\n[event]\ncourse = msr_a\n",
+        "[setup_page]\nunit_scale = 0.75\njokers_step = 17\njoker_dim = 0.12\njoker_picture = front/kinds/joker.png\nhead_start = Head\nhead_most = 30\n"
+        "[event]\ncourse = msr_a\n",
         "events/o.ini", &warnings);
     CHECK(l && l->outcome_page && l->setup_page);
     if (!l || !l->outcome_page || !l->setup_page) return;
@@ -481,6 +490,7 @@ TEST(mod_events_outcome_and_setup_keys) {
     CHECK(l->outcome_page->label_y == 230 && l->outcome_page->value_scale == 1.1f && l->outcome_page->box_alpha == 0.6f);
     CHECK(l->setup_page->unit_scale == 0.75f && l->setup_page->jokers_step == 17 && l->setup_page->joker_dim == 0.12f);
     CHECK(l->setup_page->joker_picture == "front/kinds/joker.png");
+    CHECK(l->setup_page->head_start == "Head" && l->setup_page->head_most == 30 && l->setup_page->unit_one == "Sec");
     CHECK(warnings.size() == 1); // box_alpha 30
 }
 
@@ -488,7 +498,7 @@ TEST(mod_events_race_hud) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
         "[race_hud]\ndial = front/hud/dial.png\nlap = LAP %dof%d\ngears = 1ST, 2ND\ndial_x = 482\npivot_x = 68.5\nred_value = x\nnope = 1\n"
-        "pause_title = ALL STOP\npause_reset = RESET\npause_y = 170\n"
+        "pause_title = ALL STOP\npause_reset = RESET\npause_y = 170\nkudos = K\nkudos_y = 90\n"
         "[event]\ncourse = msr_a\n",
         "events/h.ini", &warnings);
     CHECK(l && l->race_hud);
@@ -497,5 +507,6 @@ TEST(mod_events_race_hud) {
     CHECK(h.dial == "front/hud/dial.png" && h.lap == "LAP %dof%d" && h.gears == "1ST, 2ND");
     CHECK(h.dial_x == 482.0f && h.pivot_x == 68.5f && h.red_value == 62.0f);
     CHECK(h.pause_title == "ALL STOP" && h.pause_reset == "RESET" && h.pause_quit == "QUIT RACE" && h.pause_y == 170.0f);
+    CHECK(h.kudos == "K" && h.kudos_y == 90.0f && h.kudos_value_y == 112.0f);
     CHECK(warnings.size() == 2); // red_value x, nope
 }
