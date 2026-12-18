@@ -4206,7 +4206,7 @@ public:
             hud_grey_ = chosen->hud_grey;
             kudos_so_far_ = own_hud_draw_ ? chosen->kudos_so_far : nullptr, kudos_seen_.reset(), kudos_lit_ = 0;
             own_kudos_flash_ = chosen->own_hud ? chosen->own_hud->kudos_flash : 1;
-            hud_target_ms_ = chosen->hud_target_ms, odometer_m_ = chosen->odometer_m, on_trip_ = chosen->on_trip, trip_live_ = 0, go_t_ = -1;
+            hud_target_ms_ = chosen->hud_target_ms, odometer_m_ = chosen->odometer_m, on_trip_ = chosen->on_trip, trip_live_ = 0;
             if (pop_picture_) SDL_DestroyTexture(pop_picture_), pop_picture_ = nullptr;
             if (!chosen->pop_picture.empty() && app.vfs() && app.vfs()->exists(chosen->pop_picture))
                 pop_picture_ = load_mod_png(app.renderer(), *app.vfs(), chosen->pop_picture, SDL_SCALEMODE_LINEAR);
@@ -5041,12 +5041,11 @@ public:
                     // Its count: 3, 2, 1 (the game's 5 and 4 left out), then GO held 3 s, its last quarter fading.
                     HudState own = hud_state_;
                     if (own.message == "5" || own.message == "4") own.message.clear();
-                    const bool start = !own.message.empty() && own.message == hud_->word("RaceStart"); // (the game's word for it)
-                    if (start) go_t_ = std::max(go_t_, 0.0f);
-                    if (go_t_ >= 0) {
-                        go_t_ += float(double(App::frame_time_ns()) / 1e9);
-                        if (go_t_ < 3) own.message = "GO", own.message_opacity = std::clamp((3 - go_t_) / 0.25f, 0.0f, 1.0f);
-                        else if (start) own.message.clear();
+                    // (GO from the start signal itself: the race's steps since it, whatever word the game shows then)
+                    if (const int since = race_->flow().steps_since_start(); since >= 0 && race_->flow().hold_total() > 0) {
+                        const float t = float(since) / 60.0f;
+                        if (t < 3) own.message = "GO", own.message_opacity = std::clamp((3 - t) / 0.25f, 0.0f, 1.0f);
+                        else if (own.message == hud_->word("RaceStart")) own.message.clear();
                     }
                     const float page = float(Ui::kHeight) / 480.0f, x0 = (ui.width() - 640 * page) / 2;
                     ModRaceHudDrawer::Extra extra{hud_target_ms_, odometer_m_};
@@ -5981,7 +5980,9 @@ private:
         }
         if (!paused_ && pause_exit_) {
             pause_exit_ = false;
-            // Exit: the run ends (end code 2); the sequence's menus again.
+            // Exit: the run ends (end code 2); the sequence's menus again. (Ours: a mod event's, its result given as not
+            // finished, straight back to the menus that asked for it.)
+            if (menus_ && mod_event_) return report_result(), leave_to_menus(app);
             if (menus_) return run_over();
             report();
             prologue_hud_.reset();
@@ -7670,7 +7671,6 @@ private:
     double odometer_m_ = 0;
     std::function<void(double)> on_trip_;
     float trip_live_ = 0; // (the meters the car ran, as the live race's display had them)
-    float go_t_ = -1;     // (the own display's GO: seconds shown, below 0 not yet)
     bool own_paused_ = false; // (the list's own pause up: own_pause())
     int own_item_ = 1;        // (its item under the cursor: 0 OPTIONS, 1 QUIT RACE)
     double fly_t_ = 0;        // (the pauses' own clock: their cursor's shake)

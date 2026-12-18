@@ -980,7 +980,8 @@ public:
     void render(App&, Ui& ui) override {
         float px = 1, x0 = 0, level = 0;
         backdrop(ui, px, x0, level);
-        mod_menu::draw_tab(ui, app_.renderer(), help_font_, page_.title, x0, px, level, clock_);
+        // (its title's tab only without the chapter's Kudos mark, which stands where the tab would)
+        if (!picture(home_.kudos_mark)) mod_menu::draw_tab(ui, app_.renderer(), help_font_, page_.title, x0, px, level, clock_);
         draw_kudos(x0, px, level, shown_);
         if (!event_) return;
         // A row: its word right-aligned before the mark, the figure after it.
