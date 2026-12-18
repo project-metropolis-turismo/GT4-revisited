@@ -168,6 +168,9 @@ public:
     // Ours: whether the run has its kind's start and finish jingles (begin_run, finish()); a mod event's race has neither, its
     // music playing on past the line.
     void set_jingles(bool on) { jingle_ = on; }
+    // Ours: the racing music of `kind` from now, before the run (a mod event's flythrough), carried on into the next
+    // begin_run instead of starting anew there.
+    void music_now(RaceMusic kind);
     // Ours: the racing music's next song, or the one heard before this one (-1), while the racing music plays. After a
     // song before, the next ones are those heard again, in turn, then new ones from the list. On the pause the song
     // waits silent until the race goes on.
@@ -256,6 +259,7 @@ private:
     bool replay_ = false;
     bool run_as_replay_ = false; // a recorded race run as its replay (begin_run): the replay's options, the start heard live
     bool first_queued_ = false;  // its first piece chosen, not yet played (rolling() plays it)
+    bool carry_ = false;         // music_now: the piece playing kept by the next begin_run
     bool replay_levels() const { return replay_ || run_as_replay_; }
     bool intro_ = false; // the run began with its kind's start jingle (begin_run): its replay plays it again
     bool jingle_ = true; // (set_jingles)

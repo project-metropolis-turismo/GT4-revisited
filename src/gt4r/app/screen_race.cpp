@@ -1021,6 +1021,11 @@ public:
     }
     // `shown`: the time trial's and free run's Demonstration (race mode 4): the player's car driven by the computer, shown as a
     // replay is (race_flow.md "The time trial's and free run's Demonstration").
+    // Ours: the run's racing music from now (a mod event's flythrough), playing on into the run (RaceSound::music_now).
+    void music_now() {
+        if (audio::RaceSound* sound = world_->sound())
+            sound->set_jingles(setup_.start_jingle), sound->music_now(audio::race_music(setup_.sequence, setup_.race, last_race_));
+    }
     void begin_run(bool watched = false, bool demo = false, bool shown = false) {
         if (!demo && demo_run_) end_demo();
         live_demo_ = shown;
@@ -6421,6 +6426,7 @@ private:
         if (order.size() > 3) order.resize(3);
         if (order.empty()) return end_flythrough();
         race_->fly(order, fly_seconds_, fly_start_);
+        race_->music_now(); // (the race's music with the flythrough, on into the race)
         fly_on_ = true, fly_paused_ = false, fly_item_ = 0;
         LOG_INFO("Drive: the flythrough, %zu of the course's %zu shots", order.size(), race_->scenic_shots());
     }

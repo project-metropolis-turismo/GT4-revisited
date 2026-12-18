@@ -320,7 +320,22 @@ void RaceSound::start() {
     if (racing_music(kind_)) rolling();
 }
 
+void RaceSound::music_now(RaceMusic kind) {
+    kind_ = kind, replay_ = false;
+    if (!racing_music(kind)) return;
+    fade(1.0f, kFadeIn);
+    rolling();
+    carry_ = racing_;
+}
+
 void RaceSound::begin_run(RaceMusic kind, int start, bool as_replay) {
+    // (ours: the piece music_now started plays on, the run begun under it)
+    if (std::exchange(carry_, false) && racing_ && !as_replay) {
+        kind_ = kind, started_ = replay_ = false, run_as_replay_ = false, intro_ = false;
+        start_step_ = replay_piece_step_ = SIZE_MAX;
+        heard_.clear(), at_ = 0;
+        return;
+    }
     kind_ = kind;
     started_ = racing_ = replay_ = false;
     run_as_replay_ = as_replay, first_queued_ = false;
