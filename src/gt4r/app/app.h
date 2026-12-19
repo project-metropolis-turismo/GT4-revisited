@@ -578,6 +578,8 @@ struct RaceStart {
     std::vector<int> grid_slots;
     // Ours: a head start (seconds) after the start's count: above 0 the player's car held that long, below 0 the others'.
     float head_start_s = 0;
+    // Ours: the opponents driven as slower traffic (a mod event's `traffic`): their speed cap (km/h; 0 racing), their bends' share.
+    float traffic_kmh = 0, traffic_corner = 0.85f;
     // Ours: the best lap's ghost in this race too (a mod event's race alone against the clock, as a time trial's).
     bool ghost = false;
     // Called with each run's result as the race gives it to the menus (menu::RaceResult; Quick race's mod events).

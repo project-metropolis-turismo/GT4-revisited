@@ -683,6 +683,11 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 else if (g == "time") e.goal = ModEvent::Goal::Time;
                 else if (g == "points") e.goal = ModEvent::Goal::Points;
                 else bad("the goal " + v + " is not one the game runs (win, lap, average, time, points)");
+            } else if (key == "traffic" || key == "traffic_corner") {
+                char* end = nullptr;
+                const float x = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || !std::isfinite(x) || x <= 0 || (key == "traffic" ? x > 400 : x > 1)) bad(key + " = " + v + (key == "traffic" ? ": km/h, 1 .. 400" : ": 0 .. 1"));
+                else (key == "traffic" ? e.traffic_kmh : e.traffic_corner) = x;
             } else if (key == "points") {
                 const std::optional<int> k = number(v);
                 if (!k || *k < 1) bad("points = " + v + ": a number from 1");

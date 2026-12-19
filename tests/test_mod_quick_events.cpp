@@ -282,7 +282,7 @@ TEST(mod_events_goals) {
     const std::optional<db::ModEventList> l = db::parse_mod_events(
         "[event]\ncourse = msr_a\ngoal = lap\ntime = 0:39.5\nlaps = 3\n"
         "[event]\ncourse = msr_a\ngoal = Average\ntime = 26\n"
-        "[event]\ncourse = msr_a\ngoal = time\ntime = 1:13.00\nopponents = ka_01:0\n"
+        "[event]\ncourse = msr_a\ngoal = time\ntime = 1:13.00\nopponents = ka_01:0\ntraffic = 65\ntraffic_corner = 0.8\n"
         "[event]\ncourse = msr_a\ngoal = lap\n",
         "events/goals.ini", &warnings);
     CHECK(l);
@@ -294,6 +294,7 @@ TEST(mod_events_goals) {
     CHECK(e[0].goal == db::ModEvent::Goal::Lap && e[0].time_ms == 39500 && e[0].laps == 3);
     CHECK(e[1].goal == db::ModEvent::Goal::Average && e[1].time_ms == 26000);
     CHECK(e[2].goal == db::ModEvent::Goal::Time && e[2].time_ms == 73000 && e[2].opponents.size() == 1);
+    CHECK(e[2].traffic_kmh == 65.0f && e[2].traffic_corner == 0.8f && e[0].traffic_kmh == 0.0f);
 }
 
 TEST(mod_events_series) {

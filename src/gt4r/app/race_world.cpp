@@ -684,6 +684,10 @@ void RaceWorld::build_simulation() {
                         for (size_t i = 0; i < setup_.entries.size(); ++i)
                             if ((i < size_t(setup_.players)) == (setup_.head_start_s > 0)) session_->set_start_delay(i, steps); // (the players' cars, else the others)
                     }
+                    // (ours: a mod event's slower cars, driven as traffic)
+                    if (setup_.traffic_kmh > 0)
+                        for (size_t car : computer)
+                            if (!players_car(car)) field_->set_traffic(car, gt3r::ee::F(setup_.traffic_kmh / 3.6f), gt3r::ee::F(std::clamp(setup_.traffic_corner, 0.3f, 1.0f)));
                     // Their pit stops (the program's pit pass, request and stop, the fuel, wear and tires the session's).
                     sim::ai::PitHooks pit_hooks;
                     if (program.known()) {

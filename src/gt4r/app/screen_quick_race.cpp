@@ -1170,6 +1170,7 @@ private:
                 s.style_shown = std::move(style);
                 if (head_start_s_ != 0 && custom.opponents.size() == 1 && fly->more.empty()) s.head_start_s = float(head_start_s_);
                 s.ghost = custom.opponents.empty() && custom.laps > 1; // (alone against the clock: the best lap's ghost)
+                if (!custom.opponents.empty()) s.traffic_kmh = fly->traffic_kmh, s.traffic_corner = fly->traffic_corner;
                 s.kudos_so_far = std::move(next_kudos_so_far_), next_kudos_so_far_ = nullptr;
                 s.flythrough_caption = !fly->area.empty() ? fly->area : !fly->where.empty() ? fly->where : fly->name;
             }

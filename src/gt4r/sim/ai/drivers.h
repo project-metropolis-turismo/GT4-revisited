@@ -240,6 +240,10 @@ public:
     // The B-spec driver's skill (0x468C50, bspec_skill.h): its arcs', braking and alongside multipliers (D +0xB8 / +0xBC /
     // +0xC0), set at the race's start after set_bspec.
     void set_bspec_skill(size_t car, gt3r::ee::F corner, gt3r::ee::F brake, gt3r::ee::F alongside);
+    // Ours: a computer car driven as traffic: never faster than `cap` (m/s), its arcs taken at `corner` times their speed, left
+    // out of the rubber band (a mod event's slower cars).
+    void set_traffic(size_t car, gt3r::ee::F cap, gt3r::ee::F corner);
+    bool traffic_car(size_t car) const;
     // The B-spec driver's record of the race (car +0x8C, 0x40 bytes: bspec_skill.h's BSpecRecord) as the race starts with it
     // and the car's class (bspec_class of the parameter block's +0xFE0); during the race it gains experience (0x4684A8):
     // at each new segment of an arc taken within 30 km/h of its speed, in the speed bins of table a; at each braking point,
@@ -416,6 +420,7 @@ private:
     void bookkeeping_shift(Driver& d);
     void replan(Driver& d);
     gt3r::ee::F corner_speed(const Driver& d, int i);
+    gt3r::ee::F traffic_speed(const Driver& d, gt3r::ee::F v, bool arc) const;
     gt3r::ee::F ai_grip(const Driver& d, int surface) const;
     void speed_control(Driver& d, gt3r::ee::F target, gt3r::ee::F gain);
     void steer_to(Driver& d, gt3r::ee::F target);

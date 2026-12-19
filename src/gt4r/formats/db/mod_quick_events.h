@@ -243,6 +243,8 @@
 //                                   ; the race)
 //   opponents = <car>:2, <car>:0    ; each opponent's car label and paint (its index, from 0), in grid order
 //   place = last                    ; optional: the player's start place, pole, last or 1 .. (default last)
+//   traffic = 65                    ; optional: the opponents are slower traffic, never faster than this (km/h), their
+//                                   ; bends taken at traffic_corner (default 0.85) of their speed
 //
 // [car], [chapter] and [event] repeat; an [event] before any [chapter] goes into a chapter named after the list. A car whose
 // opening chapter is not in the list (a list of a few routes) opens at the start. Keys and the goal are read in any case; a
@@ -275,6 +277,7 @@ struct ModEvent {
     Goal goal = Goal::Win;
     long long time_ms = 0; // the goal's time (Lap, Average, Time)
     int points = 0;        // the goal's points (Points)
+    float traffic_kmh = 0, traffic_corner = 0.85f; // the opponents as traffic (0: racing)
     std::vector<ModEventCar> opponents;
     int place = -1; // the player's start place: 0 the pole, -1 the back
     std::string kind, where; // its kind ([kind]'s id: its pictures) and where it is raced, as its chapter's page says

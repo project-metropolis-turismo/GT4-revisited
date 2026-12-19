@@ -85,6 +85,10 @@ struct Field::Driver {
     int kind = 0;           // F+0x467: the driver's kind (0 racing)
     ex::Driver ai;          // Prologue's driver record (the fields above follow it)
     bool event_done = false; // (the event's percents on a pad's car its driver took over)
+    // Ours: a traffic car (set_traffic): its speeds held under `traffic_cap`, its arcs' times `traffic_corner`, out of the
+    // rubber band.
+    bool traffic = false;
+    F traffic_cap, traffic_corner;
 };
 
 struct Field::PrologueDrivers {
@@ -671,7 +675,7 @@ void Field::bookkeeping_shift(Driver& d) {
     int i = d.next == count ? 0 : d.next;
     if (pts[size_t(i)].speed_adjust == -128) i = (i + 1) % count;
     d.next_kind = pts[size_t(i)].kind;
-    d.v_next = d.next_kind == 0 ? c.p.top_speed : corner_speed(d, i);
+    d.v_next = traffic_speed(d, d.next_kind == 0 ? c.p.top_speed : corner_speed(d, i), d.next_kind != 0);
 }
 
 // 0x467AA8: the plan made again from the car's place on its line.
@@ -690,7 +694,7 @@ void Field::replan(Driver& d) {
     int cur = (n + count - 1) % count;
     if (pts[size_t(cur)].speed_adjust == -128) cur = (cur - 1 + count) % count;
     d.next_kind = pts[size_t(cur)].kind;
-    d.v_next = d.next_kind ? corner_speed(d, cur) : c.p.top_speed;
+    d.v_next = traffic_speed(d, d.next_kind ? corner_speed(d, cur) : c.p.top_speed, d.next_kind != 0);
     bookkeeping_shift(d);
 }
 
@@ -1172,6 +1176,25 @@ std::optional<F> Field::least_target(size_t car) const {
     const Driver* d = car < drivers_.size() ? drivers_[car].get() : nullptr;
     if (!d) return std::nullopt;
     return d->v_next < d->v_cur ? d->v_next : d->v_cur;
+}
+
+void Field::set_traffic(size_t car, F cap, F corner) {
+    Driver* d = car < drivers_.size() ? drivers_[car].get() : nullptr;
+    if (!d) return;
+    d->traffic = true, d->traffic_cap = cap, d->traffic_corner = corner;
+    replan(*d);
+}
+
+bool Field::traffic_car(size_t car) const {
+    const Driver* d = car < drivers_.size() ? drivers_[car].get() : nullptr;
+    return d && d->traffic;
+}
+
+// Ours: a speed of the plan as a traffic car takes it (set_traffic); the plan's own otherwise.
+F Field::traffic_speed(const Driver& d, F v, bool arc) const {
+    if (!d.traffic) return v;
+    if (arc) v = v * d.traffic_corner;
+    return d.traffic_cap < v ? d.traffic_cap : v;
 }
 
 void Field::set_bspec_skill(size_t car, F corner, F brake, F alongside) {
@@ -1833,7 +1856,7 @@ void Field::rubber_band() {
     const F lap(lines_.lap()), one = kOne;
     auto scale = [&](size_t r, size_t car, F prev) {
         F s = one;
-        if (!cars.finished(car)) {
+        if (!cars.finished(car) && !traffic_car(car)) { // (ours: a traffic car keeps its pace)
             // 0x365910: the reference's lead in whole laps and metres, a lap taken over where the two disagree in sign.
             int laps = cars.state(r).lap - cars.state(car).lap;
             F gap = course_s(r) - course_s(car);

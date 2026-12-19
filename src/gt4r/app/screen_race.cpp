@@ -198,6 +198,7 @@ struct Setup {
     // (0x3EE9F8 / 0x3EE7C0: the entries keep their order, only their places change).
     std::vector<int> grid_slots;
     float head_start_s = 0; // (RaceStart::head_start_s)
+    float traffic_kmh = 0, traffic_corner = 0.85f; // (RaceStart::traffic_kmh, traffic_corner)
     std::string sequence; // `menus=single_race`: the race's own menus (the sequence's quick project) round the race
     std::optional<std::array<u8, 0x40>> bspec_info; // a recorded race's (WorldSetup)
     std::array<u16, 3 * 64> bspec_book{}; // the B-spec driver's book and the course's marks (the request's)
@@ -816,6 +817,7 @@ public:
         ws.own_hold = setup.skip == 0 && race::start_hold_steps(setup.start, setup.start_seconds) > 0;
         ws.pace = setup.pace;
         ws.head_start_s = setup.head_start_s;
+        ws.traffic_kmh = setup.traffic_kmh, ws.traffic_corner = setup.traffic_corner;
         if (setup.online) ws.lan_wear = setup.online->rules.tire_wear ? 1 : 0, ws.lan_boost = setup.online->rules.boost;
         ws.bspec_book = setup.bspec_book, ws.bspec_course_marks = setup.bspec_course_marks, ws.bspec_course_known = setup.bspec_course_known;
         ws.bspec_info = setup.bspec_info;
@@ -4293,6 +4295,7 @@ public:
                 if (chosen->alone) setup_.cars = 1, setup_.opponents.clear(); // (no field drawn from the race's own pool)
                 else draw_grid(app, setup_, grid_q);
                 setup_.head_start_s = chosen->head_start_s;
+                setup_.traffic_kmh = chosen->traffic_kmh, setup_.traffic_corner = chosen->traffic_corner;
                 mod_ghost_ = chosen->ghost;
                 if (!chosen->grid_slots.empty() && chosen->grid_slots.size() == setup_.opponents.size() + 1) setup_.grid_slots = chosen->grid_slots;
                 // A kept championship taken up again lines up by its entrants' cars; a new one in its drawn order
