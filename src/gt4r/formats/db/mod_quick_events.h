@@ -357,6 +357,16 @@ struct ModRaceHud {
     // on message_x), grey, white, the unavailable dimmed.
     std::string pause_title = "PAUSED", pause_options = "OPTIONS", pause_reset = "", pause_quit = "QUIT RACE";
     float pause_title_y = 129.6f, pause_y = 166.6f, pause_step = 23.4f, pause_scale = 0.695f;
+    // The pause's options (its OPTIONS item; pause_camera "": the game's own pause instead): the camera, sound and music
+    // pages and back; each page under its title. The camera's: the next view (`view`, then the view's name: views, a list
+    // for the in-car, chase, roof, bumper, far chase and other views). The sound's: the music's and effects' volumes
+    // (0 .. 16, Left and Right; `muted` at 0), the output (sound_stereo / sound_mono). The music's: the next and the
+    // previous song.
+    std::string pause_camera = "CAMERA", pause_sound = "SOUND", pause_music = "MUSIC", pause_back = "BACK";
+    std::string camera_title = "CAMERA OPTIONS", sound_title = "SOUND OPTIONS", music_title = "MUSIC OPTIONS";
+    std::string view = "VIEW -", views = "IN CAR, CHASE, ROOF, BUMPER, FAR CHASE, OTHER";
+    std::string music_volume = "MUSIC", effects_volume = "EFFECTS", muted = "MUTED", sound_stereo = "SOUND MODE - STEREO", sound_mono = "SOUND MODE - MONO";
+    std::string song_next = "NEXT SONG", song_previous = "PREVIOUS SONG";
     float dial_x = 482, dial_y = 316, pivot_x = 68.5f, pivot_y = 68.5f, needle_from = 145.2f, needle_sweep = 251.3f, needle_top = 80;
     float needle_length = 68, needle_tail = 16, needle_width = 4.5f, red_value = 62;
     float label_x = 19, this_lap_y = 32, lap_time_y = 51, right_x = 637, target_y = 32, target_value_y = 51, fastest_y = 92;

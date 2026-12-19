@@ -522,7 +522,7 @@ TEST(mod_events_race_hud) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
         "[race_hud]\ndial = front/hud/dial.png\nlap = LAP %dof%d\ngears = 1ST, 2ND\ndial_x = 482\npivot_x = 68.5\nred_value = x\nnope = 1\n"
-        "pause_title = ALL STOP\npause_reset = RESET\npause_y = 170\nkudos = K\nkudos_y = 90\nsplit_logo = front/hud/l.png\nsplit_y = 130\nlogo_full = 2\nmap_scale = 0.2\nmap = 0\nyour_best = YB\nfinish = DONE\ncountdown_x = 560\n"
+        "pause_title = ALL STOP\npause_reset = RESET\npause_y = 170\nkudos = K\nkudos_y = 90\nsplit_logo = front/hud/l.png\nsplit_y = 130\nlogo_full = 2\nmap_scale = 0.2\nmap = 0\nyour_best = YB\nfinish = DONE\ncountdown_x = 560\npause_music = I.C.E.\nsong_next = SEEK NEXT\n"
         "[event]\ncourse = msr_a\n",
         "events/h.ini", &warnings);
     CHECK(l && l->race_hud);
@@ -535,5 +535,6 @@ TEST(mod_events_race_hud) {
     CHECK(h.split_logo == "front/hud/l.png" && h.split_y == 130.0f && h.logo_full == 2.0f && h.split_hold == 4.0f);
     CHECK(h.map_scale == 0.2f && h.map == 0.0f && h.map_x == 32.3f);
     CHECK(h.your_best == "YB" && h.finish == "DONE" && h.countdown_x == 560.0f && h.fastest_lap == "Fastest Lap" && h.finish_hold == 5.0f);
+    CHECK(h.pause_music == "I.C.E." && h.song_next == "SEEK NEXT" && h.pause_camera == "CAMERA" && h.muted == "MUTED");
     CHECK(warnings.size() == 2); // red_value x, nope
 }

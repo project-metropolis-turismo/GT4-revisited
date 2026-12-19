@@ -83,6 +83,15 @@ public:
     // `options`), the ghost's reset (dimmed, if it has words), QUIT RACE; `cursor` 0 on OPTIONS, 1 on QUIT RACE.
     void draw_pause(SDL_Renderer* r, float x0, float page, float width, float height, int cursor, bool options, float clock,
                     bool reset = false) const; // (cursor: 0 the options, 2 the reset (with `reset`), 1 the quit item)
+    // A page of the pause in the same look: its title and items (each its words; dimmed unless `on`), `cursor` the item
+    // under the cursor.
+    struct ListItem {
+        std::string words;
+        bool on = true;
+    };
+    void draw_list(SDL_Renderer* r, float x0, float page, float width, float height, const std::string& title, const std::vector<ListItem>& items,
+                   int cursor, float clock) const;
+    const db::ModRaceHud& words() const { return hud_; }
     // The two red lines of a hit (`head`, then the penalty's word), at `a`.
     void draw_penalty(SDL_Renderer* r, float x0, float page, const std::string& head, float a) const;
 

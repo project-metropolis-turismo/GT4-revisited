@@ -348,6 +348,24 @@ void ModRaceHudDrawer::draw_pause(SDL_Renderer* r, float x0, float page, float w
     }
 }
 
+void ModRaceHudDrawer::draw_list(SDL_Renderer* r, float x0, float page, float width, float height, const std::string& title,
+                                 const std::vector<ListItem>& items, int cursor, float clock) const {
+    if (!has_pause()) return;
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColorFloat(r, 0, 0, 0, 0.7f);
+    const SDL_FRect all{0, 0, width, height};
+    SDL_RenderFillRect(r, &all);
+    const float cx = x0 + hud_.message_x * page;
+    const float g = 0.67f;
+    pause_font_.draw(r, title, cx - pause_font_.width(title, page) / 2, hud_.pause_title_y * page, page, {g, g, g, 1});
+    float y = hud_.pause_y * page;
+    for (size_t i = 0; i < items.size(); ++i) {
+        const ListItem& it = items[i];
+        mod_menu::draw_item(r, pause_font_, *home_, it.words, cx - pause_font_.width(it.words, page) / 2, y, page, 1, it.on && cursor == int(i), clock, !it.on);
+        y += hud_.pause_step * page;
+    }
+}
+
 void ModRaceHudDrawer::draw_penalty(SDL_Renderer* r, float x0, float page, const std::string& head, float a) const {
     if (!message_.ok() || a <= 0) return;
     const SDL_FColor red{0.75f, 0.19f, 0.19f, a};

@@ -5253,6 +5253,13 @@ public:
         if (paused_) {
             if (online_) {
                 online_ui_.draw_pause(ui, gt3r::net::online().is_host(), pause_leaving_);
+            } else if (own_paused_ && own_page_ != 0) {
+                const float page = float(Ui::kHeight) / 480.0f;
+                const std::vector<ModRaceHudDrawer::ListItem> items = own_options_items();
+                const db::ModRaceHud& w = pauser()->words();
+                pauser()->draw_list(app.renderer(), (ui.width() - 640 * page) / 2, page, ui.width(), float(Ui::kHeight),
+                                    own_page_ == 2 ? w.camera_title : own_page_ == 3 ? w.sound_title : own_page_ == 4 ? w.music_title : w.pause_options, items,
+                                    own_at_, float(fly_t_));
             } else if (own_paused_) {
                 const float page = float(Ui::kHeight) / 480.0f;
                 pauser()->draw_pause(app.renderer(), (ui.width() - 640 * page) / 2, page, ui.width(), float(Ui::kHeight), own_item_, true,
@@ -5927,13 +5934,77 @@ private:
         }
         race_->pause_sound(true);
         if (own_pause()) { // (ours: the list's own pause first; its OPTIONS opens the game's)
-            own_paused_ = true, own_item_ = 1;
+            own_paused_ = true, own_item_ = 1, own_page_ = 0;
             return;
         }
         open_pause_movie(app);
     }
     // Ours: a mod event's pause in its list's look (RaceStart::own_hud, mod_list).
     bool own_pause() const { return pauser() && mod_event_; }
+    // Ours: the list's pause's options. The sound's are kept for the lists' races ([quickrace_mod_options] music_volume,
+    // effects_volume: 0 .. 128; sound_mode) and given to each race (load_mod_sound).
+    static constexpr const char* kModSound = "quickrace_mod_options";
+    int mod_volume(const char* key) const { return std::clamp(std::atoi(app_.config().get(kModSound, key).value_or("115").c_str()), 0, 128); }
+    bool mod_mono() const { return app_.config().get(kModSound, "sound_mode").value_or("") == "MONOPHONIC"; }
+    void load_mod_sound() {
+        if (!menus_ || !race_) return;
+        auto& o = menus_->game().options;
+        const int music = mod_volume("music_volume"), effects = mod_volume("effects_volume");
+        o["race_bgm_volume_raw"] = s32(music), o["race_bgm_volume"] = s32(music), o["race_bgm"] = s32(music > 0 ? 1 : 0);
+        o["race_se_volume_raw"] = s32(effects), o["race_se_volume"] = s32(effects), o["race_se"] = s32(effects > 0 ? 1 : 0);
+        if (app_.config().get(kModSound, "sound_mode")) o["sound_type"] = std::string(mod_mono() ? "MONOPHONIC" : "STEREO");
+        race_->set_sound_options(o);
+    }
+    std::string view_name(const db::ModRaceHud& w) const {
+        std::vector<std::string> names;
+        for (std::string_view t : gt3r::split(w.views, ',')) names.emplace_back(gt3r::trim(t));
+        using race::DriveCamera;
+        const int v = race_->mount();
+        const size_t k = v == DriveCamera::kInCar || v == DriveCamera::kInCarNoMirror ? 0 : v == DriveCamera::kChase ? 1
+                         : v == DriveCamera::kRoof || v == DriveCamera::kHighChase ? 2 : v == DriveCamera::kBumper ? 3 : v == DriveCamera::kFarChase ? 4 : 5;
+        return k < names.size() ? names[k] : std::string();
+    }
+    std::vector<ModRaceHudDrawer::ListItem> own_options_items() const {
+        const db::ModRaceHud& w = pauser()->words();
+        const auto volume = [&](const std::string& head, const char* key) {
+            const int v = (mod_volume(key) + 4) / 8;
+            return head + " " + (v > 0 ? std::to_string(v) : w.muted);
+        };
+        const audio::RaceSound* sound = race_->world().sound();
+        switch (own_page_) {
+        case 1: return {{w.pause_camera}, {w.pause_sound}, {w.pause_music, sound != nullptr}, {w.pause_back}};
+        case 2: return {{w.view + " " + view_name(w)}, {w.pause_back}};
+        case 3: return {{volume(w.music_volume, "music_volume")}, {volume(w.effects_volume, "effects_volume")}, {mod_mono() ? w.sound_mono : w.sound_stereo}, {w.pause_back}};
+        default: return {{w.song_next}, {w.song_previous}, {w.pause_back}};
+        }
+    }
+    void update_own_options(App& app, const MenuInput& m) {
+        const std::vector<ModRaceHudDrawer::ListItem> items = own_options_items();
+        const int n = int(items.size());
+        const auto move = [&](int d) {
+            for (int k = 0; k < n; ++k) {
+                own_at_ = (own_at_ + d + n) % n;
+                if (items[size_t(own_at_)].on) break;
+            }
+        };
+        if (m.pressed(PadButton::Down)) move(1);
+        if (m.pressed(PadButton::Up)) move(-1);
+        const auto back = [&] { own_at_ = own_page_ == 1 ? 0 : own_page_ - 2, own_page_ = own_page_ == 1 ? 0 : 1; };
+        if (m.pressed(PadButton::Start)) return close_pause("continue");
+        if (m.pressed(PadButton::Triangle)) return back();
+        const bool cross = m.pressed(PadButton::Cross);
+        const int side = m.pressed(PadButton::Right) ? 1 : m.pressed(PadButton::Left) ? -1 : 0;
+        if (cross && own_at_ == n - 1) return back();
+        if (own_page_ == 1 && cross) own_page_ = 2 + own_at_, own_at_ = 0;
+        else if (own_page_ == 2 && own_at_ == 0 && (cross || side)) race_->next_view();
+        else if (own_page_ == 3 && own_at_ < 2 && side) {
+            const char* key = own_at_ == 0 ? "music_volume" : "effects_volume";
+            const int v = std::clamp(((mod_volume(key) + 4) / 8 + side) * 8, 0, 128);
+            app.config().set(kModSound, key, std::to_string(v)), app.save_config(), load_mod_sound();
+        } else if (own_page_ == 3 && own_at_ == 2 && (cross || side)) {
+            app.config().set(kModSound, "sound_mode", mod_mono() ? "STEREO" : "MONOPHONIC"), app.save_config(), load_mod_sound();
+        } else if (own_page_ == 4 && cross) skip_song(own_at_ == 0 ? 1 : -1);
+    }
     // The list's pause's drawer: its own display's, else the one kept for the pause alone (none: the game's pause).
     const ModRaceHudDrawer* pauser() const {
         if (own_hud_draw_ && own_hud_draw_->has_pause()) return own_hud_draw_.get();
@@ -6014,7 +6085,10 @@ private:
             const int held = pressed ? pressed : m.held(PadButton::R1) ? 1 : m.held(PadButton::L1) ? -1 : 0;
             if (const int dir = pause_song_hold_.update(pressed, held, dt)) skip_song(dir);
         }
-        if (own_paused_) { // (ours: Start or Triangle go on; OPTIONS the game's pause, QUIT RACE leaves)
+        if (own_paused_ && own_page_ != 0) {
+            fly_t_ += dt;
+            update_own_options(app, m);
+        } else if (own_paused_) { // (ours: Start or Triangle go on; OPTIONS its options (else the game's pause), QUIT RACE leaves)
             fly_t_ += dt;
             // (the items top down: OPTIONS 0, the ghost's reset 2 while there is one, QUIT RACE 1)
             std::vector<int> order{0};
@@ -6024,6 +6098,7 @@ private:
             if (m.pressed(PadButton::Down)) own_item_ = order[size_t((at + 1) % int(order.size()))];
             if (m.pressed(PadButton::Up)) own_item_ = order[size_t((at + int(order.size()) - 1) % int(order.size()))];
             if (m.pressed(PadButton::Start) || m.pressed(PadButton::Triangle)) close_pause("continue");
+            else if (m.pressed(PadButton::Cross) && own_item_ == 0 && !pauser()->words().pause_camera.empty()) own_page_ = 1, own_at_ = 0;
             else if (m.pressed(PadButton::Cross) && own_item_ == 0) own_paused_ = false, open_pause_movie(app);
             else if (m.pressed(PadButton::Cross) && own_item_ == 2) race_->reset_ghost(), close_pause("continue");
             else if (m.pressed(PadButton::Cross) && own_item_ == 1) close_pause("exit");
@@ -6255,6 +6330,7 @@ private:
         race_->set_mod_ghost(mod_ghost_);
         if (menus_) race_->set_narration_option(menu::settings_of(menus_->game()).narration);
         if (menus_) race_->set_sound_options(menus_->game().options);
+        if (mod_event_) load_mod_sound(); // (ours: the lists' races' own volumes)
         if (shown) race_->begin_demonstration();
         else race_->begin_run(watched);
         clock_ = 0;
@@ -7754,6 +7830,7 @@ private:
     float trip_live_ = 0; // (the meters the car ran, as the live race's display had them)
     bool own_paused_ = false; // (the list's own pause up: own_pause())
     int own_item_ = 1;        // (its item under the cursor: 0 OPTIONS, 1 QUIT RACE)
+    int own_page_ = 0, own_at_ = 0; // (its options: 0 the pause itself, 1 the options, 2 the camera's, 3 the sound's, 4 the music's; the item)
     double fly_t_ = 0;        // (the pauses' own clock: their cursor's shake)
     SDL_Texture* pop_picture_ = nullptr;
     int pop_ups_ = 0, pop_hits_ = 0, pop_kind_ = 0; // (the counts seen; 0 none shown, 1 a slide's, 2 a hit's)
