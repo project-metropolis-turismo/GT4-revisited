@@ -1097,7 +1097,12 @@ public:
         if (help_font_.ok()) help_font_.draw(r, page_.title, X(setup_.title_x), Y(setup_.title_y), px, {0.9f, 0.9f, 0.9f, level});
         // The labels, the boxes, the car's badge (else its name) and the time made.
         line(page_.car, X(page_.car_x), Y(page_.label_y), page_.label_scale, gold);
-        line(event_->goal == db::ModEvent::Goal::Lap ? page_.lap : page_.time, X(page_.time_x), Y(page_.label_y), page_.label_scale, gold);
+        // (a race against the clock: the time left, under a minute's tenths, in place of the time made and the target)
+        const bool clock = event_->goal == db::ModEvent::Goal::Time && goal_ms_ > 0;
+        char left[32];
+        std::snprintf(left, sizeof left, "%.1f", double(std::max(0LL, goal_ms_ - made_ms_) / 100) / 10);
+        line(clock ? page_.remaining : event_->goal == db::ModEvent::Goal::Lap ? page_.lap : page_.time, X(page_.time_x), Y(page_.label_y),
+             page_.label_scale, gold);
         const Color box{26, 28, 30, u8(255 * page_.box_alpha * level)};
         ui.fill(X(page_.car_box_x), Y(page_.box_y), float(page_.car_box_width) * px, float(page_.box_height) * px, box);
         ui.fill(X(page_.time_box_x), Y(page_.box_y), float(page_.time_box_width) * px, float(page_.box_height) * px, box);
@@ -1112,14 +1117,16 @@ public:
             } else if (help_font_.ok())
                 help_font_.draw(r, car->label, X(page_.badge_x), Y(page_.badge_y), px, {0.9f, 0.9f, 0.9f, level});
         }
-        if (made_ms_ > 0 && verdict_ != "abandoned") line(clock_text(made_ms_), X(page_.value_x), Y(page_.value_y), page_.value_scale, grey);
+        if (made_ms_ > 0 && verdict_ != "abandoned") line(clock ? left : clock_text(made_ms_), X(page_.value_x), Y(page_.value_y), page_.value_scale, grey);
         // The target, its figure in gold; the verdict.
         if (goal_ms_ > 0 && help_font_.ok()) {
             char b[32];
             std::snprintf(b, sizeof b, "%.1f", double(goal_ms_) / 1000);
-            const float k = page_.target_scale, w0 = help_font_.width(page_.target, px * k), w1 = help_font_.width(b, px * k);
+            if (clock && verdict_ != "abandoned") std::snprintf(b, sizeof b, "%s", left);
+            const std::string& head = clock && verdict_ != "abandoned" ? page_.remaining_line : page_.target;
+            const float k = page_.target_scale, w0 = help_font_.width(head, px * k), w1 = help_font_.width(b, px * k);
             const float x = X(page_.centre_x) - (w0 + w1) / 2;
-            help_font_.draw(r, page_.target, x, Y(page_.target_y), px * k, {0.9f, 0.9f, 0.9f, level});
+            help_font_.draw(r, head, x, Y(page_.target_y), px * k, {0.9f, 0.9f, 0.9f, level});
             help_font_.draw(r, b, x + w0, Y(page_.target_y), px * k, figure);
         }
         const std::string& said = verdict_ == "won" ? page_.won : verdict_ == "failed" ? page_.failed : page_.abandoned;

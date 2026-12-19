@@ -185,11 +185,19 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
         text(r, font_, hud_.this_lap, X(hud_.label_x), Y(hud_.this_lap_y), page, grey);
         const s64 lap_ms = e.lap_held_ms ? *e.lap_held_ms : s.lap_ms; // (held a while at a split point or the line)
         text(r, figures_, lap_ms >= 0 ? clock_text(lap_ms) : hud_.none, X(hud_.label_x), Y(hud_.lap_time_y), page, pale);
-        if (e.target_ms > 0) {
+        if (e.countdown_ms) { // (against the clock: the run's fastest lap and the event's best once a lap is done)
+            if (s.best_ms > 0) {
+                const s64 best = e.best_ever_ms > 0 ? std::min<s64>(e.best_ever_ms, s.best_ms) : s.best_ms;
+                right(font_, hud_.fastest_lap, hud_.right_x, hud_.target_y, grey);
+                right(figures_, clock_text(s.best_ms), hud_.right_x, hud_.target_value_y, grey);
+                right(font_, hud_.your_best, hud_.right_x, hud_.fastest_y, grey);
+                right(figures_, clock_text(best), hud_.right_x, hud_.fastest_value_y, grey);
+            }
+        } else if (e.target_ms > 0) {
             right(font_, hud_.target, hud_.right_x, hud_.target_y, grey);
             right(figures_, clock_text(e.target_ms), hud_.right_x, hud_.target_value_y, grey);
         }
-        if (s.best_ms > 0) {
+        if (s.best_ms > 0 && !e.countdown_ms) {
             right(font_, hud_.fastest, hud_.right_x, hud_.fastest_y, grey);
             right(figures_, clock_text(s.best_ms), hud_.right_x, hud_.fastest_value_y, grey);
         }
@@ -268,6 +276,18 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
             odometer_.draw(r, std::string(1, char('a' + d1)), x, y - roll * h + h, page, {1, 1, 1, a});
             SDL_SetRenderClipRect(r, clipped ? &before : nullptr);
         }
+        // The time left, above the dial.
+        if (e.countdown_ms && font_.ok()) {
+            const s64 tenths = std::max<s64>(0, *e.countdown_ms) / 100;
+            char t[32];
+            if (tenths >= 600) std::snprintf(t, sizeof t, "%lld:%02lld.%lld", (long long)(tenths / 600), (long long)(tenths / 10 % 60), (long long)(tenths % 10));
+            else std::snprintf(t, sizeof t, "%lld.%lld", (long long)(tenths / 10), (long long)(tenths % 10));
+            float w = 0;
+            for (const char* c = t; *c; ++c) w += *c >= '0' && *c <= '9' ? hud_.countdown_digit : hud_.countdown_mark;
+            const bool red = tenths < s64(std::lround(hud_.countdown_red_below * 10));
+            text(r, font_, t, X(hud_.countdown_x - w / 2), Y(hud_.countdown_y), page,
+                 red ? SDL_FColor{hud_.countdown_red_r, hud_.countdown_red_g, hud_.countdown_red_b, a} : SDL_FColor{hud_.countdown_r, hud_.countdown_g, hud_.countdown_b, a});
+        }
         // The gear and the speed.
         std::vector<std::string> gears;
         for (std::string_view t : gt3r::split(hud_.gears, ',')) gears.emplace_back(gt3r::trim(t));
@@ -283,6 +303,11 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
         }
     }
 
+    // The finish (or the time up), a while after the line.
+    if (e.finish > 0 && e.finish_t < hud_.finish_hold && font_.ok()) {
+        const std::string& t = e.finish == 2 ? hud_.out_of_time : hud_.finish;
+        text(r, font_, t, X(hud_.message_x) - font_.width(t, page) / 2, Y(hud_.finish_y), page, grey);
+    }
     // The middle: the start's count as its pictures, any other message in the display's font.
     if (!s.message.empty() && s.message_opacity > 0) {
         const float ma = std::clamp(s.message_opacity, 0.0f, 1.0f) * a;

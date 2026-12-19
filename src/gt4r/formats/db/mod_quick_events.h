@@ -321,6 +321,19 @@ struct ModRaceHud {
     float map_mark_w = 3.2f, map_mark_h = 2.6f, map_mark_alpha = 0.85f;
     float map_start_r = 0.67f, map_start_g = 0.37f, map_start_b = 0.41f, map_split_r = 0.75f, map_split_g = 0.75f, map_split_b = 0.45f;
     float map_car = 4.6f, map_car_k = 0.85f, map_car_alpha = 0.7f;
+    // A race against the clock (a time goal): the time left above the dial (m:ss.t, under a minute s.t) in the labels' font in
+    // countdown_r/g/b, centred on countdown_x as if each figure were countdown_digit wide and each mark countdown_mark (its
+    // left still where those widths put it), its top at countdown_y; at the top right once a lap is done, `fastest_lap`
+    // (the run's fastest lap) and `your_best` (the event's best lap ever) in place of the target and the fastest.
+    std::string fastest_lap = "Fastest Lap", your_best = "Your Best";
+    float countdown_x = 565.2f, countdown_y = 287.5f, countdown_digit = 20.5f, countdown_mark = 11.7f;
+    float countdown_r = 0.73f, countdown_g = 0.69f, countdown_b = 0.38f;
+    // under countdown_red_below seconds left, in countdown_red_r/g/b
+    float countdown_red_below = 5, countdown_red_r = 0.65f, countdown_red_g = 0.33f, countdown_red_b = 0.25f;
+    // A race alone or against the clock, once the car is past the line: `finish` (the time up: `out_of_time`) in the labels' font centred on
+    // message_x at finish_y, for finish_hold seconds.
+    std::string finish = "FINISH!", out_of_time = "OUT OF TIME!";
+    float finish_y = 159.5f, finish_hold = 5;
     std::string this_lap = "This Lap", target = "Target", fastest = "Best", lap = "LAP %d/%d", penalty = "Penalty", unit = "MPH";
     // The race's Kudos so far (its style and penalties as [kudos] counts them, a joker's doubled) under this word at the
     // left, kudos_y and kudos_value_y; the value brighter for kudos_flash seconds as it changes ("": not shown).
@@ -485,6 +498,8 @@ struct ModEventList {
     struct OutcomePage {
         std::string title = "Result", car = "Car", lap = "Best Lap", time = "Time", target = "Target - ", won = "Target beaten",
                     failed = "Target missed", abandoned = "Not finished";
+        // A race against the clock (the time goal): the time left (s.t) under `remaining` and after `remaining_line`.
+        std::string remaining = "Time Left", remaining_line = "Time Left - ";
         int label_y = 223, car_x = 155, time_x = 455, box_y = 241, box_height = 27, car_box_x = 130, car_box_width = 272;
         int time_box_x = 406, time_box_width = 112, badge_x = 143, badge_y = 247, badge_height = 16, value_y = 245, value_x = 472;
         int centre_x = 327, target_y = 356, verdict_y = 381;

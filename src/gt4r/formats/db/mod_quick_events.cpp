@@ -845,7 +845,8 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"count_3", &P::count_3}, {"count_2", &P::count_2}, {"count_1", &P::count_1}, {"count_go", &P::count_go}, {"split_logo", &P::split_logo},
                 {"this_lap", &P::this_lap}, {"target", &P::target}, {"fastest", &P::fastest}, {"kudos", &P::kudos}, {"lap", &P::lap}, {"penalty", &P::penalty},
                 {"unit", &P::unit}, {"gears", &P::gears}, {"reverse", &P::reverse}, {"neutral", &P::neutral}, {"none", &P::none},
-                {"pause_title", &P::pause_title}, {"pause_options", &P::pause_options}, {"pause_reset", &P::pause_reset}, {"pause_quit", &P::pause_quit}};
+                {"pause_title", &P::pause_title}, {"pause_options", &P::pause_options}, {"pause_reset", &P::pause_reset}, {"pause_quit", &P::pause_quit},
+                {"fastest_lap", &P::fastest_lap}, {"your_best", &P::your_best}, {"finish", &P::finish}, {"out_of_time", &P::out_of_time}};
             static const std::map<std::string, float P::*> numbers{
                 {"dial_x", &P::dial_x}, {"dial_y", &P::dial_y}, {"pivot_x", &P::pivot_x}, {"pivot_y", &P::pivot_y},
                 {"needle_from", &P::needle_from}, {"needle_sweep", &P::needle_sweep}, {"needle_top", &P::needle_top},
@@ -867,7 +868,11 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"map_mark_h", &P::map_mark_h}, {"map_mark_alpha", &P::map_mark_alpha}, {"map_start_r", &P::map_start_r},
                 {"map_start_g", &P::map_start_g}, {"map_start_b", &P::map_start_b}, {"map_split_r", &P::map_split_r},
                 {"map_split_g", &P::map_split_g}, {"map_split_b", &P::map_split_b}, {"map_car", &P::map_car}, {"map_car_k", &P::map_car_k},
-                {"map_car_alpha", &P::map_car_alpha}};
+                {"map_car_alpha", &P::map_car_alpha}, {"countdown_x", &P::countdown_x}, {"countdown_y", &P::countdown_y},
+                {"countdown_digit", &P::countdown_digit}, {"countdown_mark", &P::countdown_mark}, {"countdown_r", &P::countdown_r},
+                {"countdown_g", &P::countdown_g}, {"countdown_b", &P::countdown_b},
+                {"countdown_red_below", &P::countdown_red_below}, {"countdown_red_r", &P::countdown_red_r}, {"countdown_red_g", &P::countdown_red_g},
+                {"countdown_red_b", &P::countdown_red_b}, {"finish_y", &P::finish_y}, {"finish_hold", &P::finish_hold}};
             if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
             else if (const auto f = numbers.find(key); f != numbers.end()) {
                 char* end = nullptr;
@@ -882,7 +887,8 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             using P = ModEventList::OutcomePage;
             static const std::map<std::string, std::string P::*> texts{
                 {"title", &P::title}, {"car", &P::car}, {"lap", &P::lap}, {"time", &P::time}, {"target", &P::target}, {"won", &P::won},
-                {"failed", &P::failed}, {"abandoned", &P::abandoned}};
+                {"failed", &P::failed}, {"abandoned", &P::abandoned}, {"remaining", &P::remaining},
+                {"remaining_line", &P::remaining_line}};
             static const std::map<std::string, int P::*> numbers{
                 {"label_y", &P::label_y}, {"car_x", &P::car_x}, {"time_x", &P::time_x}, {"box_y", &P::box_y}, {"box_height", &P::box_height},
                 {"car_box_x", &P::car_box_x}, {"car_box_width", &P::car_box_width}, {"time_box_x", &P::time_box_x},

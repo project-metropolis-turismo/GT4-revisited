@@ -617,6 +617,7 @@ struct RaceStart {
     std::function<std::optional<float>()> kudos_so_far;
     float hud_grey = 0;
     s64 hud_target_ms = 0;
+    s64 hud_best_lap_ms = 0; // ours: the event's best lap before this run, for the own display (0 none)
     double odometer_m = 0;
     std::function<void(double)> on_trip;
     bool flythrough = false;

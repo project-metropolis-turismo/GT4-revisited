@@ -1113,6 +1113,20 @@ public:
     void let_go(float seconds) { let_go_total_ = seconds, let_go_t_ = 0, let_go_set_ = false; }
     ModRaceHudDrawer::SplitTiming& own_splits() { return own_splits_; }
     const std::vector<float>& splits() const { return splits_; }
+    // Ours: the own display's clock (a race against the clock: the time left) and finish (a race alone or against the clock:
+    // past the line, or the time up).
+    void own_clock(ModRaceHudDrawer::Extra& e) const {
+        const race::RaceFlow::CarRecord& c = flow_.car(0);
+        const s64 limit = setup_.time_limit_ms;
+        if (limit > 0) {
+            const s64 ran = c.finished && c.finish_units >= 0 ? c.finish_units / 3 : flow_.steps_since_start() >= 0 ? flow_.time_ms() : 0;
+            e.countdown_ms = std::max<s64>(0, limit - ran);
+        }
+        if (c.finished && (limit > 0 || flow_.car_count() == 1) && c.finish_units >= 0) {
+            e.finish = limit > 0 && c.finish_units / 3 >= limit ? 2 : 1;
+            e.finish_t = float(double(flow_.clock() - c.finish_units) / 3000.0);
+        }
+    }
 
     // Ours: a mod event's flythrough over the scene behind the menus (after stand()): the course's scenic shots `order`, each
     // `seconds`, from `start` seconds in. The shots the course has; whether they have all run.
@@ -4229,6 +4243,7 @@ public:
             hud_grey_ = chosen->hud_grey;
             kudos_so_far_ = own_hud_draw_ ? chosen->kudos_so_far : nullptr, kudos_seen_.reset(), kudos_lit_ = 0;
             own_kudos_flash_ = chosen->own_hud ? chosen->own_hud->kudos_flash : 1;
+            hud_best_lap_ms_ = chosen->hud_best_lap_ms;
             hud_target_ms_ = chosen->hud_target_ms, odometer_m_ = chosen->odometer_m, on_trip_ = chosen->on_trip, trip_live_ = 0;
             if (pop_picture_) SDL_DestroyTexture(pop_picture_), pop_picture_ = nullptr;
             if (!chosen->pop_picture.empty() && app.vfs() && app.vfs()->exists(chosen->pop_picture))
@@ -5059,7 +5074,7 @@ public:
                     // Ours: a mod list's own display in place of the game's, the game's map alone left.
                     trip_live_ = std::max(trip_live_, hud_state_.trip_m);
                     HudState game = hud_state_;
-                    game.show_time = game.show_lap = game.show_position = game.show_meter = game.show_car_name = false;
+                    game.show_time = game.show_lap = game.show_position = game.show_meter = game.show_car_name = game.show_map = false;
                     game.message.clear(), game.event.clear(), game.status.clear();
                     hud_->draw(ui, game);
                     // Its count: 3, 2, 1 (the game's 5 and 4 left out), then GO held 3 s, its last quarter fading.
@@ -5074,6 +5089,8 @@ public:
                     const float page = float(Ui::kHeight) / 480.0f, x0 = (ui.width() - 640 * page) / 2;
                     ModRaceHudDrawer::Extra extra{hud_target_ms_, odometer_m_};
                     extra.road = &race_->world().course().road(), extra.splits = &race_->splits();
+                    race_->own_clock(extra);
+                    extra.best_ever_ms = hud_best_lap_ms_;
                     own_hud_draw_->time_splits(race_->own_splits(), float(double(App::frame_time_ns()) / 1e9), extra);
                     if (kudos_so_far_) { // (its value lit as it changes)
                         extra.kudos = kudos_so_far_();
@@ -7704,6 +7721,7 @@ private:
     std::optional<float> kudos_seen_;                // (its last value drawn)
     float kudos_lit_ = 0, own_kudos_flash_ = 1;      // (its value's light, 1 as it changed; the seconds it fades over)
     s64 hud_target_ms_ = 0;
+    s64 hud_best_lap_ms_ = 0; // RaceStart::hud_best_lap_ms
     double odometer_m_ = 0;
     std::function<void(double)> on_trip_;
     float trip_live_ = 0; // (the meters the car ran, as the live race's display had them)

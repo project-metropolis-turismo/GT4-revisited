@@ -1155,6 +1155,7 @@ private:
                                     s.own_hud = l.race_hud, s.mod_list = l.list;
                                     if (fly->goal == db::ModEvent::Goal::Lap || fly->goal == db::ModEvent::Goal::Time || fly->goal == db::ModEvent::Goal::Average)
                                         s.hud_target_ms = fly->time_ms;
+                                    s.hud_best_lap_ms = std::atoll(app.config().get(kModEventsSection, l.file + "#best_lap:" + fly->id).value_or("0").c_str());
                                     const std::string key = l.file + "#odometer:" + custom.car.label;
                                     s.odometer_m = std::max(0.0, std::strtod(app.config().get(kModEventsSection, key).value_or("0").c_str(), nullptr));
                                     App* a = &app;
@@ -1441,6 +1442,11 @@ private:
             const auto [won, said] = judge(m, r);
             mod_last_[id] = said;
             if (won) mark_won(list_at, key);
+            if (r.best_lap_ms > 0) { // (the event's best lap ever: the own display's)
+                const std::string best_key = mod_lists_[size_t(list_at)].file + "#best_lap:" + m.id;
+                const long long was = std::atoll(app_.config().get(kModEventsSection, best_key).value_or("0").c_str());
+                if (was <= 0 || r.best_lap_ms < was) app_.config().set(kModEventsSection, best_key, std::to_string(r.best_lap_ms)), app_.save_config();
+            }
             if (kudos && rules) {
                 db::KudosRace k = *kudos;
                 k.finished = r.finished, k.won = won;
