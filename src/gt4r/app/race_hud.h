@@ -34,6 +34,7 @@ struct HudState {
     s64 lap_ms = -1, best_ms = -1, last_ms = -1;
     struct Dot {
         float x = 0, z = 0;
+        u32 paint = 0; // ours: the car's paint's first colour (R the low byte; a mod list's own map)
     };
     std::vector<Dot> cars;            // every car's place on the course; the first is the player's
     std::vector<int> letters;         // a network race: each car's letter (0 "A" .. 5 "F", its entry), in place of the dots

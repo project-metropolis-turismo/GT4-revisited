@@ -9,6 +9,7 @@
 #include "gt4r/base/types.h"
 #include "gt4r/app/picture_font.h"
 #include "gt4r/app/race_hud.h"
+#include "gt4r/formats/course/runway.h"
 #include "gt4r/formats/db/mod_quick_events.h"
 
 #include <SDL3/SDL.h>
@@ -42,6 +43,9 @@ public:
         // to the fastest lap there while shown (ms; none: not now), the timing picture's opacity.
         std::optional<s64> lap_held_ms, split_gap_ms;
         float logo = 0;
+        // The course's map: its road (its checkpoints' middles, distances from the start line) and split points' distances.
+        const course::Runway* road = nullptr;
+        const std::vector<float>* splits = nullptr;
     };
     // The splits of the own display (ModRaceHud split_*): the player's lap time at each split point this lap and the
     // fastest lap's, the seconds since the last split or lap line.
@@ -75,6 +79,15 @@ public:
 
 private:
     void text(SDL_Renderer* r, const PictureFont& f, const std::string& t, float x, float y, float page, SDL_FColor c) const;
+    void draw_map(SDL_Renderer* r, float x0, float page, const HudState& s, const Extra& e, float a) const;
+    // The map's line and marks in page units, for the road they were made from.
+    struct Map {
+        const course::Runway* road = nullptr;
+        size_t splits = 0;
+        float min_x = 0, max_z = 0;
+        std::vector<SDL_FPoint> line, marks; // (marks: the start line's, then the split points')
+    };
+    mutable Map map_;
     void picture(SDL_Renderer* r, SDL_Texture* t, float cx, float cy, float page, float a) const;
 
     db::ModRaceHud hud_;

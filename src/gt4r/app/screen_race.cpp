@@ -1112,6 +1112,7 @@ public:
     // drives on (0: the car's view again).
     void let_go(float seconds) { let_go_total_ = seconds, let_go_t_ = 0, let_go_set_ = false; }
     ModRaceHudDrawer::SplitTiming& own_splits() { return own_splits_; }
+    const std::vector<float>& splits() const { return splits_; }
 
     // Ours: a mod event's flythrough over the scene behind the menus (after stand()): the course's scenic shots `order`, each
     // `seconds`, from `start` seconds in. The shots the course has; whether they have all run.
@@ -2687,7 +2688,11 @@ public:
             h.mode_text = hud.word(mode_word_);
         }
         h.cars.clear();
-        for (const race::CarState& c : cars) h.cars.push_back({c.position.x, c.position.z});
+        if (car_paints_.size() != cars.size()) { // (ours: each car's paint's first colour, for a mod list's own map)
+            car_paints_.clear();
+            for (size_t i = 0; i < cars.size(); ++i) car_paints_.push_back(i < world_->setup().entries.size() ? world_->paint_chip(i)[0] & 0xFFFFFF : 0);
+        }
+        for (size_t i = 0; i < cars.size(); ++i) h.cars.push_back({cars[i].position.x, cars[i].position.z, car_paints_[i]});
         h.letters.clear();
         if (net_) // (each car's entry: its place on the grid)
             for (size_t i = 0; i < cars.size() && i < net_->seats().size(); ++i) h.letters.push_back(int(net_->seats()[i]));
@@ -2702,7 +2707,7 @@ public:
         h.place = flow.place(target);
         // The best lap's ghost while its lap runs: counted in Position, and its mark on the map (✔ 25-sound-cars: Position 2 and
         // the ghost's mark beside the player's).
-        if (target == 0 && !replaying_ && ghost_car()) h.place = place_with_ghost(h.place), h.cars.push_back({ghost_car()->position.x, ghost_car()->position.z});
+        if (target == 0 && !replaying_ && ghost_car()) h.place = place_with_ghost(h.place), h.cars.push_back({ghost_car()->position.x, ghost_car()->position.z, h.cars.empty() ? 0u : h.cars[0].paint});
         h.lap = flow.lap_shown(target), h.laps = setup_.laps;
         // (no lap count on a road section and on a course without a lap, 0x34C470 and COURSE +0x12, nor in a test that counts cones)
         {
@@ -3947,6 +3952,7 @@ private:
     std::optional<race::CarState> ghost_now_, ghost_prev_; // it as shown after the last step and the one before (show_ghost)
     bool ghost_option_ = true, ghost_on_ = false, ghost_shown_ = true, ghost_lap_open_ = false, ghost_run_done_ = false, ghost_pads_ = true;
     bool mod_ghost_ = false; // (ours: set_mod_ghost)
+    mutable std::vector<u32> car_paints_; // (ours: the cars' paints' first colours, the HUD's dots)
     int ghost_counter_ = 0, ghost_counter_at_start_ = 0;
     float ghost_v0_ = 0;
     size_t ghost_at_ = 0;
@@ -5067,6 +5073,7 @@ public:
                     }
                     const float page = float(Ui::kHeight) / 480.0f, x0 = (ui.width() - 640 * page) / 2;
                     ModRaceHudDrawer::Extra extra{hud_target_ms_, odometer_m_};
+                    extra.road = &race_->world().course().road(), extra.splits = &race_->splits();
                     own_hud_draw_->time_splits(race_->own_splits(), float(double(App::frame_time_ns()) / 1e9), extra);
                     if (kudos_so_far_) { // (its value lit as it changes)
                         extra.kudos = kudos_so_far_();

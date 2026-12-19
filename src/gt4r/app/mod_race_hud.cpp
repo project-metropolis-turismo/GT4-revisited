@@ -77,6 +77,87 @@ void ModRaceHudDrawer::picture(SDL_Renderer* r, SDL_Texture* t, float cx, float 
     SDL_RenderTexture(r, t, nullptr, &d);
 }
 
+// The course's map (MSR's: measured on two routes of the user's captures, the marks' places fitting the routes' gates within half
+// a pixel: 0.15 pixel a metre, the route's bounds' bottom left at the same place whatever the route).
+void ModRaceHudDrawer::draw_map(SDL_Renderer* r, float x0, float page, const HudState& s, const Extra& e, float a) const {
+    if (hud_.map <= 0 || !e.road || e.road->checkpoints.size() < 3) return;
+    const std::vector<course::Runway::Checkpoint>& cp = e.road->checkpoints;
+    const size_t n_splits = e.splits ? e.splits->size() : 0;
+    const float k = hud_.map_scale;
+    if (map_.road != e.road || map_.splits != n_splits) {
+        map_ = {};
+        map_.road = e.road, map_.splits = n_splits;
+        float min_x = cp[0].middle.x, max_z = cp[0].middle.z;
+        for (const course::Runway::Checkpoint& c : cp) min_x = std::min(min_x, c.middle.x), max_z = std::max(max_z, c.middle.z);
+        map_.min_x = min_x, map_.max_z = max_z;
+        const auto at = [&](float x, float z) { return SDL_FPoint{hud_.map_x + (x - min_x) * k, hud_.map_bottom - (max_z - z) * k}; };
+        for (const course::Runway::Checkpoint& c : cp) map_.line.push_back(at(c.middle.x, c.middle.z));
+        // a distance's place: between the checkpoints either side of it (their distances rising from the start line)
+        const auto place = [&](float v) {
+            size_t i = 0;
+            while (i + 1 < cp.size() && cp[i + 1].v <= v) ++i;
+            const course::Runway::Checkpoint& p = cp[i];
+            const course::Runway::Checkpoint& q = cp[(i + 1) % cp.size()];
+            const float span = i + 1 < cp.size() ? q.v - p.v : e.road->length - p.v;
+            const float t = span > 0 ? std::clamp((v - p.v) / span, 0.0f, 1.0f) : 0.0f;
+            return at(p.middle.x + (q.middle.x - p.middle.x) * t, p.middle.z + (q.middle.z - p.middle.z) * t);
+        };
+        map_.marks.push_back(place(cp[0].v));
+        for (size_t i = 0; i < n_splits; ++i) map_.marks.push_back(place((*e.splits)[i]));
+    }
+    const auto P = [&](SDL_FPoint p) { return SDL_FPoint{x0 + p.x * page, p.y * page}; };
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    // The line: one strip around the loop, its corners mitred (no overlaps darker than the rest).
+    const size_t n = map_.line.size();
+    const float g = hud_.grey, half = hud_.map_line * page / 2;
+    const SDL_FColor lc{g, g, g, hud_.map_alpha * a};
+    std::vector<SDL_Vertex> v;
+    v.reserve((n + 1) * 2);
+    for (size_t i = 0; i <= n; ++i) {
+        const SDL_FPoint p = P(map_.line[i % n]), b = P(map_.line[(i + n - 1) % n]), f = P(map_.line[(i + 1) % n]);
+        float ax = p.x - b.x, ay = p.y - b.y, bx = f.x - p.x, by = f.y - p.y;
+        const float la = std::hypot(ax, ay), lb = std::hypot(bx, by);
+        if (la > 0) ax /= la, ay /= la;
+        if (lb > 0) bx /= lb, by /= lb;
+        float nx = -(ay + by), ny = ax + bx;
+        const float ln = std::hypot(nx, ny);
+        if (ln < 1e-4f) nx = -ay, ny = ax;
+        else nx /= ln, ny /= ln;
+        const float cosine = std::max(0.35f, std::fabs(nx * -ay + ny * ax));
+        const float d = half / cosine;
+        v.push_back({{p.x + nx * d, p.y + ny * d}, lc, {0, 0}});
+        v.push_back({{p.x - nx * d, p.y - ny * d}, lc, {0, 0}});
+    }
+    std::vector<int> idx;
+    idx.reserve(n * 6);
+    for (int i = 0; i < int(n); ++i) {
+        const int o = i * 2;
+        idx.insert(idx.end(), {o, o + 1, o + 2, o + 1, o + 3, o + 2});
+    }
+    SDL_RenderGeometry(r, nullptr, v.data(), int(v.size()), idx.data(), int(idx.size()));
+    // The marks: the split points', the start line's over them.
+    const float mw = hud_.map_mark_w * page, mh = hud_.map_mark_h * page;
+    for (size_t i = map_.marks.size(); i-- > 0;) {
+        const SDL_FPoint p = P(map_.marks[i]);
+        if (i == 0) SDL_SetRenderDrawColorFloat(r, hud_.map_start_r, hud_.map_start_g, hud_.map_start_b, hud_.map_mark_alpha * a);
+        else SDL_SetRenderDrawColorFloat(r, hud_.map_split_r, hud_.map_split_g, hud_.map_split_b, hud_.map_mark_alpha * a);
+        const SDL_FRect m{p.x - mw / 2, p.y - mh / 2, mw, mh};
+        SDL_RenderFillRect(r, &m);
+    }
+    // The cars: the others, then the player's (the first) on top.
+    const float cw = hud_.map_car * page;
+    for (size_t j = s.cars.size(); j-- > 0;) {
+        const size_t i = (j + 1) % s.cars.size(); // (1, 2, .., the last, then 0)
+        const HudState::Dot& c = s.cars[i];
+        const SDL_FPoint p = P({hud_.map_x + (c.x - map_.min_x) * k, hud_.map_bottom - (map_.max_z - c.z) * k});
+        const float ck = hud_.map_car_k / 255.0f;
+        SDL_SetRenderDrawColorFloat(r, float(c.paint & 0xFF) * ck, float((c.paint >> 8) & 0xFF) * ck, float((c.paint >> 16) & 0xFF) * ck,
+                                    hud_.map_car_alpha * a);
+        const SDL_FRect m{p.x - cw / 2, p.y - cw / 2, cw, cw};
+        SDL_RenderFillRect(r, &m);
+    }
+}
+
 void ModRaceHudDrawer::time_splits(SplitTiming& t, float dt, Extra& e) const {
     if (t.since < 0) return;
     t.since += dt;
@@ -137,6 +218,7 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
             SDL_RenderTexture(r, logo_, nullptr, &d);
         }
     }
+    if (s.show_map) draw_map(r, x0, page, s, e, a);
     // The lap count, once the line is crossed.
     if (s.show_lap && !s.no_lap && s.laps > 0 && s.lap >= 1 && s.lap_ms >= 0)
         text(r, font_, two_numbers(hud_.lap, std::min(s.lap, s.laps), s.laps), X(hud_.lap_x), Y(hud_.lap_y), page, grey);

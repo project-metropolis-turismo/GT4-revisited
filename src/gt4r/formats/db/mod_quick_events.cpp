@@ -862,7 +862,12 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"split_period", &P::split_period}, {"split_on", &P::split_on}, {"split_red_r", &P::split_red_r}, {"split_red_g", &P::split_red_g},
                 {"split_red_b", &P::split_red_b}, {"split_blue_r", &P::split_blue_r}, {"split_blue_g", &P::split_blue_g}, {"split_blue_b", &P::split_blue_b},
                 {"logo_x", &P::logo_x}, {"logo_y", &P::logo_y}, {"logo_delay", &P::logo_delay}, {"logo_in", &P::logo_in}, {"logo_full", &P::logo_full},
-                {"logo_out", &P::logo_out}};
+                {"logo_out", &P::logo_out}, {"map", &P::map}, {"map_x", &P::map_x}, {"map_bottom", &P::map_bottom},
+                {"map_scale", &P::map_scale}, {"map_line", &P::map_line}, {"map_alpha", &P::map_alpha}, {"map_mark_w", &P::map_mark_w},
+                {"map_mark_h", &P::map_mark_h}, {"map_mark_alpha", &P::map_mark_alpha}, {"map_start_r", &P::map_start_r},
+                {"map_start_g", &P::map_start_g}, {"map_start_b", &P::map_start_b}, {"map_split_r", &P::map_split_r},
+                {"map_split_g", &P::map_split_g}, {"map_split_b", &P::map_split_b}, {"map_car", &P::map_car}, {"map_car_k", &P::map_car_k},
+                {"map_car_alpha", &P::map_car_alpha}};
             if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
             else if (const auto f = numbers.find(key); f != numbers.end()) {
                 char* end = nullptr;

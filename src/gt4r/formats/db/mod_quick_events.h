@@ -313,6 +313,14 @@ struct ModRaceHud {
     float split_x = 328, split_y = 127, split_hold = 4, split_blinks = 4, split_period = 1, split_on = 0.47f;
     float split_red_r = 0.67f, split_red_g = 0.2f, split_red_b = 0.21f, split_blue_r = 0.19f, split_blue_g = 0.17f, split_blue_b = 0.7f;
     float logo_x = 213, logo_y = 424, logo_delay = 0.45f, logo_in = 0.5f, logo_full = 1.6f, logo_out = 0.5f;
+    // The course's map (map = 0: none): the road's middle line seen from above (x right, z down), map_scale pixels a metre,
+    // its bounds' left at map_x and their bottom at map_bottom; the line map_line wide in the texts' grey at map_alpha; the
+    // start line's mark (map_start_*) and each split point's (map_split_*), map_mark_w x map_mark_h; each car a square
+    // map_car wide in its paint's first colour times map_car_k at map_car_alpha, the player's over the others (a ghost too).
+    float map = 1, map_x = 32.3f, map_bottom = 415.2f, map_scale = 0.15f, map_line = 2, map_alpha = 0.22f;
+    float map_mark_w = 3.2f, map_mark_h = 2.6f, map_mark_alpha = 0.85f;
+    float map_start_r = 0.67f, map_start_g = 0.37f, map_start_b = 0.41f, map_split_r = 0.75f, map_split_g = 0.75f, map_split_b = 0.45f;
+    float map_car = 4.6f, map_car_k = 0.85f, map_car_alpha = 0.7f;
     std::string this_lap = "This Lap", target = "Target", fastest = "Best", lap = "LAP %d/%d", penalty = "Penalty", unit = "MPH";
     // The race's Kudos so far (its style and penalties as [kudos] counts them, a joker's doubled) under this word at the
     // left, kudos_y and kudos_value_y; the value brighter for kudos_flash seconds as it changes ("": not shown).
