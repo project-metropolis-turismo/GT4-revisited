@@ -1886,6 +1886,11 @@ public:
         world_->set_ghost(now, kGhostAlpha);
     }
     void set_ghost_option(bool on) { ghost_option_ = on; }
+    // Ours: a mod event's race alone against the clock keeps its best lap's ghost (RaceStart::ghost); reset_ghost forgets
+    // the lap (the list's pause's reset item): the next lap driven becomes the ghost.
+    void set_mod_ghost(bool on) { mod_ghost_ = on; }
+    bool has_ghost() const { return ghost_on_ && ghost_best_; }
+    void reset_ghost() { ghost_best_.reset(), show_ghost(std::nullopt); }
     void toggle_ghost() { ghost_shown_ = !ghost_shown_; }
     // The driving line of a Prologue lesson as its page opens (the runs and replays from it keep what the button made of it);
     // a replay loaded from a card shows none.
@@ -1939,7 +1944,8 @@ public:
     void begin_ghost(bool watched_or_demo) {
         const std::string& q = setup_.sequence;
         const bool license = q == "license" && setup_.conductor != race::Conductor::Training;
-        ghost_on_ = ghost_option_ && !watched_or_demo && !gt3_road_ && world_->session() && (q == "time_trial" || q == "freerun" || license);
+        ghost_on_ = ghost_option_ && !watched_or_demo && !gt3_road_ && world_->session() &&
+                    (q == "time_trial" || q == "freerun" || license || mod_ghost_); // (ours: a mod event alone against the clock)
         ghost_frames_.clear(), ghost_given_.clear(), ghost_flags_ = 0, ghost_sections_.clear(), ghost_seed_.reset(), ghost_lap_open_ = false, ghost_run_done_ = false, ghost_pads_ = true;
         ghost_held_ = false, ghost_release_at_ = -1, ghost_held_inputs_.clear();
         ghost_run_ = {}, ghost_at_ = 0;
@@ -3940,6 +3946,7 @@ private:
     LapRun ghost_run_;                           // the ghost's car while its lap runs
     std::optional<race::CarState> ghost_now_, ghost_prev_; // it as shown after the last step and the one before (show_ghost)
     bool ghost_option_ = true, ghost_on_ = false, ghost_shown_ = true, ghost_lap_open_ = false, ghost_run_done_ = false, ghost_pads_ = true;
+    bool mod_ghost_ = false; // (ours: set_mod_ghost)
     int ghost_counter_ = 0, ghost_counter_at_start_ = 0;
     float ghost_v0_ = 0;
     size_t ghost_at_ = 0;
@@ -4265,6 +4272,7 @@ public:
                 if (chosen->alone) setup_.cars = 1, setup_.opponents.clear(); // (no field drawn from the race's own pool)
                 else draw_grid(app, setup_, grid_q);
                 setup_.head_start_s = chosen->head_start_s;
+                mod_ghost_ = chosen->ghost;
                 if (!chosen->grid_slots.empty() && chosen->grid_slots.size() == setup_.opponents.size() + 1) setup_.grid_slots = chosen->grid_slots;
                 // A kept championship taken up again lines up by its entrants' cars; a new one in its drawn order
                 // (menu::championship_start_places).
@@ -5198,7 +5206,7 @@ public:
             } else if (own_paused_) {
                 const float page = float(Ui::kHeight) / 480.0f;
                 pauser()->draw_pause(app.renderer(), (ui.width() - 640 * page) / 2, page, ui.width(), float(Ui::kHeight), own_item_, true,
-                                          float(fly_t_));
+                                          float(fly_t_), race_->has_ghost());
             } else if (pause_ && hud_) {
                 hud_->draw_movie(*pause_movie_, *pause_);
             } else {
@@ -5958,9 +5966,16 @@ private:
         }
         if (own_paused_) { // (ours: Start or Triangle go on; OPTIONS the game's pause, QUIT RACE leaves)
             fly_t_ += dt;
-            if (m.pressed(PadButton::Up) || m.pressed(PadButton::Down)) own_item_ ^= 1;
+            // (the items top down: OPTIONS 0, the ghost's reset 2 while there is one, QUIT RACE 1)
+            std::vector<int> order{0};
+            if (race_->has_ghost()) order.push_back(2);
+            order.push_back(1);
+            const int at = int(std::find(order.begin(), order.end(), own_item_) - order.begin()) % int(order.size());
+            if (m.pressed(PadButton::Down)) own_item_ = order[size_t((at + 1) % int(order.size()))];
+            if (m.pressed(PadButton::Up)) own_item_ = order[size_t((at + int(order.size()) - 1) % int(order.size()))];
             if (m.pressed(PadButton::Start) || m.pressed(PadButton::Triangle)) close_pause("continue");
             else if (m.pressed(PadButton::Cross) && own_item_ == 0) own_paused_ = false, open_pause_movie(app);
+            else if (m.pressed(PadButton::Cross) && own_item_ == 2) race_->reset_ghost(), close_pause("continue");
             else if (m.pressed(PadButton::Cross) && own_item_ == 1) close_pause("exit");
         } else if (!pause_) {
             // No movie: Start goes on, Triangle leaves.
@@ -6187,6 +6202,7 @@ private:
         }
         race_->set_player(player_choice());
         if (menus_) race_->set_ghost_option(menu::settings_of(menus_->game()).ghost);
+        race_->set_mod_ghost(mod_ghost_);
         if (menus_) race_->set_narration_option(menu::settings_of(menus_->game()).narration);
         if (menus_) race_->set_sound_options(menus_->game().options);
         if (shown) race_->begin_demonstration();
@@ -7676,6 +7692,7 @@ private:
     std::unique_ptr<ModRaceHudDrawer> own_hud_draw_; // RaceStart::own_hud
     std::unique_ptr<ModRaceHudDrawer> pause_draw_;   // RaceStart::pause_hud (the game's display: the list's pause alone)
     float hud_grey_ = 0;                             // RaceStart::hud_grey
+    bool mod_ghost_ = false;                         // RaceStart::ghost
     std::function<std::optional<float>()> kudos_so_far_; // RaceStart::kudos_so_far (the own display's)
     std::optional<float> kudos_seen_;                // (its last value drawn)
     float kudos_lit_ = 0, own_kudos_flash_ = 1;      // (its value's light, 1 as it changed; the seconds it fades over)

@@ -211,7 +211,7 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
 }
 
 void ModRaceHudDrawer::draw_pause(SDL_Renderer* r, float x0, float page, float width, float height, int cursor, bool options,
-                                  float clock) const {
+                                  float clock, bool reset) const {
     if (!has_pause()) return;
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColorFloat(r, 0, 0, 0, 0.7f);
@@ -226,7 +226,7 @@ void ModRaceHudDrawer::draw_pause(SDL_Renderer* r, float x0, float page, float w
         int index;
     };
     std::vector<Item> items{{&hud_.pause_options, options, 0}};
-    if (!hud_.pause_reset.empty()) items.push_back({&hud_.pause_reset, false, -1});
+    if (!hud_.pause_reset.empty()) items.push_back({&hud_.pause_reset, reset, 2});
     items.push_back({&hud_.pause_quit, true, 1});
     float y = hud_.pause_y * page;
     for (const Item& it : items) {

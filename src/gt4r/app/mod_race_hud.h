@@ -68,7 +68,8 @@ public:
     void draw(SDL_Renderer* r, float x0, float page, const HudState& s, const Extra& e) const;
     // The race's pause in the list's menus' look over the picture dimmed: its title, then OPTIONS (dimmed unless
     // `options`), the ghost's reset (dimmed, if it has words), QUIT RACE; `cursor` 0 on OPTIONS, 1 on QUIT RACE.
-    void draw_pause(SDL_Renderer* r, float x0, float page, float width, float height, int cursor, bool options, float clock) const;
+    void draw_pause(SDL_Renderer* r, float x0, float page, float width, float height, int cursor, bool options, float clock,
+                    bool reset = false) const; // (cursor: 0 the options, 2 the reset (with `reset`), 1 the quit item)
     // The two red lines of a hit (`head`, then the penalty's word), at `a`.
     void draw_penalty(SDL_Renderer* r, float x0, float page, const std::string& head, float a) const;
 

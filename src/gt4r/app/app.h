@@ -578,6 +578,8 @@ struct RaceStart {
     std::vector<int> grid_slots;
     // Ours: a head start (seconds) after the start's count: above 0 the player's car held that long, below 0 the others'.
     float head_start_s = 0;
+    // Ours: the best lap's ghost in this race too (a mod event's race alone against the clock, as a time trial's).
+    bool ghost = false;
     // Called with each run's result as the race gives it to the menus (menu::RaceResult; Quick race's mod events).
     std::function<void(const menu::RaceResult&)> on_result;
     // Called with the player's car after each step of the race itself (not the start's countdown, not past the line, not
