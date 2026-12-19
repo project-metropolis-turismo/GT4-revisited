@@ -110,8 +110,8 @@
 //                                   ; race alone, not counted), go (the race)
 //   title =                         ; optional: the tab
 //   change_car =, practice =, go =  ; the items' labels; help_change_car =, help_practice = their help
-//   goal_win =, goal_series =, goal_lap =, goal_average =, goal_time =, goal_points = ; the goal's words ({laps}, {time},
-//                                   ; {points}, {races} put in; default: ours)
+//   goal_win =, goal_series =, goal_lap =, goal_average =, goal_time =, goal_points =, goal_overtake = ; the goal's words ({laps}, {time},
+//                                   ; {points}, {races}, {cars} put in; default: ours)
 //   car_x =, car_y =, car_width =, car_height =, name_x =, name_y = ; (each its own line) the car's picture and its name
 //   badge_width =, badge_height =   ; the car's badge at name_x, name_y: that size (default 256 x 64); without one, its
 //                                   ; name without its maker and year, within car_width
@@ -229,10 +229,13 @@
 //                                   ; event's laps). An event of several races is a series, run one race after another
 //   goal = win                      ; optional: win (finish first; the default), lap (a lap under the time), average (the
 //                                   ; laps' average under it) or time (the race finished within it: the run ends there);
+//                                   ; overtake (`cars` overtaken within the time, its cars traffic);
 //                                   ; points (at least `points` over the races). Over several races: win is the most points,
 //                                   ; time the races' total within the time; lap and average are a single race's
 //   time = 1:13.00                  ; the goal's time (lap, average, time): m:ss.xx, or seconds
 //   points = 14                     ; the goal's points (points): a race gives 10, 6, 4, 3, 2 and 1 to its first six
+//   cars = 7                        ; the overtaking goal's cars (goal = overtake: at least that many overtaken before the
+//   max_cars = 18                   ; time is up, laps without end; max_cars the most the setup page's target goes to)
 //   kind = hotlap                   ; optional: its [kind] (its pictures on the chapters' pages)
 //   where = Pacific Heights         ; optional: where it is raced, as its chapter's page says (default: its name)
 //   area = San Francisco, | Pacific Heights ; optional: the place on the introduction page (`|` between lines)
@@ -270,13 +273,16 @@ struct ModEventRace {
 };
 
 struct ModEvent {
-    enum class Goal { Win, Lap, Average, Time, Points };
+    enum class Goal { Win, Lap, Average, Time, Points, Overtake };
     std::string id, name, course; // `course` and `laps`: its first race
     int laps = 3;
     std::vector<ModEventRace> more; // the races after the first (a series)
     Goal goal = Goal::Win;
     long long time_ms = 0; // the goal's time (Lap, Average, Time)
     int points = 0;        // the goal's points (Points)
+    // The overtaking goal's cars (Overtake): at least `cars` overtaken before its time is up (laps without end), the setup
+    // page's target from `cars` up to `max_cars` (0: cars + 10); `target_cars` the player's target (0: `cars`).
+    int cars = 0, max_cars = 0, target_cars = 0;
     float traffic_kmh = 0, traffic_corner = 0.85f; // the opponents as traffic (0: racing)
     std::vector<ModEventCar> opponents;
     int place = -1; // the player's start place: 0 the pole, -1 the back
@@ -329,6 +335,10 @@ struct ModRaceHud {
     // left still where those widths put it), its top at countdown_y; at the top right once a lap is done, `fastest_lap`
     // (the run's fastest lap) and `your_best` (the event's best lap ever) in place of the target and the fastest.
     std::string fastest_lap = "Fastest Lap", your_best = "Your Best";
+    // An overtaking goal: no lap time and no lap count; at the top right `overtaken` and under it the cars overtaken over the
+    // target ("3/7", at overtaken_value_y).
+    std::string overtaken = "Overtaken";
+    float overtaken_value_y = 55.6f;
     float countdown_x = 565.2f, countdown_y = 287.5f, countdown_digit = 20.5f, countdown_mark = 11.7f;
     float countdown_r = 0.73f, countdown_g = 0.69f, countdown_b = 0.38f;
     // under countdown_red_below seconds left, in countdown_red_r/g/b
@@ -429,7 +439,7 @@ struct ModEventList {
         std::string title, change_car = "CHANGE CAR", practice = "PRACTICE", go = "CONTINUE";
         std::string help_change_car, help_practice;
         // The goal's text by goal ({laps}, {time}, {points}, {races} put in); "": ours (app/screen_mod_chapters.cpp).
-        std::string goal_win, goal_series, goal_lap, goal_average, goal_time, goal_points;
+        std::string goal_win, goal_series, goal_lap, goal_average, goal_time, goal_points, goal_overtake;
         int car_x = 40, car_y = 200, car_width = 260, car_height = 160, name_x = 40, name_y = 150, badge_width = 256, badge_height = 64;
         int logo_x = 465, logo_y = 138, text_x = 450, text_y = 180, text_width = 300;
         int items_x = 322, items_y = 318, item_step = 25;
@@ -442,6 +452,7 @@ struct ModEventList {
     // The page before an event's race ([intro_page]), opened by its event page's go.
     struct IntroPage {
         std::string title = "Introduction", start = "START RACE", laps = "Laps -", weather = "Weather -", weather_value = "Clear";
+        std::string unlimited = "Unlimited"; // (the laps of an overtaking goal: without end)
         int logo_x = 32, logo_y = 60, title_x = 66, title_y = 86, area_x = 33, area_y = 296, area_step = 23;
         int laps_x = 98, laps_y = 348, weather_x = 98, weather_y = 374, start_x = 318, start_y = 368;
     };
@@ -453,6 +464,9 @@ struct ModEventList {
         // A one-on-one's (one opponent, one race): the opponent's head start instead of the target time, from -head_most
         // (the player's) to head_most seconds a step of one, its unit `unit_one` at one second.
         std::string head_start = "Opponents Head Start", unit_one = "Sec";
+        // An overtaking goal's: the target cars (from the event's cars to its max_cars, a step of one) under target_cars,
+        // their unit cars_unit; no watch, no "vs".
+        std::string target_cars = "Target Cars", cars_unit = "Car(s)";
         int head_most = 60;
         std::string watch, vs, cpf_box, less, more, digits, joker_picture;
         float par_per_cpf = 0.06f, step = 0.1f, digits_scale = 0, car_yaw = 40, watch_grey = 1; // (watch_grey: the watch's tint)
@@ -503,6 +517,8 @@ struct ModEventList {
                     failed = "Target missed", abandoned = "Not finished";
         // A race against the clock (the time goal): the time left (s.t) under `remaining` and after `remaining_line`.
         std::string remaining = "Time Left", remaining_line = "Time Left - ";
+        // An overtaking goal: the cars overtaken under `overtaken`; the target after cars_line, then a space and cars_unit.
+        std::string overtaken = "Cars Overtaken", cars_line = "Target - ", cars_unit = "Cars";
         int label_y = 223, car_x = 155, time_x = 455, box_y = 241, box_height = 27, car_box_x = 130, car_box_width = 272;
         int time_box_x = 406, time_box_width = 112, badge_x = 143, badge_y = 247, badge_height = 16, value_y = 245, value_x = 472;
         int centre_x = 327, target_y = 356, verdict_y = 381;
@@ -523,6 +539,9 @@ struct ModEventList {
     // `abandoned`. An event's Kudos are its last race's.
     struct Kudos {
         float par_per_cpf = 0.06f, per_result = 50, per_target = 50, under_par = 5, under_par_step = 4;
+        // (an overtaking goal: per_result x S(cars overtaken) + per_target x S(the target), S 1 at the event's cars up to 2 at
+        // its max_cars, times kind_base + `challenge`)
+        float challenge = 0.5f;
         float kind_base = 1, hotlap = 0.5f, timed_from = 0.2f, timed_to = 0.5f, step_from = 1, step_to = 2, lost = -25, abandoned = -50;
         float per_slide = 1, per_slide_point = 1, per_penalty = -0.5f, per_heavy = -10, clean = 10, clean_race = 20;
         int timed_laps = 15, steps = 25;
@@ -579,6 +598,7 @@ struct KudosRace {
     // A race against other cars: the player's place (0 the first), the opponents and their mean CPF, the winning margin
     // (tenths of a second; 0 not won), a series' points.
     int place = 0, opponents = 0, margin_tenths = 0, points = 0;
+    int overtakes = 0, target_cars = 0; // an overtaking goal's: the cars overtaken, the player's target
     int head_start_s = 0; // the opponent's head start (seconds, the setup page's; below 0 the player's): added to the margin
     float opponents_cpf = 1;
 };

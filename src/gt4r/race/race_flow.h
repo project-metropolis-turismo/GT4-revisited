@@ -194,6 +194,8 @@ public:
     int steps_since_start() const { return started_steps_; }
     std::vector<ResultRow> results() const;
     const FlowSetup& setup() const { return setup_; }
+    // Ours: a car's distance along the race (its crossings' laps and its place on the lap; behind the line before the first).
+    float race_distance(size_t i, const CarState& c) const { return progress(i, c); }
 
 private:
     float progress(size_t i, const CarState& c) const;

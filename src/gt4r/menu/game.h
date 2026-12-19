@@ -101,6 +101,7 @@ struct RaceResult {
     float distance_m = 0;  // what the car driven covered
     float bspec_distance_m = 0; // and how much of it the B-spec driver drove
     int score = -1;        // the race's A-spec points (-1: none)
+    int overtakes = -1;    // ours: the cars the player overtook (a mod event's overtaking goal; -1: not counted)
     int garage_slot = -1;  // the car driven's place in the garage (-1: not a garage car)
     // The car's condition block as the race's step left it (the car's +0x6DC, 0x20 bytes: the odometer, the engine's and
     // oil's distances, the dirt, the body's distance; the step adds each by its distance and the dirt by the wheels'

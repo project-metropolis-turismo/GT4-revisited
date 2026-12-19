@@ -396,6 +396,29 @@ TEST(mod_events_utc) {
     CHECK(warnings.size() == 1); // 40
 }
 
+TEST(mod_events_overtake) {
+    std::vector<std::string> warnings;
+    const std::optional<db::ModEventList> l = db::parse_mod_events(
+        "[event]\nid = c1\ncourse = msr_a\ngoal = overtake\ncars = 7\nmax_cars = 18\ntime = 2:10\nlaps = 99\nopponents = ka_01:0, ka_01:1\ntraffic = 65\n"
+        "[event]\nid = c2\ncourse = msr_a\ngoal = overtake\ntime = 2:10\nopponents = ka_01:0\n"  // (no cars: left out)
+        "[event]\nid = c3\ncourse = msr_a\ngoal = overtake\ncars = 5\ntime = 1:00\nopponents = ka_01:0\n", // (max_cars: cars + 10)
+        "events/ch.ini", &warnings);
+    CHECK(l && warnings.size() == 1);
+    if (!l || l->chapters.empty() || l->chapters[0].events.size() != 2) return;
+    const db::ModEvent& e = l->chapters[0].events[0];
+    CHECK(e.goal == db::ModEvent::Goal::Overtake && e.cars == 7 && e.max_cars == 18 && e.time_ms == 130000 && e.laps == 99);
+    CHECK(l->chapters[0].events[1].max_cars == 15);
+    // Kudos: S 1 at the event's cars, 2 at its most; 50 S(made) + 50 S(target), times 1 + 0.5 (step 1: times 1).
+    const db::ModEventList::Kudos k;
+    db::ModEvent m = e;
+    m.step = 1;
+    db::KudosRace r;
+    r.finished = r.won = true, r.cpf = 1, r.overtakes = 18, r.target_cars = 7;
+    CHECK(std::fabs(db::event_kudos_parts(k, m, r).skill - 225.0f) < 0.01f);
+    r.overtakes = 15; // (1 + 8/11 cut to 1.7)
+    CHECK(std::fabs(db::event_kudos_parts(k, m, r).skill - 202.5f) < 0.01f);
+}
+
 TEST(mod_events_kudos_races) {
     const db::ModEventList::Kudos k; // (the game's own figures, the defaults)
     db::ModEvent e;

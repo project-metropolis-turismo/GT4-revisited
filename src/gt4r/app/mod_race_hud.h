@@ -52,6 +52,9 @@ public:
         // A race alone or against the clock, past the line: 1 finished, 2 out of time; the seconds since.
         int finish = 0;
         float finish_t = 0;
+        // An overtaking goal: the cars overtaken and the target (none: not counted).
+        std::optional<int> overtaken;
+        int overtake_target = 0;
     };
     // The splits of the own display (ModRaceHud split_*): the player's lap time at each split point this lap and the
     // fastest lap's, the seconds since the last split or lap line.

@@ -182,10 +182,15 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
 
     // The top: this lap's time (its dashes before the line), the target, the fastest lap once there is one.
     if (s.show_time) {
-        text(r, font_, hud_.this_lap, X(hud_.label_x), Y(hud_.this_lap_y), page, grey);
         const s64 lap_ms = e.lap_held_ms ? *e.lap_held_ms : s.lap_ms; // (held a while at a split point or the line)
-        text(r, figures_, lap_ms >= 0 ? clock_text(lap_ms) : hud_.none, X(hud_.label_x), Y(hud_.lap_time_y), page, pale);
-        if (e.countdown_ms) { // (against the clock: the run's fastest lap and the event's best once a lap is done)
+        if (!e.overtaken) {
+            text(r, font_, hud_.this_lap, X(hud_.label_x), Y(hud_.this_lap_y), page, grey);
+            text(r, figures_, lap_ms >= 0 ? clock_text(lap_ms) : hud_.none, X(hud_.label_x), Y(hud_.lap_time_y), page, pale);
+        }
+        if (e.overtaken) { // (the cars overtaken over the target)
+            right(font_, hud_.overtaken, hud_.right_x, hud_.target_y, grey);
+            right(figures_, std::to_string(*e.overtaken) + "/" + std::to_string(e.overtake_target), hud_.right_x, hud_.overtaken_value_y, grey);
+        } else if (e.countdown_ms) { // (against the clock: the run's fastest lap and the event's best once a lap is done)
             if (s.best_ms > 0) {
                 const s64 best = e.best_ever_ms > 0 ? std::min<s64>(e.best_ever_ms, s.best_ms) : s.best_ms;
                 right(font_, hud_.fastest_lap, hud_.right_x, hud_.target_y, grey);
@@ -197,7 +202,7 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
             right(font_, hud_.target, hud_.right_x, hud_.target_y, grey);
             right(figures_, clock_text(e.target_ms), hud_.right_x, hud_.target_value_y, grey);
         }
-        if (s.best_ms > 0 && !e.countdown_ms) {
+        if (s.best_ms > 0 && !e.countdown_ms && !e.overtaken) {
             right(font_, hud_.fastest, hud_.right_x, hud_.fastest_y, grey);
             right(figures_, clock_text(s.best_ms), hud_.right_x, hud_.fastest_value_y, grey);
         }
@@ -228,7 +233,7 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
     }
     if (s.show_map) draw_map(r, x0, page, s, e, a);
     // The lap count, once the line is crossed.
-    if (s.show_lap && !s.no_lap && s.laps > 0 && s.lap >= 1 && s.lap_ms >= 0)
+    if (s.show_lap && !e.overtaken && !s.no_lap && s.laps > 0 && s.lap >= 1 && s.lap_ms >= 0)
         text(r, font_, two_numbers(hud_.lap, std::min(s.lap, s.laps), s.laps), X(hud_.lap_x), Y(hud_.lap_y), page, grey);
 
     if (s.show_meter) {

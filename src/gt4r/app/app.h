@@ -580,6 +580,9 @@ struct RaceStart {
     float head_start_s = 0;
     // Ours: the opponents driven as slower traffic (a mod event's `traffic`): their speed cap (km/h; 0 racing), their bends' share.
     float traffic_kmh = 0, traffic_corner = 0.85f;
+    // Ours: an overtaking goal's target cars (0: none): the cars the player overtakes counted (RaceResult::overtakes), shown
+    // on the own display in place of the lap's time and count.
+    int overtake_target = 0;
     // Ours: the best lap's ghost in this race too (a mod event's race alone against the clock, as a time trial's).
     bool ghost = false;
     // Called with each run's result as the race gives it to the menus (menu::RaceResult; Quick race's mod events).

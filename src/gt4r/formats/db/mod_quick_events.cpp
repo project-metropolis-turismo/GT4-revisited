@@ -98,6 +98,14 @@ KudosParts event_kudos_parts(const ModEventList::Kudos& k, const ModEvent& e, co
         out.skill = tenth(sum * kind * step);
         return style_and_penalty();
     }
+    // An overtaking goal: the cars overtaken and the target, from the event's cars (1) to its most (2).
+    if (e.goal == ModEvent::Goal::Overtake) {
+        const float lo = float(e.cars), hi = float(std::max(e.max_cars, e.cars + 1));
+        const auto score = [&](int n) { return tenth(1 + std::clamp((float(n) - lo) / (hi - lo), 0.0f, 1.0f)); };
+        const float sum = tenth(k.per_result * score(race.overtakes) + k.per_target * score(race.target_cars > 0 ? race.target_cars : e.cars));
+        out.skill = tenth(sum * (k.kind_base + k.challenge) * step);
+        return style_and_penalty();
+    }
     const float allowed = float(race.allowed_ms), base = float(e.base_ms > 0 ? e.base_ms : race.allowed_ms);
     const float par = base - base * k.par_per_cpf * (race.cpf - 1);
     // A time's score: 0 at the time allowed, 1 at the par, up to 2 under it.
@@ -230,6 +238,9 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
         if (!p.bad && p.e.course.empty()) p.bad = true, p.why = "no course";
         if (!p.bad && p.e.goal != ModEvent::Goal::Win && p.e.goal != ModEvent::Goal::Points && p.e.time_ms <= 0) p.bad = true, p.why = "a goal with no time";
         if (!p.bad && p.e.goal == ModEvent::Goal::Points && p.e.points <= 0) p.bad = true, p.why = "the points goal with no points";
+        if (!p.bad && p.e.goal == ModEvent::Goal::Overtake && (p.e.cars <= 0 || p.e.opponents.empty() || !p.e.more.empty()))
+            p.bad = true, p.why = "the overtaking goal with no cars to overtake, no opponents or several races";
+        if (!p.bad && p.e.goal == ModEvent::Goal::Overtake && p.e.max_cars < p.e.cars) p.e.max_cars = p.e.cars + 10;
         if (!p.bad && !p.e.more.empty() && (p.e.goal == ModEvent::Goal::Lap || p.e.goal == ModEvent::Goal::Average))
             p.bad = true, p.why = "a lap or average goal over several races";
         for (ModEventRace& r : p.e.more)
@@ -563,7 +574,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"title", &P::title}, {"change_car", &P::change_car}, {"practice", &P::practice}, {"go", &P::go},
                 {"help_change_car", &P::help_change_car}, {"help_practice", &P::help_practice}, {"goal_win", &P::goal_win},
                 {"goal_series", &P::goal_series}, {"goal_lap", &P::goal_lap}, {"goal_average", &P::goal_average},
-                {"goal_time", &P::goal_time}, {"goal_points", &P::goal_points}, {"route_pictures", &P::route_pictures}};
+                {"goal_time", &P::goal_time}, {"goal_points", &P::goal_points}, {"goal_overtake", &P::goal_overtake}, {"route_pictures", &P::route_pictures}};
             static const std::map<std::string, int P::*> numbers{
                 {"route_x", &P::route_x}, {"route_y", &P::route_y}, {"route_width", &P::route_width}, {"route_height", &P::route_height},
                 {"car_x", &P::car_x}, {"car_y", &P::car_y}, {"car_width", &P::car_width}, {"car_height", &P::car_height},
@@ -590,7 +601,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             ModEventList::IntroPage& g = *out.intro_page;
             using P = ModEventList::IntroPage;
             static const std::map<std::string, std::string P::*> texts{
-                {"title", &P::title}, {"start", &P::start}, {"laps", &P::laps}, {"weather", &P::weather}, {"weather_value", &P::weather_value}};
+                {"title", &P::title}, {"start", &P::start}, {"laps", &P::laps}, {"weather", &P::weather}, {"weather_value", &P::weather_value}, {"unlimited", &P::unlimited}};
             static const std::map<std::string, int P::*> numbers{
                 {"logo_x", &P::logo_x}, {"logo_y", &P::logo_y}, {"title_x", &P::title_x}, {"title_y", &P::title_y},
                 {"area_x", &P::area_x}, {"area_y", &P::area_y}, {"area_step", &P::area_step}, {"laps_x", &P::laps_x},
@@ -682,12 +693,17 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 else if (g == "average") e.goal = ModEvent::Goal::Average;
                 else if (g == "time") e.goal = ModEvent::Goal::Time;
                 else if (g == "points") e.goal = ModEvent::Goal::Points;
-                else bad("the goal " + v + " is not one the game runs (win, lap, average, time, points)");
+                else if (g == "overtake") e.goal = ModEvent::Goal::Overtake;
+                else bad("the goal " + v + " is not one the game runs (win, lap, average, time, points, overtake)");
             } else if (key == "traffic" || key == "traffic_corner") {
                 char* end = nullptr;
                 const float x = std::strtof(v.c_str(), &end);
                 if (end == v.c_str() || !std::isfinite(x) || x <= 0 || (key == "traffic" ? x > 400 : x > 1)) bad(key + " = " + v + (key == "traffic" ? ": km/h, 1 .. 400" : ": 0 .. 1"));
                 else (key == "traffic" ? e.traffic_kmh : e.traffic_corner) = x;
+            } else if (key == "cars" || key == "max_cars") {
+                const std::optional<int> k = number(v);
+                if (!k || *k < 1 || *k > 999) bad(key + " = " + v + ": a number from 1");
+                else (key == "cars" ? e.cars : e.max_cars) = *k;
             } else if (key == "points") {
                 const std::optional<int> k = number(v);
                 if (!k || *k < 1) bad("points = " + v + ": a number from 1");
@@ -748,7 +764,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             using P = ModEventList::SetupPage;
             static const std::map<std::string, std::string P::*> texts{
                 {"title", &P::title}, {"allowed", &P::allowed}, {"par", &P::par}, {"target", &P::target}, {"unit", &P::unit}, {"go", &P::go},
-                {"joker", &P::joker}, {"play_joker", &P::play_joker}, {"joker_played", &P::joker_played}, {"head_start", &P::head_start}, {"unit_one", &P::unit_one}, {"watch", &P::watch}, {"vs", &P::vs}, {"cpf_box", &P::cpf_box}, {"less", &P::less}, {"more", &P::more},
+                {"joker", &P::joker}, {"play_joker", &P::play_joker}, {"joker_played", &P::joker_played}, {"head_start", &P::head_start}, {"unit_one", &P::unit_one}, {"target_cars", &P::target_cars}, {"cars_unit", &P::cars_unit}, {"watch", &P::watch}, {"vs", &P::vs}, {"cpf_box", &P::cpf_box}, {"less", &P::less}, {"more", &P::more},
                 {"digits", &P::digits}, {"joker_picture", &P::joker_picture}};
             static const std::map<std::string, int P::*> numbers{
                 {"logo_x", &P::logo_x}, {"logo_y", &P::logo_y}, {"title_x", &P::title_x}, {"title_y", &P::title_y}, {"badge_x", &P::badge_x},
@@ -851,7 +867,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"this_lap", &P::this_lap}, {"target", &P::target}, {"fastest", &P::fastest}, {"kudos", &P::kudos}, {"lap", &P::lap}, {"penalty", &P::penalty},
                 {"unit", &P::unit}, {"gears", &P::gears}, {"reverse", &P::reverse}, {"neutral", &P::neutral}, {"none", &P::none},
                 {"pause_title", &P::pause_title}, {"pause_options", &P::pause_options}, {"pause_reset", &P::pause_reset}, {"pause_quit", &P::pause_quit},
-                {"fastest_lap", &P::fastest_lap}, {"your_best", &P::your_best}, {"finish", &P::finish}, {"out_of_time", &P::out_of_time}};
+                {"fastest_lap", &P::fastest_lap}, {"your_best", &P::your_best}, {"overtaken", &P::overtaken}, {"finish", &P::finish}, {"out_of_time", &P::out_of_time}};
             static const std::map<std::string, float P::*> numbers{
                 {"dial_x", &P::dial_x}, {"dial_y", &P::dial_y}, {"pivot_x", &P::pivot_x}, {"pivot_y", &P::pivot_y},
                 {"needle_from", &P::needle_from}, {"needle_sweep", &P::needle_sweep}, {"needle_top", &P::needle_top},
@@ -877,7 +893,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"countdown_digit", &P::countdown_digit}, {"countdown_mark", &P::countdown_mark}, {"countdown_r", &P::countdown_r},
                 {"countdown_g", &P::countdown_g}, {"countdown_b", &P::countdown_b},
                 {"countdown_red_below", &P::countdown_red_below}, {"countdown_red_r", &P::countdown_red_r}, {"countdown_red_g", &P::countdown_red_g},
-                {"countdown_red_b", &P::countdown_red_b}, {"finish_y", &P::finish_y}, {"finish_hold", &P::finish_hold}};
+                {"countdown_red_b", &P::countdown_red_b}, {"finish_y", &P::finish_y}, {"overtaken_value_y", &P::overtaken_value_y}, {"finish_hold", &P::finish_hold}};
             if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
             else if (const auto f = numbers.find(key); f != numbers.end()) {
                 char* end = nullptr;
@@ -893,7 +909,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             static const std::map<std::string, std::string P::*> texts{
                 {"title", &P::title}, {"car", &P::car}, {"lap", &P::lap}, {"time", &P::time}, {"target", &P::target}, {"won", &P::won},
                 {"failed", &P::failed}, {"abandoned", &P::abandoned}, {"remaining", &P::remaining},
-                {"remaining_line", &P::remaining_line}};
+                {"remaining_line", &P::remaining_line}, {"overtaken", &P::overtaken}, {"cars_line", &P::cars_line}, {"cars_unit", &P::cars_unit}};
             static const std::map<std::string, int P::*> numbers{
                 {"label_y", &P::label_y}, {"car_x", &P::car_x}, {"time_x", &P::time_x}, {"box_y", &P::box_y}, {"box_height", &P::box_height},
                 {"car_box_x", &P::car_box_x}, {"car_box_width", &P::car_box_width}, {"time_box_x", &P::time_box_x},
@@ -920,7 +936,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             using K = ModEventList::Kudos;
             static const std::map<std::string, float K::*> fractions{
                 {"par_per_cpf", &K::par_per_cpf}, {"per_result", &K::per_result}, {"per_target", &K::per_target},
-                {"under_par", &K::under_par}, {"under_par_step", &K::under_par_step}, {"hotlap", &K::hotlap},
+                {"under_par", &K::under_par}, {"under_par_step", &K::under_par_step}, {"hotlap", &K::hotlap}, {"challenge", &K::challenge},
                 {"timed_from", &K::timed_from}, {"timed_to", &K::timed_to}, {"step_from", &K::step_from}, {"step_to", &K::step_to},
                 {"lost", &K::lost}, {"abandoned", &K::abandoned}, {"kind_base", &K::kind_base}, {"per_slide", &K::per_slide},
                 {"per_slide_point", &K::per_slide_point}, {"per_penalty", &K::per_penalty}, {"per_heavy", &K::per_heavy},

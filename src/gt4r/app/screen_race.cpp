@@ -199,6 +199,7 @@ struct Setup {
     std::vector<int> grid_slots;
     float head_start_s = 0; // (RaceStart::head_start_s)
     float traffic_kmh = 0, traffic_corner = 0.85f; // (RaceStart::traffic_kmh, traffic_corner)
+    int overtake_target = 0; // (RaceStart::overtake_target)
     std::string sequence; // `menus=single_race`: the race's own menus (the sequence's quick project) round the race
     std::optional<std::array<u8, 0x40>> bspec_info; // a recorded race's (WorldSetup)
     std::array<u16, 3 * 64> bspec_book{}; // the B-spec driver's book and the course's marks (the request's)
@@ -1115,6 +1116,23 @@ public:
     void let_go(float seconds) { let_go_total_ = seconds, let_go_t_ = 0, let_go_set_ = false; }
     ModRaceHudDrawer::SplitTiming& own_splits() { return own_splits_; }
     const std::vector<float>& splits() const { return splits_; }
+    // Ours: an overtaking goal's count (RaceStart::overtake_target): each other car, the times the player's car has gone a lap
+    // further past it than it was at the start (taken back as it passes the player again), the sum at least 0 a car.
+    void step_overtakes() {
+        if (setup_.overtake_target <= 0 || flow_.steps_since_start() < 0 || flow_.player_finished()) return;
+        const std::span<const race::CarState> cars = world_->cars();
+        const float lap = std::max(1.0f, world_->lap_length());
+        const float me = flow_.race_distance(0, cars[0]);
+        if (overtake_from_.size() != cars.size()) {
+            overtake_from_.assign(cars.size(), 0);
+            for (size_t i = 1; i < cars.size(); ++i) overtake_from_[i] = int(std::floor((me - flow_.race_distance(i, cars[i])) / lap));
+        }
+        int n = 0;
+        for (size_t i = 1; i < cars.size(); ++i) n += std::max(0, int(std::floor((me - flow_.race_distance(i, cars[i])) / lap)) - overtake_from_[i]);
+        if (n != overtakes_) LOG_INFO("Drive: overtaken %d (target %d)", n, setup_.overtake_target);
+        overtakes_ = n;
+    }
+    int overtakes() const { return overtakes_; }
     // Ours: the own display's clock (a race against the clock: the time left) and finish (a race alone or against the clock:
     // past the line, or the time up).
     void own_clock(ModRaceHudDrawer::Extra& e) const {
@@ -1125,7 +1143,7 @@ public:
             e.countdown_ms = std::max<s64>(0, limit - ran);
         }
         if (c.finished && (limit > 0 || flow_.car_count() == 1) && c.finish_units >= 0) {
-            e.finish = limit > 0 && c.finish_units / 3 >= limit ? 2 : 1;
+            e.finish = limit > 0 && c.finish_units / 3 >= limit && setup_.overtake_target <= 0 ? 2 : 1; // (an overtaking goal ends there)
             e.finish_t = float(double(flow_.clock() - c.finish_units) / 3000.0);
         }
     }
@@ -1587,6 +1605,7 @@ public:
             event_steps_ = 0, event_lap_ = flow_.car(display_car()).laps_done, split_steps_ = -1, license_line_ms_ = -1;
         if (ev.lap_done(0) && !replaying_) own_splits_.lap(flow_.car(0).last_lap_ms); // (ours: for a list's own display)
         step_splits(flow_, world_->cars());
+        if (!replaying_) step_overtakes();
         step_pace_lists();
         if (const int mark = world_->pit_mark(0), stage = world_->pit_stage(0); mark != logged_mark_ || stage != logged_stage_) {
             LOG_INFO("Drive: the player's pit mark %d, pit stage %d at %.1f m, %.2f s", mark, stage, double(world_->cars()[0].course_v), double(flow_.time_ms()) / 1000);
@@ -3968,7 +3987,9 @@ private:
     std::optional<race::CarState> ghost_now_, ghost_prev_; // it as shown after the last step and the one before (show_ghost)
     bool ghost_option_ = true, ghost_on_ = false, ghost_shown_ = true, ghost_lap_open_ = false, ghost_run_done_ = false, ghost_pads_ = true;
     bool mod_ghost_ = false; // (ours: set_mod_ghost)
-    mutable std::vector<u32> car_paints_; // (ours: the cars' paints' first colours, the HUD's dots)
+    mutable std::vector<u32> car_paints_;
+    std::vector<int> overtake_from_; // (ours: step_overtakes: each car's laps behind the player at the start)
+    int overtakes_ = 0; // (ours: the cars' paints' first colours, the HUD's dots)
     int ghost_counter_ = 0, ghost_counter_at_start_ = 0;
     float ghost_v0_ = 0;
     size_t ghost_at_ = 0;
@@ -4296,6 +4317,7 @@ public:
                 else draw_grid(app, setup_, grid_q);
                 setup_.head_start_s = chosen->head_start_s;
                 setup_.traffic_kmh = chosen->traffic_kmh, setup_.traffic_corner = chosen->traffic_corner;
+                setup_.overtake_target = chosen->overtake_target;
                 mod_ghost_ = chosen->ghost;
                 if (!chosen->grid_slots.empty() && chosen->grid_slots.size() == setup_.opponents.size() + 1) setup_.grid_slots = chosen->grid_slots;
                 // A kept championship taken up again lines up by its entrants' cars; a new one in its drawn order
@@ -5094,6 +5116,7 @@ public:
                     extra.road = &race_->world().course().road(), extra.splits = &race_->splits();
                     race_->own_clock(extra);
                     extra.best_ever_ms = hud_best_lap_ms_;
+                    if (setup_.overtake_target > 0) extra.overtaken = race_->overtakes(), extra.overtake_target = setup_.overtake_target;
                     own_hud_draw_->time_splits(race_->own_splits(), float(double(App::frame_time_ns()) / 1e9), extra);
                     if (kudos_so_far_) { // (its value lit as it changes)
                         extra.kudos = kudos_so_far_();
@@ -6364,6 +6387,7 @@ private:
             if (const s64 best = flow.car(0).best_lap_ms; best > 0) r.time_ms = u32(best);
         }
         if (const s64 best = flow.car(0).best_lap_ms; best > 0) r.best_lap_ms = u32(best);
+        if (setup_.overtake_target > 0) r.overtakes = race_->overtakes();
         if (!race_->world().session_entries().empty()) r.equipment = race_->world().session_entries()[0].equipment;
         if (setup_.machine_test == 3 && r.finished) r.max_speed = race_->machine_speed().host(); // (the top speed test's, car +0x6CC)
         // A race the B-spec driver drove in: his record back for the book (0x468860), the car's class.

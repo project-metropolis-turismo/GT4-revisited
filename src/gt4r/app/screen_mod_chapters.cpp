@@ -255,10 +255,11 @@ std::string goal_time_text(long long ms) {
     return b;
 }
 
-// `text` with {laps}, {time}, {points} and {races} put in.
+// `text` with {laps}, {time}, {points}, {races} and {cars} put in.
 std::string fill(std::string text, const db::ModEvent& e) {
     const std::pair<const char*, std::string> keys[] = {{"{laps}", std::to_string(e.laps)}, {"{time}", goal_time_text(e.time_ms)},
-                                                        {"{points}", std::to_string(e.points)}, {"{races}", std::to_string(1 + e.more.size())}};
+                                                        {"{points}", std::to_string(e.points)}, {"{races}", std::to_string(1 + e.more.size())},
+                                                        {"{cars}", std::to_string(e.target_cars > 0 ? e.target_cars : e.cars)}};
     for (const auto& [k, v] : keys)
         for (size_t at = text.find(k); at != std::string::npos; at = text.find(k, at + v.size())) text.replace(at, std::strlen(k), v);
     return text;
@@ -274,6 +275,7 @@ std::string goal_words(const db::ModEventList::EventPage& p, const db::ModEvent&
     case db::ModEvent::Goal::Time:
         return fill(pick(p.goal_time, series ? "Finish the {races} races within {time} in all." : "Finish {laps} laps within {time}."), e);
     case db::ModEvent::Goal::Points: return fill(pick(p.goal_points, "Score {points} points over {races} races."), e);
+    case db::ModEvent::Goal::Overtake: return fill(pick(p.goal_overtake, "Overtake {cars} cars within {time}. Slower traffic is on the road."), e);
     case db::ModEvent::Goal::Win: break;
     }
     return series ? fill(pick(p.goal_series, "Win the series: {races} races, the most points."), e) : fill(pick(p.goal_win, "Win the race: {laps} laps."), e);
@@ -340,7 +342,7 @@ public:
                 line(std::string(gt3r::trim(l)), X(page_.area_x), Y(y), white);
                 y += page_.area_step;
             }
-            pair(page_.laps, std::to_string(e->laps), page_.laps_x, page_.laps_y);
+            pair(page_.laps, e->goal == db::ModEvent::Goal::Overtake ? page_.unlimited : std::to_string(e->laps), page_.laps_x, page_.laps_y);
             pair(page_.weather, page_.weather_value, page_.weather_x, page_.weather_y);
         }
         mod_menu::draw_item(r, items_font_, home_, page_.start, X(page_.start_x), Y(page_.start_y), px, level, true, clock_);
@@ -391,6 +393,11 @@ public:
             preview_.prepare(e->opponents[0].label, e->opponents[0].paint);
         }
         if (mode_ == Mode::Joker) cursor_ = 3;
+        if (mode_ == Mode::Cars) { // (an overtaking goal's target cars, kept)
+            want_cars_ = e->cars;
+            if (const std::optional<std::string> v = app.config().get(kEventsSection, list_ + "#cars:" + e->id)) want_cars_ = std::atoi(v->c_str());
+            want_cars_ = std::clamp(want_cars_, e->cars, std::max(e->cars, e->max_cars));
+        }
         const std::optional<PickedCar> car = driven();
         const float c = car ? cpf(car->label) : 1.0f;
         if (e->base_ms > 0) par_ = std::max(100LL, (long long)(double(e->base_ms) * (1 - double(page_.par_per_cpf) * double(c - 1))) / 100 * 100);
@@ -422,7 +429,10 @@ public:
             return held_ > 0.33f && int((held_ - 0.33f) * 20) != int(std::max(0.0f, before - 0.33f) * 20);
         };
         if (cursor_ < 2) {
-            if (stepped() && mode_ == Mode::HeadStart) { // (the opponent's head start: a second a step; less on the left)
+            if (stepped() && mode_ == Mode::Cars) { // (the target cars: one a step)
+                if (cursor_ == 0 && want_cars_ > e->cars) --want_cars_, less_lit_ = 0.15f, beep("cursor");
+                else if (cursor_ == 1 && want_cars_ < std::max(e->cars, e->max_cars)) ++want_cars_, more_lit_ = 0.15f, beep("cursor");
+            } else if (stepped() && mode_ == Mode::HeadStart) { // (the opponent's head start: a second a step; less on the left)
                 if (cursor_ == 0 && head_ > -page_.head_most) --head_, less_lit_ = 0.15f, beep("cursor");
                 else if (cursor_ == 1 && head_ < page_.head_most) ++head_, more_lit_ = 0.15f, beep("cursor");
             } else if (stepped()) {
@@ -440,9 +450,10 @@ public:
             beep("ok");
             if (mode_ == Mode::Time) app.config().set(kEventsSection, list_ + "#target:" + e->id, std::to_string(target_));
             if (mode_ == Mode::HeadStart) app.config().set(kEventsSection, list_ + "#head_start:" + e->id, std::to_string(head_));
+            if (mode_ == Mode::Cars) app.config().set(kEventsSection, list_ + "#cars:" + e->id, std::to_string(want_cars_));
             app.save_config();
             went_ = true;
-            const long long goal = mode_ == Mode::Time ? target_ : 0;
+            const long long goal = mode_ == Mode::Time ? target_ : mode_ == Mode::Cars ? want_cars_ : 0;
             const int head = mode_ == Mode::HeadStart ? head_ : 0;
             if (practice) app.push(make_mod_list_screen(app, list_, music_, false, e->id, ModListGo::Practice));
             else if (data_.intro_page) app.push(std::make_unique<ModIntroScreen>(app, list_, music_, chapter_, event_, goal, joker_, head));
@@ -512,7 +523,7 @@ public:
             } else
                 centred(std::string("CPF ") + b, X(page_.cpf_x) + 60 * px, Y(page_.cpf_y) + 6 * px, white);
         }
-        if (SDL_Texture* vs = picture(page_.vs)) draw_picture(vs, X(page_.vs_x), Y(page_.vs_y), px, {0.9f, 0.9f, 0.9f, level});
+        if (SDL_Texture* vs = mode_ != Mode::Cars ? picture(page_.vs) : nullptr) draw_picture(vs, X(page_.vs_x), Y(page_.vs_y), px, {0.9f, 0.9f, 0.9f, level});
         // A one-on-one: the opponent's car where the watch is; the opponent's head start as the target (its arrows: less,
         // more); the joker page: neither.
         if (mode_ == Mode::HeadStart) {
@@ -531,6 +542,15 @@ public:
             const std::string& unit = std::abs(head_) == 1 ? page_.unit_one : page_.unit;
             if (unit_font_.ok()) unit_font_.draw(r, unit, X(page_.centre_x) - unit_font_.width(unit, px) / 2, Y(page_.unit_y), px, white);
             else centred(unit, X(page_.centre_x), Y(page_.unit_y), white);
+        }
+        // An overtaking goal: the target cars (its figure in gold), their unit.
+        if (mode_ == Mode::Cars) {
+            centred(page_.target_cars, X(page_.centre_x), Y(page_.target_y), {page_.target_r, page_.target_g, page_.target_b, level});
+            const std::string t = std::to_string(want_cars_);
+            if (digits_.ok()) digits_.draw(r, t, X(page_.centre_x) - digits_.width(t, px) / 2, Y(page_.digits_y), px, {0.95f, 0.8f, 0.1f, level});
+            else centred(t, X(page_.centre_x), Y(page_.digits_y), {0.95f, 0.8f, 0.1f, level});
+            if (unit_font_.ok()) unit_font_.draw(r, page_.cars_unit, X(page_.centre_x) - unit_font_.width(page_.cars_unit, px) / 2, Y(page_.unit_y), px, white);
+            else centred(page_.cars_unit, X(page_.centre_x), Y(page_.unit_y), white);
         }
         // The watch, the time allowed and the par in it.
         if (SDL_Texture* w = mode_ == Mode::Time ? picture(page_.watch) : nullptr) {
@@ -581,8 +601,9 @@ private:
 public:
     // What an event's setup page sets: a target time (a time goal), a one-on-one's head start (one opponent, one race, to
     // win), or nothing but the joker (another race against cars, with jokers in the list); None: no setup page.
-    enum class Mode { None, Time, HeadStart, Joker };
+    enum class Mode { None, Time, HeadStart, Joker, Cars };
     static Mode setup_mode(const db::ModEvent& e, bool jokers = true) {
+        if (e.goal == db::ModEvent::Goal::Overtake) return Mode::Cars;
         if (e.goal == db::ModEvent::Goal::Lap || e.goal == db::ModEvent::Goal::Average || e.goal == db::ModEvent::Goal::Time) return Mode::Time;
         if (e.goal == db::ModEvent::Goal::Win && e.opponents.size() == 1 && e.more.empty()) return Mode::HeadStart;
         return jokers ? Mode::Joker : Mode::None;
@@ -603,6 +624,7 @@ private:
     int cursor_ = 3;     // the left arrow, the right one, the joker item, the go item
     Mode mode_ = Mode::Time;
     int head_ = 0; // the opponent's head start (seconds; below 0 the player's)
+    int want_cars_ = 0; // an overtaking goal's target cars
 };
 
 class ModEventScreen : public ModChapterBase {
@@ -1099,9 +1121,10 @@ public:
         line(page_.car, X(page_.car_x), Y(page_.label_y), page_.label_scale, gold);
         // (a race against the clock: the time left, under a minute's tenths, in place of the time made and the target)
         const bool clock = event_->goal == db::ModEvent::Goal::Time && goal_ms_ > 0;
+        const bool cars = event_->goal == db::ModEvent::Goal::Overtake; // (made_ms_: the cars overtaken, goal_ms_: the target)
         char left[32];
         std::snprintf(left, sizeof left, "%.1f", double(std::max(0LL, goal_ms_ - made_ms_) / 100) / 10);
-        line(clock ? page_.remaining : event_->goal == db::ModEvent::Goal::Lap ? page_.lap : page_.time, X(page_.time_x), Y(page_.label_y),
+        line(cars ? page_.overtaken : clock ? page_.remaining : event_->goal == db::ModEvent::Goal::Lap ? page_.lap : page_.time, X(page_.time_x), Y(page_.label_y),
              page_.label_scale, gold);
         const Color box{26, 28, 30, u8(255 * page_.box_alpha * level)};
         ui.fill(X(page_.car_box_x), Y(page_.box_y), float(page_.car_box_width) * px, float(page_.box_height) * px, box);
@@ -1117,13 +1140,16 @@ public:
             } else if (help_font_.ok())
                 help_font_.draw(r, car->label, X(page_.badge_x), Y(page_.badge_y), px, {0.9f, 0.9f, 0.9f, level});
         }
-        if (made_ms_ > 0 && verdict_ != "abandoned") line(clock ? left : clock_text(made_ms_), X(page_.value_x), Y(page_.value_y), page_.value_scale, grey);
+        if (cars && verdict_ != "abandoned") line(std::to_string(made_ms_), X(page_.value_x), Y(page_.value_y), page_.value_scale, grey);
+        else if (made_ms_ > 0 && verdict_ != "abandoned") line(clock ? left : clock_text(made_ms_), X(page_.value_x), Y(page_.value_y), page_.value_scale, grey);
         // The target, its figure in gold; the verdict.
         if (goal_ms_ > 0 && help_font_.ok()) {
-            char b[32];
+            char b[64];
             std::snprintf(b, sizeof b, "%.1f", double(goal_ms_) / 1000);
             if (clock && verdict_ != "abandoned") std::snprintf(b, sizeof b, "%s", left);
-            const std::string& head = clock && verdict_ != "abandoned" ? page_.remaining_line : page_.target;
+            if (cars) std::snprintf(b, sizeof b, "%lld %s", goal_ms_, page_.cars_unit.c_str()); // ("7 Cars": the colour from the figure on)
+            std::string head = cars ? page_.cars_line : clock && verdict_ != "abandoned" ? page_.remaining_line : page_.target;
+            if (!head.empty() && head.back() != ' ') head += ' '; // (a list's line loses its last space: "Target -" then the figure)
             const float k = page_.target_scale, w0 = help_font_.width(head, px * k), w1 = help_font_.width(b, px * k);
             const float x = X(page_.centre_x) - (w0 + w1) / 2;
             help_font_.draw(r, head, x, Y(page_.target_y), px * k, {0.9f, 0.9f, 0.9f, level});
