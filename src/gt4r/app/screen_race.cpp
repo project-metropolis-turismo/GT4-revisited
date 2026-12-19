@@ -1088,6 +1088,7 @@ public:
             license_sounded_ = false;
         }
         split_prev_.clear(), split_first_.clear(), split_through_.clear(), split_steps_ = -1;
+        own_splits_ = {};
         best_run_.begin_run();
         pace_lists_.reset(int(splits_.size()) + 1), pace_prev_.clear();
         lap_first_.clear(), laps_seen_.clear(), lap_through_.clear(), event_gap_ms_ = 0, event_gap_car_ = -1, event_to_best_ = false, split_to_best_ = false;
@@ -1110,6 +1111,7 @@ public:
     // Ours: a mod event's finish: the camera lets the car go, gliding on from where it was and stopping over `seconds` as the car
     // drives on (0: the car's view again).
     void let_go(float seconds) { let_go_total_ = seconds, let_go_t_ = 0, let_go_set_ = false; }
+    ModRaceHudDrawer::SplitTiming& own_splits() { return own_splits_; }
 
     // Ours: a mod event's flythrough over the scene behind the menus (after stand()): the course's scenic shots `order`, each
     // `seconds`, from `start` seconds in. The shots the course has; whether they have all run.
@@ -1566,6 +1568,7 @@ public:
         // are posted as section times in step_lap_gaps() (DynamicsConductorLicense::vf21 0x3F6588).
         if (ev.lap_done(display_car()) && (gt3_road_ || !is_license(setup_.sequence)))
             event_steps_ = 0, event_lap_ = flow_.car(display_car()).laps_done, split_steps_ = -1, license_line_ms_ = -1;
+        if (ev.lap_done(0) && !replaying_) own_splits_.lap(flow_.car(0).last_lap_ms); // (ours: for a list's own display)
         step_splits(flow_, world_->cars());
         step_pace_lists();
         if (const int mark = world_->pit_mark(0), stage = world_->pit_stage(0); mark != logged_mark_ || stage != logged_stage_) {
@@ -1749,6 +1752,7 @@ public:
                     if (ghost_sections_.size() <= size_t(sec)) ghost_sections_.resize(size_t(sec) + 1, -1);
                     ghost_sections_[size_t(sec)] = flow.lap_ms(0);
                 }
+                if (i == 0 && !replaying_) own_splits_.split(k, flow.lap_ms(i)); // (ours: for a list's own display)
                 if (i == display_car()) {
                     split_index_ = sec, split_ms_ = flow.lap_ms(i), split_steps_ = 0, lead_gap_steps_ = -1, split_timed_ = !mission;
                     split_gap_ms_ = first ? 0 : t - it->second.first, split_gap_car_ = first ? -1 : int(it->second.second);
@@ -4030,6 +4034,7 @@ private:
     bool flying_ = false; // a mod event's flythrough (fly()) until the run begins
     bool bare_replay_ = false, skipping_ = false; // a replay under the music (no opening card, from 1 s before the start); its hold run through unseen
     float let_go_total_ = 0, let_go_t_ = 0; // let_go: its seconds, those run
+    ModRaceHudDrawer::SplitTiming own_splits_; // (ours: the player's splits for a list's own display: own_splits())
     bool let_go_set_ = false;               // its camera taken from the view of the moment
     RVec let_go_eye_{}, let_go_dir_{}, let_go_vel_{};
     race::ViewPose let_go_pose_;
@@ -5054,6 +5059,7 @@ public:
                     }
                     const float page = float(Ui::kHeight) / 480.0f, x0 = (ui.width() - 640 * page) / 2;
                     ModRaceHudDrawer::Extra extra{hud_target_ms_, odometer_m_};
+                    own_hud_draw_->time_splits(race_->own_splits(), float(double(App::frame_time_ns()) / 1e9), extra);
                     if (kudos_so_far_) { // (its value lit as it changes)
                         extra.kudos = kudos_so_far_();
                         const float now = extra.kudos.value_or(0);

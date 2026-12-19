@@ -305,6 +305,14 @@ struct ModEventChapter {
 // under it, the gear and the speed; the start's count and the race's messages in the middle. Places in the 640 x 480 page.
 struct ModRaceHud {
     std::string dial, font, figures_font, odometer_font, count_3, count_2, count_1, count_go;
+    // At each split point and the lap's line: the lap's time held split_hold seconds; after a first lap the gap to the
+    // fastest lap there ("+1.234" in split_red, "-1.234" in split_blue, in the labels' font, centred on split_x at
+    // split_y), shown split_on of each split_period seconds split_blinks times; the picture split_logo (its left at
+    // logo_x, its top at logo_y) from logo_delay seconds, fading in logo_in, held logo_full, fading out logo_out.
+    std::string split_logo;
+    float split_x = 328, split_y = 127, split_hold = 4, split_blinks = 4, split_period = 1, split_on = 0.47f;
+    float split_red_r = 0.67f, split_red_g = 0.2f, split_red_b = 0.21f, split_blue_r = 0.19f, split_blue_g = 0.17f, split_blue_b = 0.7f;
+    float logo_x = 213, logo_y = 424, logo_delay = 0.45f, logo_in = 0.5f, logo_full = 1.6f, logo_out = 0.5f;
     std::string this_lap = "This Lap", target = "Target", fastest = "Best", lap = "LAP %d/%d", penalty = "Penalty", unit = "MPH";
     // The race's Kudos so far (its style and penalties as [kudos] counts them, a joker's doubled) under this word at the
     // left, kudos_y and kudos_value_y; the value brighter for kudos_flash seconds as it changes ("": not shown).

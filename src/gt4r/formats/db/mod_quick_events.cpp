@@ -842,7 +842,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             using P = ModRaceHud;
             static const std::map<std::string, std::string P::*> texts{
                 {"dial", &P::dial}, {"font", &P::font}, {"figures_font", &P::figures_font}, {"odometer_font", &P::odometer_font},
-                {"count_3", &P::count_3}, {"count_2", &P::count_2}, {"count_1", &P::count_1}, {"count_go", &P::count_go},
+                {"count_3", &P::count_3}, {"count_2", &P::count_2}, {"count_1", &P::count_1}, {"count_go", &P::count_go}, {"split_logo", &P::split_logo},
                 {"this_lap", &P::this_lap}, {"target", &P::target}, {"fastest", &P::fastest}, {"kudos", &P::kudos}, {"lap", &P::lap}, {"penalty", &P::penalty},
                 {"unit", &P::unit}, {"gears", &P::gears}, {"reverse", &P::reverse}, {"neutral", &P::neutral}, {"none", &P::none},
                 {"pause_title", &P::pause_title}, {"pause_options", &P::pause_options}, {"pause_reset", &P::pause_reset}, {"pause_quit", &P::pause_quit}};
@@ -857,7 +857,12 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"speed_right", &P::speed_right}, {"speed_y", &P::speed_y}, {"message_x", &P::message_x}, {"message_y", &P::message_y},
                 {"message_step", &P::message_step}, {"message_scale", &P::message_scale}, {"count_x", &P::count_x}, {"count_y", &P::count_y},
                 {"count_r", &P::count_r}, {"count_g", &P::count_g}, {"count_b", &P::count_b}, {"shadow", &P::shadow}, {"shadow_alpha", &P::shadow_alpha}, {"pause_title_y", &P::pause_title_y}, {"pause_y", &P::pause_y},
-                {"pause_step", &P::pause_step}, {"pause_scale", &P::pause_scale}, {"grey", &P::grey}, {"mile_m", &P::mile_m}, {"speed_k", &P::speed_k}};
+                {"pause_step", &P::pause_step}, {"pause_scale", &P::pause_scale}, {"grey", &P::grey}, {"mile_m", &P::mile_m}, {"speed_k", &P::speed_k},
+                {"split_x", &P::split_x}, {"split_y", &P::split_y}, {"split_hold", &P::split_hold}, {"split_blinks", &P::split_blinks},
+                {"split_period", &P::split_period}, {"split_on", &P::split_on}, {"split_red_r", &P::split_red_r}, {"split_red_g", &P::split_red_g},
+                {"split_red_b", &P::split_red_b}, {"split_blue_r", &P::split_blue_r}, {"split_blue_g", &P::split_blue_g}, {"split_blue_b", &P::split_blue_b},
+                {"logo_x", &P::logo_x}, {"logo_y", &P::logo_y}, {"logo_delay", &P::logo_delay}, {"logo_in", &P::logo_in}, {"logo_full", &P::logo_full},
+                {"logo_out", &P::logo_out}};
             if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
             else if (const auto f = numbers.find(key); f != numbers.end()) {
                 char* end = nullptr;

@@ -38,7 +38,32 @@ public:
         double odometer_m = 0; // the car's odometer before the race (meters)
         std::optional<float> kudos; // the race's Kudos so far (none: not shown)
         float kudos_lit = 0;        // how lit its value is, 1 as it changes down to 0
+        // The last split point's or lap line's (SplitTiming): the lap's time shown then (none: the running time), the gap
+        // to the fastest lap there while shown (ms; none: not now), the timing picture's opacity.
+        std::optional<s64> lap_held_ms, split_gap_ms;
+        float logo = 0;
     };
+    // The splits of the own display (ModRaceHud split_*): the player's lap time at each split point this lap and the
+    // fastest lap's, the seconds since the last split or lap line.
+    struct SplitTiming {
+        std::vector<s64> cur, best;
+        s64 best_lap = -1, held = -1;
+        std::optional<s64> gap;
+        float since = -1;
+        void split(size_t k, s64 ms) {
+            if (cur.size() <= k) cur.resize(k + 1, -1);
+            cur[k] = ms, held = ms, since = 0, gap.reset();
+            if (k < best.size() && best[k] >= 0) gap = ms - best[k];
+        }
+        void lap(s64 ms) {
+            held = ms, since = 0, gap.reset();
+            if (best_lap >= 0) gap = ms - best_lap;
+            if (best_lap < 0 || ms < best_lap) best_lap = ms, best = cur;
+            cur.clear();
+        }
+    };
+    // The Extra's lap_held_ms, split_gap_ms and logo from `t` (its seconds on by `dt`).
+    void time_splits(SplitTiming& t, float dt, Extra& e) const;
     // Over the picture: `page` the 640 x 480 page's pixel in the renderer's units, `x0` its left.
     void draw(SDL_Renderer* r, float x0, float page, const HudState& s, const Extra& e) const;
     // The race's pause in the list's menus' look over the picture dimmed: its title, then OPTIONS (dimmed unless
@@ -56,6 +81,7 @@ private:
     std::shared_ptr<const db::ModEventList::Home> home_;
     SDL_Texture* dial_ = nullptr;
     SDL_Texture* count_[4] = {nullptr, nullptr, nullptr, nullptr}; // 3, 2, 1, go
+    SDL_Texture* logo_ = nullptr;                                  // split_logo
     bool loaded_ = false;
 };
 

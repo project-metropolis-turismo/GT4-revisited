@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <vector>
 
@@ -35,6 +36,7 @@ std::string two_numbers(std::string fmt, int a, int b) {
 
 ModRaceHudDrawer::~ModRaceHudDrawer() {
     if (dial_) SDL_DestroyTexture(dial_);
+    if (logo_) SDL_DestroyTexture(logo_);
     for (SDL_Texture* t : count_)
         if (t) SDL_DestroyTexture(t);
 }
@@ -49,6 +51,7 @@ void ModRaceHudDrawer::load(SDL_Renderer* r, gt3r::Vfs& vfs, const db::ModRaceHu
         return !path.empty() && vfs.exists(path) ? load_mod_png(r, vfs, path, SDL_SCALEMODE_LINEAR) : nullptr;
     };
     dial_ = png(hud.dial);
+    logo_ = png(hud.split_logo);
     const std::string* counts[] = {&hud.count_3, &hud.count_2, &hud.count_1, &hud.count_go};
     for (int k = 0; k < 4; ++k) count_[k] = png(*counts[k]);
     if (!hud.font.empty()) font_.load(r, vfs, hud.font), message_.load(r, vfs, hud.font);
@@ -74,6 +77,17 @@ void ModRaceHudDrawer::picture(SDL_Renderer* r, SDL_Texture* t, float cx, float 
     SDL_RenderTexture(r, t, nullptr, &d);
 }
 
+void ModRaceHudDrawer::time_splits(SplitTiming& t, float dt, Extra& e) const {
+    if (t.since < 0) return;
+    t.since += dt;
+    const float x = t.since;
+    if (x < hud_.split_hold) e.lap_held_ms = t.held;
+    const float period = std::max(0.05f, hud_.split_period);
+    if (t.gap && x < hud_.split_blinks * period && std::fmod(x, period) < hud_.split_on) e.split_gap_ms = t.gap;
+    const float l = x - hud_.logo_delay, in = std::max(0.01f, hud_.logo_in), out = std::max(0.01f, hud_.logo_out);
+    e.logo = l < 0 ? 0 : l < in ? l / in : l < in + hud_.logo_full ? 1 : std::max(0.0f, 1 - (l - in - hud_.logo_full) / out);
+}
+
 void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudState& s, const Extra& e) const {
     const float a = std::clamp(s.opacity, 0.0f, 1.0f);
     if (a <= 0) return;
@@ -88,7 +102,8 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
     // The top: this lap's time (its dashes before the line), the target, the fastest lap once there is one.
     if (s.show_time) {
         text(r, font_, hud_.this_lap, X(hud_.label_x), Y(hud_.this_lap_y), page, grey);
-        text(r, figures_, s.lap_ms >= 0 ? clock_text(s.lap_ms) : hud_.none, X(hud_.label_x), Y(hud_.lap_time_y), page, pale);
+        const s64 lap_ms = e.lap_held_ms ? *e.lap_held_ms : s.lap_ms; // (held a while at a split point or the line)
+        text(r, figures_, lap_ms >= 0 ? clock_text(lap_ms) : hud_.none, X(hud_.label_x), Y(hud_.lap_time_y), page, pale);
         if (e.target_ms > 0) {
             right(font_, hud_.target, hud_.right_x, hud_.target_y, grey);
             right(figures_, clock_text(e.target_ms), hud_.right_x, hud_.target_value_y, grey);
@@ -104,6 +119,22 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
             const float lit = std::clamp(e.kudos_lit, 0.0f, 1.0f), v = g + (1 - g) * lit;
             text(r, font_, hud_.kudos, X(hud_.label_x), Y(hud_.kudos_y), page, grey);
             text(r, figures_, k, X(hud_.label_x), Y(hud_.kudos_value_y), page, SDL_FColor{v, v, v, a});
+        }
+        // The gap to the fastest lap at the last split point or line: slower in red, faster in blue.
+        if (e.split_gap_ms && font_.ok()) {
+            const s64 d = *e.split_gap_ms;
+            char t[32];
+            std::snprintf(t, sizeof t, "%c%lld.%03lld", d > 0 ? '+' : '-', (long long)(std::llabs(d) / 1000), (long long)(std::llabs(d) % 1000));
+            const SDL_FColor c = d > 0 ? SDL_FColor{hud_.split_red_r, hud_.split_red_g, hud_.split_red_b, a}
+                                       : SDL_FColor{hud_.split_blue_r, hud_.split_blue_g, hud_.split_blue_b, a};
+            text(r, font_, t, X(hud_.split_x) - font_.width(t, page) / 2, Y(hud_.split_y), page, c);
+        }
+        if (logo_ && e.logo > 0) { // (the timing's picture, at its size, in the display's grey)
+            float w = 0, h = 0;
+            SDL_GetTextureSize(logo_, &w, &h);
+            SDL_SetTextureColorModFloat(logo_, g, g, g), SDL_SetTextureAlphaModFloat(logo_, a * std::clamp(e.logo, 0.0f, 1.0f)); // (in the display's grey)
+            const SDL_FRect d{X(hud_.logo_x), Y(hud_.logo_y), w * page, h * page};
+            SDL_RenderTexture(r, logo_, nullptr, &d);
         }
     }
     // The lap count, once the line is crossed.
