@@ -871,7 +871,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"camera_title", &P::camera_title}, {"sound_title", &P::sound_title}, {"music_title", &P::music_title}, {"view", &P::view}, {"views", &P::views},
                 {"music_volume", &P::music_volume}, {"effects_volume", &P::effects_volume}, {"muted", &P::muted}, {"sound_stereo", &P::sound_stereo},
                 {"sound_mono", &P::sound_mono}, {"song_next", &P::song_next}, {"song_previous", &P::song_previous},
-                {"fastest_lap", &P::fastest_lap}, {"your_best", &P::your_best}, {"overtaken", &P::overtaken}, {"finish", &P::finish}, {"out_of_time", &P::out_of_time}};
+                {"place_suffixes", &P::place_suffixes}, {"fastest_lap", &P::fastest_lap}, {"your_best", &P::your_best}, {"overtaken", &P::overtaken}, {"finish", &P::finish}, {"out_of_time", &P::out_of_time}};
             static const std::map<std::string, float P::*> numbers{
                 {"dial_x", &P::dial_x}, {"dial_y", &P::dial_y}, {"pivot_x", &P::pivot_x}, {"pivot_y", &P::pivot_y},
                 {"needle_from", &P::needle_from}, {"needle_sweep", &P::needle_sweep}, {"needle_top", &P::needle_top},
@@ -897,7 +897,10 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"countdown_digit", &P::countdown_digit}, {"countdown_mark", &P::countdown_mark}, {"countdown_r", &P::countdown_r},
                 {"countdown_g", &P::countdown_g}, {"countdown_b", &P::countdown_b},
                 {"countdown_red_below", &P::countdown_red_below}, {"countdown_red_r", &P::countdown_red_r}, {"countdown_red_g", &P::countdown_red_g},
-                {"countdown_red_b", &P::countdown_red_b}, {"finish_y", &P::finish_y}, {"overtaken_value_y", &P::overtaken_value_y}, {"finish_hold", &P::finish_hold}};
+                {"countdown_red_b", &P::countdown_red_b}, {"finish_y", &P::finish_y}, {"place", &P::place}, {"place_x", &P::place_x}, {"place_y", &P::place_y},
+                {"place_kx", &P::place_kx}, {"place_ky", &P::place_ky}, {"place_suffix_dx", &P::place_suffix_dx}, {"place_suffix_y", &P::place_suffix_y},
+                {"place_box_x", &P::place_box_x}, {"place_box_y", &P::place_box_y}, {"place_box_h", &P::place_box_h}, {"place_box_pad", &P::place_box_pad},
+                {"place_box_alpha", &P::place_box_alpha}, {"map_x_place", &P::map_x_place}, {"overtaken_value_y", &P::overtaken_value_y}, {"finish_hold", &P::finish_hold}};
             if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
             else if (const auto f = numbers.find(key); f != numbers.end()) {
                 char* end = nullptr;
@@ -913,16 +916,21 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             static const std::map<std::string, std::string P::*> texts{
                 {"title", &P::title}, {"car", &P::car}, {"lap", &P::lap}, {"time", &P::time}, {"target", &P::target}, {"won", &P::won},
                 {"failed", &P::failed}, {"abandoned", &P::abandoned}, {"remaining", &P::remaining},
-                {"remaining_line", &P::remaining_line}, {"overtaken", &P::overtaken}, {"cars_line", &P::cars_line}, {"cars_unit", &P::cars_unit}};
+                {"remaining_line", &P::remaining_line}, {"overtaken", &P::overtaken}, {"cars_line", &P::cars_line}, {"cars_unit", &P::cars_unit},
+                {"race_title", &P::race_title}, {"pos", &P::pos}, {"race_time", &P::race_time}, {"place_line", &P::place_line}, {"place_suffixes", &P::place_suffixes}};
             static const std::map<std::string, int P::*> numbers{
                 {"label_y", &P::label_y}, {"car_x", &P::car_x}, {"time_x", &P::time_x}, {"box_y", &P::box_y}, {"box_height", &P::box_height},
                 {"car_box_x", &P::car_box_x}, {"car_box_width", &P::car_box_width}, {"time_box_x", &P::time_box_x},
                 {"time_box_width", &P::time_box_width}, {"badge_x", &P::badge_x}, {"badge_y", &P::badge_y}, {"badge_height", &P::badge_height},
                 {"value_y", &P::value_y}, {"value_x", &P::value_x}, {"centre_x", &P::centre_x}, {"target_y", &P::target_y},
-                {"verdict_y", &P::verdict_y}};
+                {"verdict_y", &P::verdict_y}, {"race_label_y", &P::race_label_y}, {"race_box_y", &P::race_box_y},
+                {"race_box_height", &P::race_box_height}, {"pos_box_x", &P::pos_box_x}, {"pos_box_width", &P::pos_box_width}, {"pos_x", &P::pos_x},
+                {"pos_label_x", &P::pos_label_x}, {"race_car_box_x", &P::race_car_box_x}, {"race_car_box_width", &P::race_car_box_width},
+                {"race_car_x", &P::race_car_x}, {"race_time_x", &P::race_time_x}};
             static const std::map<std::string, float P::*> fractions{{"label_scale", &P::label_scale}, {"value_scale", &P::value_scale},
                                                                      {"target_scale", &P::target_scale}, {"verdict_scale", &P::verdict_scale},
-                                                                     {"box_alpha", &P::box_alpha}};
+                                                                     {"box_alpha", &P::box_alpha}, {"race_row_step", &P::race_row_step},
+                                                                     {"race_line", &P::race_line}};
             if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
             else if (const auto i = numbers.find(key); i != numbers.end()) {
                 const std::optional<int> k = number(v);
@@ -931,7 +939,8 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             } else if (const auto f = fractions.find(key); f != fractions.end()) {
                 char* end = nullptr;
                 const float x = std::strtof(v.c_str(), &end);
-                if (end == v.c_str() || x < 0 || x > 20) warn(n, key + " = " + v + ": a number, 0 .. 20");
+                const float most = key == "race_row_step" || key == "race_line" ? 200.0f : 20.0f; // (those two in pixels)
+                if (end == v.c_str() || x < 0 || x > most) warn(n, key + " = " + v + ": a number, 0 .. " + (most > 20 ? "200" : "20"));
                 else g.*(f->second) = x;
             } else warn(n, key + " is not read");
             break;

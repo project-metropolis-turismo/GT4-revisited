@@ -1162,7 +1162,10 @@ private:
                                     s.own_hud = l.race_hud, s.mod_list = l.list;
                                     if (fly->goal == db::ModEvent::Goal::Lap || fly->goal == db::ModEvent::Goal::Time || fly->goal == db::ModEvent::Goal::Average)
                                         s.hud_target_ms = fly->time_ms;
-                                    s.hud_best_lap_ms = std::atoll(app.config().get(kModEventsSection, l.file + "#best_lap:" + fly->id).value_or("0").c_str());
+                                    // (a race with other cars to race, not traffic: the place and the gaps to them)
+                                    s.hud_rivals = !custom.opponents.empty() && fly->traffic_kmh <= 0 && fly->goal != db::ModEvent::Goal::Time &&
+                                                   fly->goal != db::ModEvent::Goal::Overtake;
+                                    s.hud_versus = s.hud_rivals && custom.opponents.size() == 1 && fly->more.empty();
                                     const std::string key = l.file + "#odometer:" + custom.car.label;
                                     s.odometer_m = std::max(0.0, std::strtod(app.config().get(kModEventsSection, key).value_or("0").c_str(), nullptr));
                                     App* a = &app;
@@ -1451,11 +1454,6 @@ private:
             const auto [won, said] = judge(m, r);
             mod_last_[id] = said;
             if (won) mark_won(list_at, key);
-            if (r.best_lap_ms > 0) { // (the event's best lap ever: the own display's)
-                const std::string best_key = mod_lists_[size_t(list_at)].file + "#best_lap:" + m.id;
-                const long long was = std::atoll(app_.config().get(kModEventsSection, best_key).value_or("0").c_str());
-                if (was <= 0 || r.best_lap_ms < was) app_.config().set(kModEventsSection, best_key, std::to_string(r.best_lap_ms)), app_.save_config();
-            }
             if (kudos && rules) {
                 db::KudosRace k = *kudos;
                 k.finished = r.finished, k.won = won;
@@ -1464,7 +1462,7 @@ private:
                                                                       : (long long)r.time_ms;
                 k.place = r.place;
                 if (m.goal == db::ModEvent::Goal::Overtake) k.overtakes = std::max(0, r.overtakes), k.result_ms = k.overtakes;
-                keep_outcome(kudos_key, m, won, r.finished, k.result_ms);
+                keep_outcome(kudos_key, m, won, r.finished, k.result_ms, &r);
                 // (a race won: its margin, the next car's time less the player's, in tenths of a second)
                 if (won && r.order.size() > 1 && r.order[1].finished && r.order[1].time_ms > r.time_ms)
                     k.margin_tenths = int((r.order[1].time_ms - r.time_ms) / 100);
@@ -1720,17 +1718,30 @@ private:
 
     // An event with a time goal: its race's outcome kept for the page before the Kudos (make_mod_results_screen):
     // `<list>#outcome:<id>` = won | failed | abandoned, the time made, the goal's (ms). `kudos_key`: `<list>#kudos:<id>`.
-    void keep_outcome(const std::string& kudos_key, const db::ModEvent& m, bool won, bool finished, long long result_ms) {
+    // A race to win against other cars (one race, `r` its result): the player's place (from 1), the target's (1), then each
+    // car in finishing order, "entry:label:ms" with ';' between (its time; not finished, its estimate; 0 none).
+    void keep_outcome(const std::string& kudos_key, const db::ModEvent& m, bool won, bool finished, long long result_ms,
+                      const menu::RaceResult* r = nullptr) {
+        const size_t hash = kudos_key.rfind("#kudos:");
+        if (hash == std::string::npos) return;
+        const std::string key = kudos_key.substr(0, hash) + "#outcome:" + kudos_key.substr(hash + 7);
+        if (m.goal == db::ModEvent::Goal::Win && m.more.empty() && r && r->order.size() > 1) {
+            std::string rows;
+            for (const menu::RaceResult::Finisher& f : r->order) {
+                const long long ms = f.finished && f.time_ms != menu::kNoTime ? (long long)f.time_ms : (long long)f.estimate_ms;
+                rows += (rows.empty() ? "" : ";") + std::to_string(f.entry) + ":" + f.car + ":" + std::to_string(ms);
+            }
+            app_.config().set(kModEventsSection, key, std::string(won ? "won" : finished ? "failed" : "abandoned") + ", " + std::to_string(r->place + 1) + ", 1, " + rows);
+            return;
+        }
         if (m.goal != db::ModEvent::Goal::Lap && m.goal != db::ModEvent::Goal::Time && m.goal != db::ModEvent::Goal::Average &&
             m.goal != db::ModEvent::Goal::Overtake)
             return;
-        const size_t hash = kudos_key.rfind("#kudos:");
-        if (hash == std::string::npos) return;
         char b[96];
         // (an overtaking goal's: the cars overtaken and the target)
         const long long goal = m.goal == db::ModEvent::Goal::Overtake ? (m.target_cars > 0 ? m.target_cars : m.cars) : m.time_ms;
         std::snprintf(b, sizeof b, "%s, %lld, %lld", won ? "won" : finished ? "failed" : "abandoned", result_ms, goal);
-        app_.config().set(kModEventsSection, kudos_key.substr(0, hash) + "#outcome:" + kudos_key.substr(hash + 7), b);
+        app_.config().set(kModEventsSection, key, b);
     }
 
     // A race's Kudos parts kept for the results page (make_mod_results_screen): `<list>#kudos_parts:<id>` = skill, style,

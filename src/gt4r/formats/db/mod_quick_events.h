@@ -335,6 +335,15 @@ struct ModRaceHud {
     // left still where those widths put it), its top at countdown_y; at the top right once a lap is done, `fastest_lap`
     // (the run's fastest lap) and `your_best` (the event's best lap ever) in place of the target and the fastest.
     std::string fastest_lap = "Fastest Lap", your_best = "Your Best";
+    // A race against other cars (not traffic): the player's place over the map's place, in a box black at place_box_alpha
+    // (left place_box_x, top place_box_y, place_box_h tall, its right place_box_pad past the words): the number in the labels'
+    // font place_kx x place_ky its size at (place_x, place_y), its suffix (place_suffixes: 1st, 2nd, 3rd, the rest) at its
+    // size place_suffix_dx after it at place_suffix_y; the map's left then at map_x_place. Against one car, the split gaps
+    // are to it (behind red "-x", ahead blue "+x", from the first lap); at the top right the race's fastest lap (any
+    // car's) and the player's best.
+    float place = 1, place_x = 20.6f, place_y = 385, place_kx = 1.42f, place_ky = 1.96f, place_suffix_dx = 2.7f, place_suffix_y = 392.8f;
+    float place_box_x = 16.5f, place_box_y = 379.6f, place_box_h = 46.4f, place_box_pad = 3.8f, place_box_alpha = 0.6f, map_x_place = 97.8f;
+    std::string place_suffixes = "st, nd, rd, th";
     // An overtaking goal: no lap time and no lap count; at the top right `overtaken` and under it the cars overtaken over the
     // target ("3/7", at overtaken_value_y).
     std::string overtaken = "Overtaken";
@@ -532,6 +541,14 @@ struct ModEventList {
         int label_y = 223, car_x = 155, time_x = 455, box_y = 241, box_height = 27, car_box_x = 130, car_box_width = 272;
         int time_box_x = 406, time_box_width = 112, badge_x = 143, badge_y = 247, badge_height = 16, value_y = 245, value_x = 472;
         int centre_x = 327, target_y = 356, verdict_y = 381;
+        // A race against other cars (one race to win; its title race_title): a row a car in finishing order, its place (right-aligned on pos_x;
+        // place_suffixes), badge (left on race_car_x) and time (the winner's, the others' "+" the gap to it), under `pos`,
+        // `car` and `race_time` from race_label_y; the rows race_row_step apart from race_box_y, a line race_line tall under
+        // each but the last; the target place after place_line.
+        std::string race_title = "Results", pos = "Pos", race_time = "Race Time", place_line = "Target Position - ", place_suffixes = "st, nd, rd, th";
+        int race_label_y = 196, race_box_y = 214, race_box_height = 29, pos_box_x = 136, pos_box_width = 62, pos_x = 186, pos_label_x = 141;
+        int race_car_box_x = 200, race_car_box_width = 203, race_car_x = 207, race_time_x = 467;
+        float race_row_step = 32.7f, race_line = 2.8f;
         float label_scale = 0.61f, value_scale = 0.9f, target_scale = 0.8f, verdict_scale = 0.7f, box_alpha = 0.6f;
     };
     std::optional<OutcomePage> outcome_page;

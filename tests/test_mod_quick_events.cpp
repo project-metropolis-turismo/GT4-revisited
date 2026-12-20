@@ -504,7 +504,7 @@ TEST(mod_events_jokers) {
 TEST(mod_events_outcome_and_setup_keys) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
-        "[outcome_page]\ntitle = Result\nfailed = Missed\nlabel_y = 230\nvalue_scale = 1.1\nbox_alpha = 30\n"
+        "[outcome_page]\ntitle = Result\nfailed = Missed\nlabel_y = 230\nvalue_scale = 1.1\nbox_alpha = 30\nplace_line = Target Position -\nrace_box_y = 210\nrace_row_step = 33\n"
         "[setup_page]\nunit_scale = 0.75\njokers_step = 17\njoker_dim = 0.12\njoker_picture = front/kinds/joker.png\nhead_start = Head\nhead_most = 30\n"
         "[event]\ncourse = msr_a\n",
         "events/o.ini", &warnings);
@@ -512,6 +512,8 @@ TEST(mod_events_outcome_and_setup_keys) {
     if (!l || !l->outcome_page || !l->setup_page) return;
     CHECK(l->outcome_page->title == "Result" && l->outcome_page->failed == "Missed" && l->outcome_page->won == "Target beaten");
     CHECK(l->outcome_page->label_y == 230 && l->outcome_page->value_scale == 1.1f && l->outcome_page->box_alpha == 0.6f);
+    CHECK(l->outcome_page->place_line == "Target Position -" && l->outcome_page->race_box_y == 210 && l->outcome_page->race_row_step == 33.0f);
+    CHECK(l->outcome_page->pos == "Pos" && l->outcome_page->place_suffixes == "st, nd, rd, th");
     CHECK(l->setup_page->unit_scale == 0.75f && l->setup_page->jokers_step == 17 && l->setup_page->joker_dim == 0.12f);
     CHECK(l->setup_page->joker_picture == "front/kinds/joker.png");
     CHECK(l->setup_page->head_start == "Head" && l->setup_page->head_most == 30 && l->setup_page->unit_one == "Sec");
@@ -522,7 +524,7 @@ TEST(mod_events_race_hud) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
         "[race_hud]\ndial = front/hud/dial.png\nlap = LAP %dof%d\ngears = 1ST, 2ND\ndial_x = 482\npivot_x = 68.5\nred_value = x\nnope = 1\n"
-        "pause_title = ALL STOP\npause_reset = RESET\npause_y = 170\nkudos = K\nkudos_y = 90\nsplit_logo = front/hud/l.png\nsplit_y = 130\nlogo_full = 2\nmap_scale = 0.2\nmap = 0\nyour_best = YB\nfinish = DONE\ncountdown_x = 560\npause_music = I.C.E.\nsong_next = SEEK NEXT\n"
+        "pause_title = ALL STOP\npause_reset = RESET\npause_y = 170\nkudos = K\nkudos_y = 90\nsplit_logo = front/hud/l.png\nsplit_y = 130\nlogo_full = 2\nmap_scale = 0.2\nmap = 0\nyour_best = YB\nfinish = DONE\ncountdown_x = 560\npause_music = I.C.E.\nsong_next = SEEK NEXT\nplace_x = 21\nplace_suffixes = ST, ND, RD, TH\n"
         "[event]\ncourse = msr_a\n",
         "events/h.ini", &warnings);
     CHECK(l && l->race_hud);
@@ -536,5 +538,6 @@ TEST(mod_events_race_hud) {
     CHECK(h.map_scale == 0.2f && h.map == 0.0f && h.map_x == 32.3f);
     CHECK(h.your_best == "YB" && h.finish == "DONE" && h.countdown_x == 560.0f && h.fastest_lap == "Fastest Lap" && h.finish_hold == 5.0f);
     CHECK(h.pause_music == "I.C.E." && h.song_next == "SEEK NEXT" && h.pause_camera == "CAMERA" && h.muted == "MUTED");
+    CHECK(h.place_x == 21.0f && h.place_suffixes == "ST, ND, RD, TH" && h.map_x_place == 97.8f && h.place == 1.0f);
     CHECK(warnings.size() == 2); // red_value x, nope
 }

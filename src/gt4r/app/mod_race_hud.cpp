@@ -83,14 +83,14 @@ void ModRaceHudDrawer::draw_map(SDL_Renderer* r, float x0, float page, const Hud
     if (hud_.map <= 0 || !e.road || e.road->checkpoints.size() < 3) return;
     const std::vector<course::Runway::Checkpoint>& cp = e.road->checkpoints;
     const size_t n_splits = e.splits ? e.splits->size() : 0;
-    const float k = hud_.map_scale;
-    if (map_.road != e.road || map_.splits != n_splits) {
+    const float k = hud_.map_scale, left = e.place > 0 && hud_.place > 0 ? hud_.map_x_place : hud_.map_x;
+    if (map_.road != e.road || map_.left != left || map_.splits != n_splits) {
         map_ = {};
-        map_.road = e.road, map_.splits = n_splits;
+        map_.road = e.road, map_.splits = n_splits, map_.left = left;
         float min_x = cp[0].middle.x, max_z = cp[0].middle.z;
         for (const course::Runway::Checkpoint& c : cp) min_x = std::min(min_x, c.middle.x), max_z = std::max(max_z, c.middle.z);
         map_.min_x = min_x, map_.max_z = max_z;
-        const auto at = [&](float x, float z) { return SDL_FPoint{hud_.map_x + (x - min_x) * k, hud_.map_bottom - (max_z - z) * k}; };
+        const auto at = [&](float x, float z) { return SDL_FPoint{left + (x - min_x) * k, hud_.map_bottom - (max_z - z) * k}; };
         for (const course::Runway::Checkpoint& c : cp) map_.line.push_back(at(c.middle.x, c.middle.z));
         // a distance's place: between the checkpoints either side of it (their distances rising from the start line)
         const auto place = [&](float v) {
@@ -149,7 +149,7 @@ void ModRaceHudDrawer::draw_map(SDL_Renderer* r, float x0, float page, const Hud
     for (size_t j = s.cars.size(); j-- > 0;) {
         const size_t i = (j + 1) % s.cars.size(); // (1, 2, .., the last, then 0)
         const HudState::Dot& c = s.cars[i];
-        const SDL_FPoint p = P({hud_.map_x + (c.x - map_.min_x) * k, hud_.map_bottom - (map_.max_z - c.z) * k});
+        const SDL_FPoint p = P({left + (c.x - map_.min_x) * k, hud_.map_bottom - (map_.max_z - c.z) * k});
         const float ck = hud_.map_car_k / 255.0f;
         SDL_SetRenderDrawColorFloat(r, float(c.paint & 0xFF) * ck, float((c.paint >> 8) & 0xFF) * ck, float((c.paint >> 16) & 0xFF) * ck,
                                     hud_.map_car_alpha * a);
@@ -159,12 +159,16 @@ void ModRaceHudDrawer::draw_map(SDL_Renderer* r, float x0, float page, const Hud
 }
 
 void ModRaceHudDrawer::time_splits(SplitTiming& t, float dt, Extra& e) const {
+    e.rival = t.rival;
+    const float period = std::max(0.05f, hud_.split_period);
+    if (t.gap_since >= 0) {
+        t.gap_since += dt;
+        if (t.gap && t.gap_since < hud_.split_blinks * period && std::fmod(t.gap_since, period) < hud_.split_on) e.split_gap_ms = t.gap;
+    }
     if (t.since < 0) return;
     t.since += dt;
     const float x = t.since;
     if (x < hud_.split_hold) e.lap_held_ms = t.held;
-    const float period = std::max(0.05f, hud_.split_period);
-    if (t.gap && x < hud_.split_blinks * period && std::fmod(x, period) < hud_.split_on) e.split_gap_ms = t.gap;
     const float l = x - hud_.logo_delay, in = std::max(0.01f, hud_.logo_in), out = std::max(0.01f, hud_.logo_out);
     e.logo = l < 0 ? 0 : l < in ? l / in : l < in + hud_.logo_full ? 1 : std::max(0.0f, 1 - (l - in - hud_.logo_full) / out);
 }
@@ -190,19 +194,18 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
         if (e.overtaken) { // (the cars overtaken over the target)
             right(font_, hud_.overtaken, hud_.right_x, hud_.target_y, grey);
             right(figures_, std::to_string(*e.overtaken) + "/" + std::to_string(e.overtake_target), hud_.right_x, hud_.overtaken_value_y, grey);
-        } else if (e.countdown_ms) { // (against the clock: the run's fastest lap and the event's best once a lap is done)
+        } else if (e.race_best_ms && (e.place > 0 || s.best_ms > 0)) { // (with other cars: the race's fastest lap, the player's best)
+            right(font_, hud_.fastest_lap, hud_.right_x, hud_.target_y, grey);
+            right(figures_, *e.race_best_ms > 0 ? clock_text(*e.race_best_ms) : hud_.none, hud_.right_x, hud_.target_value_y, grey);
             if (s.best_ms > 0) {
-                const s64 best = e.best_ever_ms > 0 ? std::min<s64>(e.best_ever_ms, s.best_ms) : s.best_ms;
-                right(font_, hud_.fastest_lap, hud_.right_x, hud_.target_y, grey);
-                right(figures_, clock_text(s.best_ms), hud_.right_x, hud_.target_value_y, grey);
                 right(font_, hud_.your_best, hud_.right_x, hud_.fastest_y, grey);
-                right(figures_, clock_text(best), hud_.right_x, hud_.fastest_value_y, grey);
+                right(figures_, clock_text(s.best_ms), hud_.right_x, hud_.fastest_value_y, grey);
             }
         } else if (e.target_ms > 0) {
             right(font_, hud_.target, hud_.right_x, hud_.target_y, grey);
             right(figures_, clock_text(e.target_ms), hud_.right_x, hud_.target_value_y, grey);
         }
-        if (s.best_ms > 0 && !e.countdown_ms && !e.overtaken) {
+        if (s.best_ms > 0 && !e.race_best_ms && !e.countdown_ms && !e.overtaken) {
             right(font_, hud_.fastest, hud_.right_x, hud_.fastest_y, grey);
             right(figures_, clock_text(s.best_ms), hud_.right_x, hud_.fastest_value_y, grey);
         }
@@ -218,7 +221,8 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
         if (e.split_gap_ms && font_.ok()) {
             const s64 d = *e.split_gap_ms;
             char t[32];
-            std::snprintf(t, sizeof t, "%c%lld.%03lld", d > 0 ? '+' : '-', (long long)(std::llabs(d) / 1000), (long long)(std::llabs(d) % 1000));
+            // (to the fastest lap: slower "+"; to other cars: behind "-", ahead "+", the colours the same)
+            std::snprintf(t, sizeof t, "%c%lld.%03lld", (d > 0) != e.rival ? '+' : '-', (long long)(std::llabs(d) / 1000), (long long)(std::llabs(d) % 1000));
             const SDL_FColor c = d > 0 ? SDL_FColor{hud_.split_red_r, hud_.split_red_g, hud_.split_red_b, a}
                                        : SDL_FColor{hud_.split_blue_r, hud_.split_blue_g, hud_.split_blue_b, a};
             text(r, font_, t, X(hud_.split_x) - font_.width(t, page) / 2, Y(hud_.split_y), page, c);
@@ -230,6 +234,22 @@ void ModRaceHudDrawer::draw(SDL_Renderer* r, float x0, float page, const HudStat
             const SDL_FRect d{X(hud_.logo_x), Y(hud_.logo_y), w * page, h * page};
             SDL_RenderTexture(r, logo_, nullptr, &d);
         }
+    }
+    // The place, in its box (the map then further right).
+    if (e.place > 0 && hud_.place > 0 && font_.ok()) {
+        std::vector<std::string> suffixes;
+        for (std::string_view t : gt3r::split(hud_.place_suffixes, ',')) suffixes.emplace_back(gt3r::trim(t));
+        const int n = e.place, tens = n % 100;
+        const size_t k = tens >= 11 && tens <= 13 ? 3 : n % 10 == 1 ? 0 : n % 10 == 2 ? 1 : n % 10 == 3 ? 2 : 3;
+        const std::string number = std::to_string(n), suffix = k < suffixes.size() ? suffixes[k] : std::string();
+        const float sx = hud_.place_x + font_.width(number, 1) * hud_.place_kx + hud_.place_suffix_dx;
+        const float right_edge = sx + font_.width(suffix, 1) + hud_.place_box_pad;
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColorFloat(r, 0, 0, 0, hud_.place_box_alpha * a);
+        const SDL_FRect box{X(hud_.place_box_x), Y(hud_.place_box_y), (right_edge - hud_.place_box_x) * page, hud_.place_box_h * page};
+        SDL_RenderFillRect(r, &box);
+        font_.draw(r, number, X(hud_.place_x), Y(hud_.place_y), page, grey, hud_.place_kx, hud_.place_ky);
+        text(r, font_, suffix, X(sx), Y(hud_.place_suffix_y), page, grey);
     }
     if (s.show_map) draw_map(r, x0, page, s, e, a);
     // The lap count, once the line is crossed.

@@ -1091,7 +1091,7 @@ public:
             license_sounded_ = false;
         }
         split_prev_.clear(), split_first_.clear(), split_through_.clear(), split_steps_ = -1;
-        own_splits_ = {};
+        own_splits_ = {}, own_splits_.rival = own_versus_;
         best_run_.begin_run();
         pace_lists_.reset(int(splits_.size()) + 1), pace_prev_.clear();
         lap_first_.clear(), laps_seen_.clear(), lap_through_.clear(), event_gap_ms_ = 0, event_gap_car_ = -1, event_to_best_ = false, split_to_best_ = false;
@@ -1116,6 +1116,23 @@ public:
     void let_go(float seconds) { let_go_total_ = seconds, let_go_t_ = 0, let_go_set_ = false; }
     ModRaceHudDrawer::SplitTiming& own_splits() { return own_splits_; }
     const std::vector<float>& splits() const { return splits_; }
+    // Ours: the own display's race with other cars: the race's fastest lap, and against them (set_own_rivals) the place.
+    void set_own_rivals(bool on, bool versus) { own_rivals_ = on, own_versus_ = on && versus, own_splits_.rival = own_versus_; }
+    void own_rivals(ModRaceHudDrawer::Extra& e) const {
+        if (world_->car_count() < 2) return;
+        s64 best = 0;
+        for (size_t i = 0; i < world_->car_count(); ++i)
+            if (const s64 b = flow_.car(i).best_lap_ms; b > 0 && (best == 0 || b < best)) best = b;
+        e.race_best_ms = best;
+        if (own_rivals_) e.place = std::max(1, flow_.place(0));
+    }
+    // Ours: a car through a line (a split point's or the lap line's), `first_car` the first through it `d` ms before: the
+    // player behind it, or the second car through after the player's lead (the own display's gaps to other cars).
+    void own_versus(size_t i, int through, size_t first_car, s64 d) {
+        if (!own_versus_ || replaying_) return;
+        if (i == 0 && through > 0) own_splits_.versus(d);
+        else if (i != 0 && through == 1 && first_car == 0) own_splits_.versus(-d);
+    }
     // Ours: an overtaking goal's count (RaceStart::overtake_target): each other car, the times the player's car has gone a lap
     // further past it than it was at the start (taken back as it passes the player again), the sum at least 0 a car.
     void step_overtakes() {
@@ -1133,6 +1150,9 @@ public:
         overtakes_ = n;
     }
     int overtakes() const { return overtakes_; }
+    // Ours: a car's distance along the race and the race's length (its laps of the lap's length).
+    float race_distance(size_t i) const { return flow_.race_distance(i, world_->cars()[i]); }
+    float race_length() const { return world_->lap_length() * float(std::max(1, flow_.setup().laps)); }
     // Ours: the own display's clock (a race against the clock: the time left) and finish (a race alone or against the clock:
     // past the line, or the time up).
     void own_clock(ModRaceHudDrawer::Extra& e) const {
@@ -1694,6 +1714,7 @@ public:
             laps_seen_[i] = r.laps_done;
             const auto [it, first] = lap_first_.try_emplace(r.laps_done, std::pair<s64, size_t>{r.line_ms, i});
             const int through = lap_through_[r.laps_done]++;
+            own_versus(i, through, it->second.second, r.line_ms - it->second.first);
             if (i == display_car()) {
                 const std::string& q = setup_.sequence;
                 if (is_license(q) && !gt3_road_) {
@@ -1782,6 +1803,7 @@ public:
                 const s64 t = flow.time_ms();
                 auto [it, first] = split_first_.try_emplace({counter, int(k)}, std::pair<s64, size_t>{t, i});
                 const int through = split_through_[{counter, int(k)}]++;
+                own_versus(i, through, it->second.second, t - it->second.first);
                 if (i != display_car()) lead_gap(flow, i, through, it->second.second, it->second.first - t);
                 session_best_.section_crossed(i, k, flow.lap_ms(i));
                 if (i == 0 && ghost_lap_open_ && !replaying_) {
@@ -3987,6 +4009,7 @@ private:
     std::optional<race::CarState> ghost_now_, ghost_prev_; // it as shown after the last step and the one before (show_ghost)
     bool ghost_option_ = true, ghost_on_ = false, ghost_shown_ = true, ghost_lap_open_ = false, ghost_run_done_ = false, ghost_pads_ = true;
     bool mod_ghost_ = false; // (ours: set_mod_ghost)
+    bool own_rivals_ = false, own_versus_ = false; // (ours: set_own_rivals)
     mutable std::vector<u32> car_paints_;
     std::vector<int> overtake_from_; // (ours: step_overtakes: each car's laps behind the player at the start)
     int overtakes_ = 0; // (ours: the cars' paints' first colours, the HUD's dots)
@@ -4266,7 +4289,7 @@ public:
             hud_grey_ = chosen->hud_grey;
             kudos_so_far_ = own_hud_draw_ ? chosen->kudos_so_far : nullptr, kudos_seen_.reset(), kudos_lit_ = 0;
             own_kudos_flash_ = chosen->own_hud ? chosen->own_hud->kudos_flash : 1;
-            hud_best_lap_ms_ = chosen->hud_best_lap_ms;
+            hud_rivals_ = chosen->hud_rivals, hud_versus_ = chosen->hud_versus;
             hud_target_ms_ = chosen->hud_target_ms, odometer_m_ = chosen->odometer_m, on_trip_ = chosen->on_trip, trip_live_ = 0;
             if (pop_picture_) SDL_DestroyTexture(pop_picture_), pop_picture_ = nullptr;
             if (!chosen->pop_picture.empty() && app.vfs() && app.vfs()->exists(chosen->pop_picture))
@@ -5115,7 +5138,7 @@ public:
                     ModRaceHudDrawer::Extra extra{hud_target_ms_, odometer_m_};
                     extra.road = &race_->world().course().road(), extra.splits = &race_->splits();
                     race_->own_clock(extra);
-                    extra.best_ever_ms = hud_best_lap_ms_;
+                    race_->own_rivals(extra);
                     if (setup_.overtake_target > 0) extra.overtaken = race_->overtakes(), extra.overtake_target = setup_.overtake_target;
                     own_hud_draw_->time_splits(race_->own_splits(), float(double(App::frame_time_ns()) / 1e9), extra);
                     if (kudos_so_far_) { // (its value lit as it changes)
@@ -6328,6 +6351,7 @@ private:
         race_->set_player(player_choice());
         if (menus_) race_->set_ghost_option(menu::settings_of(menus_->game()).ghost);
         race_->set_mod_ghost(mod_ghost_);
+        race_->set_own_rivals(hud_rivals_, hud_versus_);
         if (menus_) race_->set_narration_option(menu::settings_of(menus_->game()).narration);
         if (menus_) race_->set_sound_options(menus_->game().options);
         if (mod_event_) load_mod_sound(); // (ours: the lists' races' own volumes)
@@ -6478,6 +6502,8 @@ private:
             f.car = race_->entry(row.car).label, f.paint = int(race_->entry(row.car).paint);
             f.finished = row.finished;
             if (row.finished) f.time_ms = u32(row.total_ms);
+            else if (const float done = race_->race_distance(row.car); done > 1 && flow.time_ms() > 0) // (ours: its pace on)
+                f.estimate_ms = u32(std::min<double>(4e9, double(flow.time_ms()) * double(race_->race_length()) / double(done)));
             r.order.push_back(std::move(f));
         }
         if (on_result_) on_result_(r);
@@ -7824,7 +7850,7 @@ private:
     std::optional<float> kudos_seen_;                // (its last value drawn)
     float kudos_lit_ = 0, own_kudos_flash_ = 1;      // (its value's light, 1 as it changed; the seconds it fades over)
     s64 hud_target_ms_ = 0;
-    s64 hud_best_lap_ms_ = 0; // RaceStart::hud_best_lap_ms
+    bool hud_rivals_ = false, hud_versus_ = false; // RaceStart::hud_rivals, hud_versus
     double odometer_m_ = 0;
     std::function<void(double)> on_trip_;
     float trip_live_ = 0; // (the meters the car ran, as the live race's display had them)

@@ -46,9 +46,13 @@ public:
         // The course's map: its road (its checkpoints' middles, distances from the start line) and split points' distances.
         const course::Runway* road = nullptr;
         const std::vector<float>* splits = nullptr;
-        // A race against the clock: the time left (ms), the event's best lap before this run (ms; 0 none).
+        // A race against the clock: the time left (ms).
         std::optional<s64> countdown_ms;
-        s64 best_ever_ms = 0;
+        // A race with other cars: the race's fastest lap (any car's; 0 none yet); against them (not traffic), the player's
+        // place (from 1; 0 none) and the split gaps as theirs.
+        std::optional<s64> race_best_ms;
+        int place = 0;
+        bool rival = false;
         // A race alone or against the clock, past the line: 1 finished, 2 out of time; the seconds since.
         int finish = 0;
         float finish_t = 0;
@@ -62,15 +66,21 @@ public:
         std::vector<s64> cur, best;
         s64 best_lap = -1, held = -1;
         std::optional<s64> gap;
-        float since = -1;
+        float since = -1, gap_since = -1;
+        bool rival = false; // (the gaps to the other cars' (versus), not to the fastest lap's)
         void split(size_t k, s64 ms) {
             if (cur.size() <= k) cur.resize(k + 1, -1);
-            cur[k] = ms, held = ms, since = 0, gap.reset();
+            cur[k] = ms, held = ms, since = 0;
+            if (rival) return;
+            gap.reset(), gap_since = 0;
             if (k < best.size() && best[k] >= 0) gap = ms - best[k];
         }
+        // A gap to another car at a line: behind it above 0, ahead below.
+        void versus(s64 ms) { gap = ms, gap_since = 0; }
         void lap(s64 ms) {
-            held = ms, since = 0, gap.reset();
-            if (best_lap >= 0) gap = ms - best_lap;
+            held = ms, since = 0;
+            if (!rival) gap.reset(), gap_since = 0;
+            if (best_lap >= 0 && !rival) gap = ms - best_lap;
             if (best_lap < 0 || ms < best_lap) best_lap = ms, best = cur;
             cur.clear();
         }
@@ -102,7 +112,7 @@ private:
     struct Map {
         const course::Runway* road = nullptr;
         size_t splits = 0;
-        float min_x = 0, max_z = 0;
+        float min_x = 0, max_z = 0, left = 0;
         std::vector<SDL_FPoint> line, marks; // (marks: the start line's, then the split points')
     };
     mutable Map map_;

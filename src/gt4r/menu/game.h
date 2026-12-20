@@ -114,6 +114,7 @@ struct RaceResult {
         int paint = 0;
         bool finished = true;
         u32 time_ms = kNoTime;
+        u32 estimate_ms = 0; // ours: a car not finished: its time had it gone on at its pace so far (0 none)
     };
     std::vector<Finisher> order;
     // The B-spec driver's record after the race (the car's +0x8C), when the race kept one: written back into

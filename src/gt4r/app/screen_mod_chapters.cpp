@@ -1083,6 +1083,11 @@ public:
         std::vector<std::string> f;
         for (std::string_view x : gt3r::split(kept, ',')) f.emplace_back(gt3r::trim(x));
         if (f.size() >= 3) verdict_ = f[0], made_ms_ = std::atoll(f[1].c_str()), goal_ms_ = std::atoll(f[2].c_str());
+        if (f.size() >= 4) // (a race against other cars: its cars in finishing order)
+            for (std::string_view row : gt3r::split(f[3], ';')) {
+                const std::vector<std::string_view> p = gt3r::split(row, ':');
+                if (p.size() >= 3) rows_.push_back({std::atoi(std::string(p[0]).c_str()), std::string(p[1]), std::atoll(std::string(p[2]).c_str())});
+            }
     }
 
     void update(App& app, double dt) override {
@@ -1116,7 +1121,63 @@ public:
                 const SDL_FRect d{X(setup_.logo_x), Y(setup_.logo_y), w * px, h * px};
                 SDL_RenderTexture(r, logo, nullptr, &d);
             }
-        if (help_font_.ok()) help_font_.draw(r, page_.title, X(setup_.title_x), Y(setup_.title_y), px, {0.9f, 0.9f, 0.9f, level});
+        if (help_font_.ok())
+            help_font_.draw(r, rows_.empty() ? page_.title : page_.race_title, X(setup_.title_x), Y(setup_.title_y), px, {0.9f, 0.9f, 0.9f, level});
+        // A race against other cars: its table, the target place, the verdict.
+        if (!rows_.empty()) {
+            const float k = page_.label_scale;
+            const auto left = [&](const std::string& t, float x, float y, float s, SDL_FColor c) {
+                if (help_font_.ok()) help_font_.draw(r, t, x, y, px * s, c);
+            };
+            left(page_.pos, X(page_.pos_label_x), Y(page_.race_label_y), k, gold);
+            left(page_.car, X(page_.race_car_x), Y(page_.race_label_y), k, gold);
+            line(page_.race_time, X(page_.race_time_x), Y(page_.race_label_y), k, gold);
+            const Color box{26, 28, 30, u8(255 * page_.box_alpha * level)}, rule{50, 50, 50, u8(255 * level)};
+            const long long winner = rows_[0].ms;
+            for (size_t i = 0; i < rows_.size(); ++i) {
+                const Row& w = rows_[i];
+                const float y = float(page_.race_box_y) + page_.race_row_step * float(i), h = float(page_.race_box_height);
+                ui.fill(X(page_.pos_box_x), Y(0) + y * px, float(page_.pos_box_width) * px, h * px, box);
+                ui.fill(X(page_.race_car_box_x), Y(0) + y * px, float(page_.race_car_box_width) * px, h * px, box);
+                ui.fill(X(page_.time_box_x), Y(0) + y * px, float(page_.time_box_width) * px, h * px, box);
+                if (i + 1 < rows_.size() && page_.race_line > 0)
+                    ui.fill(X(page_.pos_box_x), (y + h) * px, float(page_.time_box_x + page_.time_box_width - page_.pos_box_x) * px, page_.race_line * px, rule);
+                const float vy = (y + float(page_.value_y - page_.box_y)) * px;
+                const std::string pos = place_text(static_cast<long long>(i + 1));
+                if (help_font_.ok()) help_font_.draw(r, pos, X(page_.pos_x) - help_font_.width(pos, px * page_.value_scale), vy, px * page_.value_scale, grey);
+                const float by = (y + float(page_.badge_y - page_.box_y)) * px;
+                if (SDL_Texture* b = badge(w.car)) {
+                    float bw = 0, bh = 0;
+                    SDL_GetTextureSize(b, &bw, &bh);
+                    const float hh = float(page_.badge_height) * px, ww = bh > 0 ? bw * hh / bh : 0;
+                    SDL_SetTextureColorModFloat(b, 1, 1, 1), SDL_SetTextureAlphaModFloat(b, level);
+                    const SDL_FRect d{X(page_.race_car_x), by, ww, hh};
+                    SDL_RenderTexture(r, b, nullptr, &d);
+                } else left(w.car, X(page_.race_car_x), vy, page_.value_scale, grey);
+                if (w.ms > 0) {
+                    std::string t = clock_text(w.ms);
+                    if (i > 0 && winner > 0) {
+                        const long long d = std::max(0LL, w.ms - winner);
+                        char b[32];
+                        std::snprintf(b, sizeof b, "+%lld.%03lld", d / 1000, d % 1000);
+                        t = b;
+                    }
+                    line(t, X(page_.value_x), vy, page_.value_scale, grey);
+                }
+            }
+            std::string head = page_.place_line;
+            if (!head.empty() && head.back() != ' ') head += ' ';
+            const std::string goal = place_text(goal_ms_ > 0 ? goal_ms_ : 1);
+            if (help_font_.ok()) {
+                const float s = page_.target_scale, w0 = help_font_.width(head, px * s), w1 = help_font_.width(goal, px * s);
+                const float x = X(page_.centre_x) - (w0 + w1) / 2;
+                help_font_.draw(r, head, x, Y(page_.target_y), px * s, {0.9f, 0.9f, 0.9f, level});
+                help_font_.draw(r, goal, x + w0, Y(page_.target_y), px * s, figure);
+            }
+            const std::string& said = verdict_ == "won" ? page_.won : verdict_ == "failed" ? page_.failed : page_.abandoned;
+            line(said, X(page_.centre_x), Y(page_.verdict_y), page_.verdict_scale, grey);
+            return;
+        }
         // The labels, the boxes, the car's badge (else its name) and the time made.
         line(page_.car, X(page_.car_x), Y(page_.label_y), page_.label_scale, gold);
         // (a race against the clock: the time left, under a minute's tenths, in place of the time made and the target)
@@ -1178,6 +1239,20 @@ private:
     std::string event_id_, verdict_;
     const db::ModEvent* event_ = nullptr;
     long long made_ms_ = 0, goal_ms_ = 0;
+    struct Row {
+        int entry = 0; // (0 the player's)
+        std::string car;
+        long long ms = 0; // (its time, or its estimate; 0 none)
+    };
+    std::vector<Row> rows_;
+    // A place's words: 1st, 2nd, ... (the page's suffixes).
+    std::string place_text(long long n) const {
+        std::vector<std::string> s;
+        for (std::string_view t : gt3r::split(page_.place_suffixes, ',')) s.emplace_back(gt3r::trim(t));
+        const long long tens = n % 100;
+        const size_t k = tens >= 11 && tens <= 13 ? 3 : n % 10 == 1 ? 0 : n % 10 == 2 ? 1 : n % 10 == 3 ? 2 : 3;
+        return std::to_string(n) + (k < s.size() ? s[k] : std::string());
+    }
     bool went_ = false;
 };
 
