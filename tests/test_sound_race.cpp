@@ -1317,3 +1317,71 @@ TEST(sound_race_bspec_effects_on_disc) {
         CHECK(audio::measure(s.pcm).peak > 500);
     }
 }
+
+// A mod's off-load banks (ours): the paths, the blend's measure and shares, and a car with and
+// without them. Without them the car's gains are the game's.
+TEST(sound_race_off_load_banks) {
+    CHECK(audio::off_load_bank("sound/engine/00123") == "sound/engine_off/00123");
+    CHECK(audio::off_load_bank("sound/turbo2/00123") == "sound/turbo2_off/00123");
+    // Torques 3 : 1: a quarter throttle just holds the revs.
+    CHECK(near(audio::off_load_target(0.0f, 3, 1), 0, 1e-6) && near(audio::off_load_target(0.25f, 3, 1), 0, 1e-6));
+    CHECK(near(audio::off_load_target(0.625f, 3, 1), 0.5, 1e-6) && near(audio::off_load_target(2.0f, 3, 1), 1, 1e-6));
+    CHECK(near(audio::off_load_shares(0).on, 0, 1e-6) && near(audio::off_load_shares(0).off, 1, 1e-6));
+    CHECK(near(audio::off_load_shares(1).on, 1, 1e-6) && near(audio::off_load_shares(1).off, 0, 1e-6));
+    CHECK(near(audio::off_load_shares(0.5f).on, 0.70710678, 1e-6) && near(audio::off_load_shares(0.5f).off, 0.70710678, 1e-6));
+
+    // One layer over every rev, on a silent looping sample.
+    const auto bank = [] {
+        auto b = std::make_shared<gt3r::sound::EngineBank>();
+        gt3r::sound::EngineLayer l;
+        l.base_rpm = 4000, l.lo_rpm = 0, l.hi_rpm = 32767, l.volume = 0x3FFF, l.pitch = 0x1000;
+        b->layers.push_back(l);
+        Bytes data(64, 0);
+        data[1] = 0x06, data[16 + 1] = 0x02, data[32 + 1] = 0x03; // the loop's start, its body, its end
+        b->adpcm = std::make_shared<const Bytes>(std::move(data));
+        return std::shared_ptr<const gt3r::sound::EngineBank>(std::move(b));
+    }();
+    gt3r::Vfs vfs(nullptr);
+    auto mix = std::make_shared<audio::RaceMix>();
+    mix->tables.params.engine_level = mix->tables.params.exhaust_level = 1.0f;
+    const auto settle = [&](bool engine_off, bool exhaust_off, float throttle, audio::CarSound::Report* first = nullptr) {
+        gt3r::VoiceMixer mixer;
+        auto banks = std::make_shared<audio::EngineBanks>();
+        (*banks)["sound/engine/00001"] = bank, (*banks)["sound/normal0/00001"] = bank, (*banks)["sound/roadnoiz.es"] = nullptr;
+        (*banks)["sound/engine_off/00001"] = engine_off ? bank : nullptr;
+        (*banks)["sound/normal0_off/00001"] = exhaust_off ? bank : nullptr;
+        audio::CarSound car(vfs, mixer);
+        car.share_banks(banks);
+        car.set_mix(mix);
+        CHECK(car.load(1, 0));
+        CHECK(car.engine_off().loaded() == engine_off && car.exhaust_off().loaded() == exhaust_off);
+        audio::CarSoundState s;
+        s.rpm = 4000, s.throttle = throttle, s.torque_full = 3, s.torque_friction = 1;
+        for (int i = 0; i < 60; ++i) {
+            car.update(s, audio::SoundListener{}, true);
+            if (i == 0 && first) *first = car.report();
+        }
+        const audio::CarSound::Report r = car.report();
+        car.stop();
+        return r;
+    };
+    // No off-load bank: the game's gains, nothing else playing.
+    const auto stock_shut = settle(false, false, 0.0f), stock_open = settle(false, false, 1.0f);
+    CHECK(stock_shut.off_load == 1 && stock_shut.engine_off_gain == 0 && stock_shut.exhaust_off_gain == 0);
+    CHECK(stock_shut.engine_gain > 0 && stock_shut.exhaust_gain > 0 && stock_shut.exhaust_gain < stock_open.exhaust_gain);
+    // Both: on the load the game's banks alone (at the game's gains), off it the off-load banks alone at the full level.
+    audio::CarSound::Report first;
+    const auto open = settle(true, true, 1.0f), shut = settle(true, true, 0.0f, &first);
+    std::printf("  off-load: open %.3f (engine %.3f + %.3f, exhaust %.3f + %.3f), shut %.3f (engine %.3f + %.3f, exhaust %.3f + %.3f)\n", open.off_load,
+                open.engine_gain, open.engine_off_gain, open.exhaust_gain, open.exhaust_off_gain, shut.off_load, shut.engine_gain, shut.engine_off_gain,
+                shut.exhaust_gain, shut.exhaust_off_gain);
+    CHECK(near(open.off_load, 1, 1e-4) && near(open.engine_gain, stock_open.engine_gain, 1e-3) && near(open.exhaust_gain, stock_open.exhaust_gain, 1e-3));
+    CHECK(near(open.engine_off_gain, 0, 1e-3) && near(open.exhaust_off_gain, 0, 1e-3));
+    CHECK(near(shut.off_load, 0, 1e-4) && near(shut.engine_gain, 0, 1e-3) && near(shut.exhaust_gain, 0, 1e-3));
+    CHECK(near(shut.engine_off_gain, stock_open.engine_gain, 0.02) && near(shut.exhaust_off_gain, stock_open.exhaust_gain, 0.02));
+    // The blend moves a quarter of the way each step (a car starts on the load).
+    CHECK(near(first.off_load, 0.75, 1e-6));
+    // One of the pair alone: the other bank stays the game's.
+    const auto engine_only = settle(true, false, 0.0f);
+    CHECK(near(engine_only.exhaust_gain, stock_shut.exhaust_gain, 1e-6) && engine_only.exhaust_off_gain == 0 && near(engine_only.engine_gain, 0, 1e-3));
+}
