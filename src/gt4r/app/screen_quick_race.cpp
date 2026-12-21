@@ -230,6 +230,7 @@ public:
                     if (goal_ms > 0 && events_[i].mod >= 0 && size_t(events_[i].mod) < mod_events_.size()) {
                         db::ModEvent& me = mod_events_[size_t(events_[i].mod)];
                         if (me.goal == db::ModEvent::Goal::Overtake) me.target_cars = int(goal_ms); // (an overtaking goal's: its cars)
+                        else if (me.goal == db::ModEvent::Goal::Win) me.target_place = int(goal_ms); // (a race's: its target place)
                         else allowed_ms_[events_[i].mod] = me.time_ms, me.time_ms = goal_ms;      // (its own, for its Kudos)
                     }
                     open_setup();
@@ -1083,7 +1084,7 @@ private:
         case db::ModEvent::Goal::Win:
         case db::ModEvent::Goal::Points: break;
         }
-        const bool ok = r.place == 0;
+        const bool ok = r.place < (m.goal == db::ModEvent::Goal::Win && m.target_place > 0 ? m.target_place : 1); // (its target place or better)
         return {ok, ordinal(r.place + 1) + (ok ? ": won" : ": not won")};
     }
 
@@ -1731,7 +1732,8 @@ private:
                 const long long ms = f.finished && f.time_ms != menu::kNoTime ? (long long)f.time_ms : (long long)f.estimate_ms;
                 rows += (rows.empty() ? "" : ";") + std::to_string(f.entry) + ":" + f.car + ":" + std::to_string(ms);
             }
-            app_.config().set(kModEventsSection, key, std::string(won ? "won" : finished ? "failed" : "abandoned") + ", " + std::to_string(r->place + 1) + ", 1, " + rows);
+            app_.config().set(kModEventsSection, key, std::string(won ? "won" : finished ? "failed" : "abandoned") + ", " + std::to_string(r->place + 1) + ", " +
+                                                          std::to_string(std::max(1, m.target_place)) + ", " + rows);
             return;
         }
         if (m.goal != db::ModEvent::Goal::Lap && m.goal != db::ModEvent::Goal::Time && m.goal != db::ModEvent::Goal::Average &&
@@ -1792,6 +1794,7 @@ private:
         const auto own = allowed_ms_.find(e.mod);
         k.allowed_ms = own != allowed_ms_.end() ? own->second : m.time_ms, k.target_ms = m.time_ms;
         k.target_cars = m.target_cars > 0 ? m.target_cars : m.cars;
+        k.target_place = m.target_place > 0 ? m.target_place : 1;
         const auto cpf = [&](const std::string& label) {
             const auto c = list.car_cpf.find(label);
             return c != list.car_cpf.end() ? c->second : 1.0f;

@@ -431,6 +431,10 @@ TEST(mod_events_kudos_races) {
     // Third of four: its place scores a third.
     r.place = 2;
     CHECK(std::fabs(db::event_kudos_parts(k, e, r).skill - 114.5f) < 0.01f);
+    // The target third, not first: its part scores a third too (the place's and the target's, each 50 x 1/3).
+    r.target_place = 3;
+    CHECK(std::fabs(db::event_kudos_parts(k, e, r).skill - 52.9f) < 0.2f);
+    r.target_place = 1;
     // Stronger opponents (CPF 2 against 1.2): G 0.52, the first place's score still cut to 1.
     r.place = 0, r.cpf = 1.2f, r.opponents_cpf = 2;
     CHECK(db::event_kudos_parts(k, e, r).skill > 176.0f);
@@ -505,7 +509,7 @@ TEST(mod_events_outcome_and_setup_keys) {
     std::vector<std::string> warnings;
     const std::optional<db::ModEventList> l = db::parse_mod_events(
         "[outcome_page]\ntitle = Result\nfailed = Missed\nlabel_y = 230\nvalue_scale = 1.1\nbox_alpha = 30\nplace_line = Target Position -\nrace_box_y = 210\nrace_row_step = 33\n"
-        "[setup_page]\nunit_scale = 0.75\njokers_step = 17\njoker_dim = 0.12\njoker_picture = front/kinds/joker.png\nhead_start = Head\nhead_most = 30\n"
+        "[setup_page]\nunit_scale = 0.75\njokers_step = 17\njoker_dim = 0.12\njoker_picture = front/kinds/joker.png\nhead_start = Head\nhead_most = 30\ntarget_place = TP\nopp_step_y = 33\n"
         "[event]\ncourse = msr_a\n",
         "events/o.ini", &warnings);
     CHECK(l && l->outcome_page && l->setup_page);
@@ -517,6 +521,7 @@ TEST(mod_events_outcome_and_setup_keys) {
     CHECK(l->setup_page->unit_scale == 0.75f && l->setup_page->jokers_step == 17 && l->setup_page->joker_dim == 0.12f);
     CHECK(l->setup_page->joker_picture == "front/kinds/joker.png");
     CHECK(l->setup_page->head_start == "Head" && l->setup_page->head_most == 30 && l->setup_page->unit_one == "Sec");
+    CHECK(l->setup_page->target_place == "TP" && l->setup_page->opp_step_y == 33.0f && l->setup_page->opp_cpf_x == 487.0f);
     CHECK(warnings.size() == 1); // box_alpha 30
 }
 

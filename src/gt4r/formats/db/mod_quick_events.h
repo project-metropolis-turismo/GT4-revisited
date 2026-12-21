@@ -283,6 +283,8 @@ struct ModEvent {
     // The overtaking goal's cars (Overtake): at least `cars` overtaken before its time is up (laps without end), the setup
     // page's target from `cars` up to `max_cars` (0: cars + 10); `target_cars` the player's target (0: `cars`).
     int cars = 0, max_cars = 0, target_cars = 0;
+    // A race to win against several cars (one race): the player's target place (the setup page's, from 1; 0: the first).
+    int target_place = 0;
     float traffic_kmh = 0, traffic_corner = 0.85f; // the opponents as traffic (0: racing)
     std::vector<ModEventCar> opponents;
     int place = -1; // the player's start place: 0 the pole, -1 the back
@@ -487,6 +489,14 @@ struct ModEventList {
         // their unit cars_unit; no watch, no "vs".
         std::string target_cars = "Target Cars", cars_unit = "Car(s)";
         int head_most = 60;
+        // A race to win against several cars (one race): the target place (from 1 to the opponents', the last but one at
+        // first) under target_place, its figure then its suffix (place_suffixes) at place_suffix_y after it, the two
+        // centred; the opponents by the "vs": each badge opp_badge_height tall right-aligned opp_gap before its CPF in the
+        // CPF box at opp_cpf_scale, the boxes' left from opp_cpf_x (opp_step_x further right a row), the rows opp_step_y
+        // apart from opp_y (opp_lift higher for each row past three).
+        std::string target_place = "Target Position", place_suffixes = "st, nd, rd, th";
+        float place_suffix_y = 356, opp_cpf_x = 487, opp_step_x = 16, opp_y = 178, opp_step_y = 31, opp_lift = 10.5f, opp_badge_height = 21;
+        float opp_gap = 7.5f, opp_cpf_scale = 0.5f;
         std::string watch, vs, cpf_box, less, more, digits, joker_picture;
         float par_per_cpf = 0.06f, step = 0.1f, digits_scale = 0, car_yaw = 40, watch_grey = 1; // (watch_grey: the watch's tint)
         // The unit in the items' font at this size (0: the help font's); the target's line's colour; the jokers' cards
@@ -544,7 +554,7 @@ struct ModEventList {
         // A race against other cars (one race to win; its title race_title): a row a car in finishing order, its place (right-aligned on pos_x;
         // place_suffixes), badge (left on race_car_x) and time (the winner's, the others' "+" the gap to it), under `pos`,
         // `car` and `race_time` from race_label_y; the rows race_row_step apart from race_box_y, a line race_line tall under
-        // each but the last; the target place after place_line.
+        // each but the last (the table half a row higher for each row past two); the target place after place_line.
         std::string race_title = "Results", pos = "Pos", race_time = "Race Time", place_line = "Target Position - ", place_suffixes = "st, nd, rd, th";
         int race_label_y = 196, race_box_y = 214, race_box_height = 29, pos_box_x = 136, pos_box_width = 62, pos_x = 186, pos_label_x = 141;
         int race_car_box_x = 200, race_car_box_width = 203, race_car_x = 207, race_time_x = 467;
@@ -626,6 +636,7 @@ struct KudosRace {
     // (tenths of a second; 0 not won), a series' points.
     int place = 0, opponents = 0, margin_tenths = 0, points = 0;
     int overtakes = 0, target_cars = 0; // an overtaking goal's: the cars overtaken, the player's target
+    int target_place = 1; // a race to win: the player's target place (from 1)
     int head_start_s = 0; // the opponent's head start (seconds, the setup page's; below 0 the player's): added to the margin
     float opponents_cpf = 1;
 };

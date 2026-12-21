@@ -86,7 +86,7 @@ KudosParts event_kudos_parts(const ModEventList::Kudos& k, const ModEvent& e, co
         } else {
             const float n = float(std::max(1, race.opponents));
             const auto score = [&](float place) { return tenth((n - place) / n * 2 * g); };
-            sum = tenth(k.per_place * score(float(race.place)) + k.per_place * score(0));
+            sum = tenth(k.per_place * score(float(race.place)) + k.per_place * score(float(std::max(1, race.target_place) - 1))); // (the target's place)
         }
         if (race.opponents == 1) {
             const int x = std::clamp(laps * races, 1, std::max(1, k.duel_laps));
@@ -764,7 +764,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             using P = ModEventList::SetupPage;
             static const std::map<std::string, std::string P::*> texts{
                 {"title", &P::title}, {"allowed", &P::allowed}, {"par", &P::par}, {"target", &P::target}, {"unit", &P::unit}, {"go", &P::go},
-                {"joker", &P::joker}, {"play_joker", &P::play_joker}, {"joker_played", &P::joker_played}, {"head_start", &P::head_start}, {"unit_one", &P::unit_one}, {"target_cars", &P::target_cars}, {"cars_unit", &P::cars_unit}, {"watch", &P::watch}, {"vs", &P::vs}, {"cpf_box", &P::cpf_box}, {"less", &P::less}, {"more", &P::more},
+                {"joker", &P::joker}, {"play_joker", &P::play_joker}, {"joker_played", &P::joker_played}, {"head_start", &P::head_start}, {"unit_one", &P::unit_one}, {"target_cars", &P::target_cars}, {"cars_unit", &P::cars_unit}, {"target_place", &P::target_place}, {"place_suffixes", &P::place_suffixes}, {"watch", &P::watch}, {"vs", &P::vs}, {"cpf_box", &P::cpf_box}, {"less", &P::less}, {"more", &P::more},
                 {"digits", &P::digits}, {"joker_picture", &P::joker_picture}};
             static const std::map<std::string, int P::*> numbers{
                 {"logo_x", &P::logo_x}, {"logo_y", &P::logo_y}, {"title_x", &P::title_x}, {"title_y", &P::title_y}, {"badge_x", &P::badge_x},
@@ -776,7 +776,10 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"more_x", &P::more_x}, {"more_y", &P::more_y}, {"joker_x", &P::joker_x}, {"joker_y", &P::joker_y}, {"go_x", &P::go_x},
                 {"go_y", &P::go_y}, {"jokers_x", &P::jokers_x}, {"jokers_y", &P::jokers_y}, {"jokers_step", &P::jokers_step}, {"head_most", &P::head_most}};
             static const std::map<std::string, std::pair<float P::*, std::array<float, 2>>> fractions{
-                {"par_per_cpf", {&P::par_per_cpf, {0, 1}}}, {"step", {&P::step, {0.01f, 60}}}, {"digits_scale", {&P::digits_scale, {0.05f, 20}}},
+                {"par_per_cpf", {&P::par_per_cpf, {0, 1}}}, {"place_suffix_y", {&P::place_suffix_y, {-1280, 1280}}}, {"opp_cpf_x", {&P::opp_cpf_x, {-1280, 1280}}},
+                {"opp_step_x", {&P::opp_step_x, {-200, 200}}}, {"opp_y", {&P::opp_y, {-1280, 1280}}}, {"opp_step_y", {&P::opp_step_y, {0, 200}}},
+                {"opp_lift", {&P::opp_lift, {-200, 200}}}, {"opp_badge_height", {&P::opp_badge_height, {1, 200}}}, {"opp_gap", {&P::opp_gap, {-200, 200}}},
+                {"opp_cpf_scale", {&P::opp_cpf_scale, {0.05f, 5}}}, {"step", {&P::step, {0.01f, 60}}}, {"digits_scale", {&P::digits_scale, {0.05f, 20}}},
                 {"car_yaw", {&P::car_yaw, {-360, 360}}}, {"watch_grey", {&P::watch_grey, {0, 1}}}, {"unit_scale", {&P::unit_scale, {0, 20}}},
                 {"target_r", {&P::target_r, {0, 1}}}, {"target_g", {&P::target_g, {0, 1}}}, {"target_b", {&P::target_b, {0, 1}}},
                 {"joker_dim", {&P::joker_dim, {0, 1}}}};
