@@ -151,6 +151,20 @@ protected:
         const float y = float(home_.kudos_y) * px + (mh > 0 ? mh * 0.72f - kudos_font_.height() * px : 0);
         kudos_font_.draw(app_.renderer(), b, x, y, px, {0.78f, 0.78f, 0.78f, level});
     }
+    // An amount of Kudos centred on x, its top at y: the mark and the figure after it, as the count at the top left.
+    void draw_kudos_at(float x, float y, float px, float level, float value) {
+        char b[32];
+        std::snprintf(b, sizeof b, "%.1f", double(value));
+        SDL_Texture* m = picture(home_.kudos_mark);
+        float mw = 0, mh = 0;
+        if (m) SDL_GetTextureSize(m, &mw, &mh), mw *= px, mh *= px;
+        const float fw = kudos_font_.ok() ? kudos_font_.width(b, px) : 0;
+        float left = x - (mw * 0.92f + fw) / 2;
+        if (m) draw_picture(m, left, y, px, {1, 1, 1, level});
+        if (kudos_font_.ok())
+            kudos_font_.draw(app_.renderer(), b, left + mw * 0.92f, y + (mh > 0 ? mh * 0.72f - kudos_font_.height() * px : 0), px,
+                             {0.78f, 0.78f, 0.78f, level});
+    }
     // A car's CPF ([car_cpf]; 1 for one without).
     float cpf(const std::string& label) const {
         const auto it = data_.car_cpf.find(label);
@@ -263,6 +277,34 @@ std::string fill(std::string text, const db::ModEvent& e) {
     for (const auto& [k, v] : keys)
         for (size_t at = text.find(k); at != std::string::npos; at = text.find(k, at + v.size())) text.replace(at, std::strlen(k), v);
     return text;
+}
+
+// A text's lines with their colour: split at [CR]; red from [RED] to [NORM] (a line red if it starts so); a leading '*' and
+// any other [..] markup left out.
+struct MarkedLine {
+    std::string text;
+    bool red = false;
+};
+std::vector<MarkedLine> marked_lines(const std::string& t) {
+    std::vector<MarkedLine> out(1);
+    bool red = false;
+    for (size_t i = t.size() && t[0] == '*' ? 1 : 0; i < t.size(); ++i) {
+        if (t[i] == '[') {
+            const size_t end = t.find(']', i);
+            if (end != std::string::npos) {
+                const std::string tag = t.substr(i + 1, end - i - 1);
+                if (tag == "CR") out.push_back({}), out.back().red = red;
+                else if (tag == "RED") red = true;
+                else if (tag == "NORM") red = false;
+                if (out.back().text.empty()) out.back().red = red;
+                i = end;
+                continue;
+            }
+        }
+        if (out.back().text.empty()) out.back().red = red;
+        out.back().text += t[i];
+    }
+    return out;
 }
 
 // The goal in words: the page's text for it, else ours.
@@ -814,19 +856,25 @@ public:
             SDL_GetTextureSize(logo, &w, &h);
             draw_picture(logo, X(page_.logo_x) - w * px / 2, Y(page_.logo_y), px, {1, 1, 1, level});
         }
-        // The goal, or the help of the item under the cursor: wrapped and centred, brightened in as the help text is.
-        const std::string text = cursor_ == 0 ? page_.help_change_car : cursor_ == 1 ? page_.help_practice : goal_words(page_, *e);
+        // The goal, or the help of the item under the cursor: wrapped and centred, brightened in as the help text is. On
+        // Continue, an event already raced for Kudos: the warning, its Kudos under it.
+        const std::optional<float> held = cursor_ == 2 && !page_.retry_warning.empty() ? event_kudos(*e) : std::nullopt;
+        const std::string text = held ? page_.retry_warning : cursor_ == 0 ? page_.help_change_car : cursor_ == 1 ? page_.help_practice : goal_words(page_, *e);
         const float shown = help_since_ - home_.help_delay;
         const float a = level * (home_.help_fade > 0 ? std::clamp(shown / home_.help_fade, 0.0f, 1.0f) : shown >= 0 ? 1.0f : 0.0f);
         if (help_font_.ok() && a > 0) {
             float y = Y(page_.text_y);
-            for (const std::string& l : help_font_.wrap(text, float(page_.text_width) * px, px)) {
-                const float lx = X(page_.text_x) - help_font_.width(l, px) / 2;
-                if (home_.help_shadow_a > 0)
-                    help_font_.draw(r, l, lx + home_.help_shadow_x * px, y + home_.help_shadow_y * px, px, {0, 0, 0, home_.help_shadow_a * a});
-                help_font_.draw(r, l, lx, y, px, {0.9f, 0.9f, 0.9f, a});
-                y += (help_font_.height() + 3) * px;
+            for (const MarkedLine& m : marked_lines(text)) {
+                const SDL_FColor c = m.red ? SDL_FColor{0.86f, 0.1f, 0.1f, a} : SDL_FColor{0.9f, 0.9f, 0.9f, a};
+                for (const std::string& l : help_font_.wrap(m.text, float(page_.text_width) * px, px)) {
+                    const float lx = X(page_.text_x) - help_font_.width(l, px) / 2;
+                    if (home_.help_shadow_a > 0)
+                        help_font_.draw(r, l, lx + home_.help_shadow_x * px, y + home_.help_shadow_y * px, px, {0, 0, 0, home_.help_shadow_a * a});
+                    help_font_.draw(r, l, lx, y, px, c);
+                    y += (help_font_.height() + 3) * px;
+                }
             }
+            if (held) draw_kudos_at(X(page_.text_x), y + 4 * px, px, a, *held);
         }
         // The items.
         const std::string labels[3] = {page_.change_car, page_.practice, page_.go};

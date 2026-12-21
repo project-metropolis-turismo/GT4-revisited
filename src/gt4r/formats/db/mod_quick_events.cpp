@@ -575,7 +575,8 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"title", &P::title}, {"change_car", &P::change_car}, {"practice", &P::practice}, {"go", &P::go},
                 {"help_change_car", &P::help_change_car}, {"help_practice", &P::help_practice}, {"goal_win", &P::goal_win},
                 {"goal_series", &P::goal_series}, {"goal_lap", &P::goal_lap}, {"goal_average", &P::goal_average},
-                {"goal_time", &P::goal_time}, {"goal_points", &P::goal_points}, {"goal_overtake", &P::goal_overtake}, {"route_pictures", &P::route_pictures}};
+                {"goal_time", &P::goal_time}, {"goal_points", &P::goal_points}, {"goal_overtake", &P::goal_overtake},
+                {"retry_warning", &P::retry_warning}, {"route_pictures", &P::route_pictures}};
             static const std::map<std::string, int P::*> numbers{
                 {"route_x", &P::route_x}, {"route_y", &P::route_y}, {"route_width", &P::route_width}, {"route_height", &P::route_height},
                 {"car_x", &P::car_x}, {"car_y", &P::car_y}, {"car_width", &P::car_width}, {"car_height", &P::car_height},
