@@ -83,6 +83,9 @@ public:
             if (section == "[font]" && key == "picture") picture = value;
             else if (section == "[font]" && key == "height") height_ = float(std::atof(value.c_str()));
             else if (section == "[font]" && key == "scale") scale_ = std::clamp(float(std::atof(value.c_str())), 0.1f, 8.0f);
+            // (edge: texels drawn round each glyph's cell, 0 .. 1: for a picture whose cells have clear pixels between them,
+            // so a stroke in a cell's last column or row is drawn whole)
+            else if (section == "[font]" && key == "edge") edge_ = std::clamp(float(std::atof(value.c_str())), 0.0f, 1.0f);
             else if (section == "[font]" && key == "gap") gap_ = std::clamp(float(std::atof(value.c_str())), -8.0f, 8.0f);
             else if (section == "[glyphs]") {
                 int gx = 0, gy = 0, gw = 0;
@@ -116,10 +119,12 @@ public:
         for (const unsigned char ch : s) {
             const auto it = glyphs_.find(ch);
             if (it == glyphs_.end()) continue;
-            const SDL_FRect& src = it->second;
-            const SDL_FRect dst{x, y, src.w * k, src.h * ky};
+            const SDL_FRect& cell = it->second;
+            // (half a texel more on each side: a stroke in a glyph's last column or row is drawn whole, not half of it)
+            const SDL_FRect src{cell.x - edge_, cell.y - edge_, cell.w + 2 * edge_, cell.h + 2 * edge_};
+            const SDL_FRect dst{x - edge_ * k, y - edge_ * ky, src.w * k, src.h * ky};
             if (ch != ' ') SDL_RenderTexture(r, picture_, &src, &dst);
-            x += (src.w + gap_) * k;
+            x += (cell.w + gap_) * k;
         }
     }
 
@@ -134,11 +139,12 @@ public:
         for (const unsigned char ch : s) {
             const auto it = glyphs_.find(ch);
             if (it == glyphs_.end()) continue;
-            const SDL_FRect& src = it->second;
-            const float gw = src.w * k, gx = x + gw / 2; // (the glyph's centre from the line's, before the turn)
-            const SDL_FRect dst{cx + gx * c - gw / 2, cy + gx * sn - h / 2, gw, h};
+            const SDL_FRect& cell = it->second;
+            const SDL_FRect src{cell.x - edge_, cell.y - edge_, cell.w + 2 * edge_, cell.h + 2 * edge_};
+            const float gw = cell.w * k, gx = x + gw / 2; // (the glyph's centre from the line's, before the turn)
+            const SDL_FRect dst{cx + gx * c - src.w * k / 2, cy + gx * sn - src.h * k / 2, src.w * k, src.h * k};
             if (ch != ' ') SDL_RenderTextureRotated(r, picture_, &src, &dst, degrees, nullptr, SDL_FLIP_NONE);
-            x += (src.w + gap_) * k;
+            x += (cell.w + gap_) * k;
         }
     }
 
@@ -171,7 +177,8 @@ private:
     }
 
     SDL_Texture* picture_ = nullptr;
-    float gap_ = 1; // ([font] gap)
+    float gap_ = 1;
+    float edge_ = 0; // [font] edge // ([font] gap)
     float height_ = 0, scale_ = 1;
     std::map<int, SDL_FRect> glyphs_;
 };
