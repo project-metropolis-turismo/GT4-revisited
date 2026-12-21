@@ -859,25 +859,19 @@ public:
             SDL_GetTextureSize(logo, &w, &h);
             draw_picture(logo, X(page_.logo_x) - w * px / 2, Y(page_.logo_y), px, {1, 1, 1, level});
         }
-        // The goal, or the help of the item under the cursor: wrapped and centred, brightened in as the help text is. On
-        // Continue, an event already raced for Kudos: the warning, its Kudos under it.
-        const std::optional<float> held = cursor_ == 2 && !page_.retry_warning.empty() ? event_kudos(*e) : std::nullopt;
-        const std::string text = held ? page_.retry_warning : cursor_ == 0 ? page_.help_change_car : cursor_ == 1 ? page_.help_practice : goal_words(page_, *e);
+        // The goal, or the help of the item under the cursor: wrapped and centred, brightened in as the help text is.
+        const std::string text = cursor_ == 0 ? page_.help_change_car : cursor_ == 1 ? page_.help_practice : goal_words(page_, *e);
         const float shown = help_since_ - home_.help_delay;
         const float a = level * (home_.help_fade > 0 ? std::clamp(shown / home_.help_fade, 0.0f, 1.0f) : shown >= 0 ? 1.0f : 0.0f);
         if (help_font_.ok() && a > 0) {
             float y = Y(page_.text_y);
-            for (const MarkedLine& m : marked_lines(text)) {
-                const SDL_FColor c = m.red ? SDL_FColor{0.86f, 0.1f, 0.1f, a} : SDL_FColor{0.9f, 0.9f, 0.9f, a};
-                for (const std::string& l : help_font_.wrap(m.text, float(page_.text_width) * px, px)) {
-                    const float lx = X(page_.text_x) - help_font_.width(l, px) / 2;
-                    if (home_.help_shadow_a > 0)
-                        help_font_.draw(r, l, lx + home_.help_shadow_x * px, y + home_.help_shadow_y * px, px, {0, 0, 0, home_.help_shadow_a * a});
-                    help_font_.draw(r, l, lx, y, px, c);
-                    y += (help_font_.height() + 3) * px;
-                }
+            for (const std::string& l : help_font_.wrap(text, float(page_.text_width) * px, px)) {
+                const float lx = X(page_.text_x) - help_font_.width(l, px) / 2;
+                if (home_.help_shadow_a > 0)
+                    help_font_.draw(r, l, lx + home_.help_shadow_x * px, y + home_.help_shadow_y * px, px, {0, 0, 0, home_.help_shadow_a * a});
+                help_font_.draw(r, l, lx, y, px, {0.9f, 0.9f, 0.9f, a});
+                y += (help_font_.height() + 3) * px;
             }
-            if (held) draw_kudos_at(X(page_.text_x), y + 4 * px, px, a, *held);
         }
         // The items.
         const std::string labels[3] = {page_.change_car, page_.practice, page_.go};
@@ -901,6 +895,49 @@ private:
     int cursor_ = 2;
     float car_since_ = 0;
     std::string shown_;
+};
+
+// The page before an event's page for an event already raced for Kudos ([event_page] retry_warning): the Kudos count at
+// the top left, the warning's lines centred (its [RED] line red), the event's Kudos under them; Cross on to the event's
+// page, Triangle back to the chapter's.
+class ModWarningScreen : public ModChapterBase {
+public:
+    ModWarningScreen(App& app, std::string list, std::string music, size_t chapter, size_t index)
+        : ModChapterBase(app, std::move(list), std::move(music)), chapter_(chapter), event_(index) {
+        if (data_.event_page) text_ = data_.event_page->retry_warning;
+    }
+    void update(App& app, double dt) override {
+        step(app, dt);
+        if (app.menu().pressed(PadButton::Triangle)) return beep("ok"), app.pop();
+        if (!app.menu().pressed(PadButton::Cross) && !app.menu().pressed(PadButton::Start)) return;
+        beep("ok");
+        app.pop();
+        app.push(std::make_unique<ModEventScreen>(app, list_, music_, chapter_, event_));
+    }
+    void render(App&, Ui& ui) override {
+        float px = 1, x0 = 0, level = 0;
+        backdrop(ui, px, x0, level);
+        draw_kudos(x0, px, level);
+        if (chapter_ >= data_.chapters.size() || event_ >= data_.chapters[chapter_].events.size() || !help_font_.ok()) return;
+        SDL_Renderer* r = app_.renderer();
+        constexpr float kSize = 1.1f, kCentre = 328, kTop = 163, kWidth = 390, kStep = 24.5f;
+        const float cx = x0 + kCentre * px;
+        float y = kTop * px;
+        for (const MarkedLine& m : marked_lines(text_)) {
+            const SDL_FColor c = m.red ? SDL_FColor{0.86f, 0.1f, 0.1f, level} : SDL_FColor{0.9f, 0.9f, 0.9f, level};
+            for (const std::string& l : help_font_.wrap(m.text, kWidth * px / kSize, px)) {
+                const float lx = cx - help_font_.width(l, px) * kSize / 2;
+                help_font_.draw(r, l, lx + 2 * px, y + 2 * px, px, {0, 0, 0, 0.7f * level}, kSize);
+                help_font_.draw(r, l, lx, y, px, c, kSize);
+                y += kStep * px;
+            }
+        }
+        draw_kudos_at(cx, y, px, level, event_kudos(data_.chapters[chapter_].events[event_]).value_or(0.0f));
+    }
+
+private:
+    size_t chapter_ = 0, event_ = 0;
+    std::string text_;
 };
 
 // An event's special race ([special_page]; its `special`). Before: the page before its event's page, what the special
@@ -940,7 +977,9 @@ public:
             if (!go) return;
             beep("ok");
             app.pop();
-            if (data_.event_page) app.push(std::make_unique<ModEventScreen>(app, list_, music_, chapter_, event_));
+            if (data_.event_page && !data_.event_page->retry_warning.empty() && event_kudos(*e))
+                app.push(std::make_unique<ModWarningScreen>(app, list_, music_, chapter_, event_));
+            else if (data_.event_page) app.push(std::make_unique<ModEventScreen>(app, list_, music_, chapter_, event_));
             else app.push(make_mod_list_screen(app, list_, music_, false, e->id));
             return;
         }
@@ -1090,6 +1129,9 @@ public:
             // (a special race not won yet on it: its page first)
             if (const db::ModEvent& e = events[size_t(cursor_)]; e.special > 0 && !special_won(e))
                 app.push(std::make_unique<ModSpecialScreen>(app, list_, music_, chapter_, size_t(cursor_), ModSpecialScreen::Mode::Before));
+            // (already raced for Kudos: the warning's page first)
+            else if (data_.event_page && !data_.event_page->retry_warning.empty() && event_kudos(events[size_t(cursor_)]))
+                app.push(std::make_unique<ModWarningScreen>(app, list_, music_, chapter_, size_t(cursor_)));
             else if (data_.event_page) app.push(std::make_unique<ModEventScreen>(app, list_, music_, chapter_, size_t(cursor_)));
             else app.push(make_mod_list_screen(app, list_, music_, false, events[size_t(cursor_)].id));
         }

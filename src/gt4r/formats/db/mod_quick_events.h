@@ -482,8 +482,8 @@ struct ModEventList {
         std::string help_change_car, help_practice;
         // The goal's text by goal ({laps}, {time}, {points}, {races} put in); "": ours (app/screen_mod_chapters.cpp).
         std::string goal_win, goal_series, goal_lap, goal_average, goal_time, goal_points, goal_overtake;
-        // An event already raced for Kudos: Continue's text instead of the goal ("": none), its Kudos (the mark and the
-        // figure) under it. Its lines split at [CR]; a line from [RED] in red, [NORM] back to the text's colour.
+        // An event already raced for Kudos: a page of its own before the event's ("": none): these lines centred, the
+        // event's Kudos (the mark and the figure) under them. Lines split at [CR]; from [RED] red, [NORM] back to grey.
         std::string retry_warning;
         int car_x = 40, car_y = 200, car_width = 260, car_height = 160, name_x = 40, name_y = 150, badge_width = 256, badge_height = 64;
         int logo_x = 465, logo_y = 138, text_x = 450, text_y = 180, text_width = 300;
