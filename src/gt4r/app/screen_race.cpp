@@ -5143,6 +5143,8 @@ public:
                     hud_->draw(ui, game);
                     // Its count: 3, 2, 1 (the game's 5 and 4 left out), then GO held 3 s, its last quarter fading.
                     HudState own = hud_state_;
+                    // (all of its parts, whatever the game's own display options switch off)
+                    own.show_map = own.show_time = own.show_lap = own.show_position = own.show_meter = true;
                     if (own.message == "5" || own.message == "4") own.message.clear();
                     // (GO from the start signal itself: the race's steps since it, whatever word the game shows then)
                     if (const int since = race_->flow().steps_since_start(); since >= 0 && race_->flow().hold_total() > 0) {
