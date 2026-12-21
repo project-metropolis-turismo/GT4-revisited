@@ -1178,6 +1178,8 @@ public:
     // Ours: a mod event's flythrough over the scene behind the menus (after stand()): the course's scenic shots `order`, each
     // `seconds`, from `start` seconds in. The shots the course has; whether they have all run.
     // (the cars not drawn in it: the shots are the area's, whatever route's grid they pass over)
+    // Ours: the gear buttons not read until they are let go (the button that skipped the flythrough).
+    void hold_shift() { shift_wait_ = true; }
     void fly(std::vector<size_t> order, float seconds, float start) { scenic_.play(&scenic_script_, std::move(order), seconds, start), flying_ = true; }
     size_t scenic_shots() const { return scenic_script_.records.size(); }
     bool flown() const { return scenic_.played(); }
@@ -1477,6 +1479,11 @@ public:
             pad.steer = gt3r::s16(std::lround(std::clamp(-l.steer, -1.0f, 1.0f) * 4096.0f));
             pad.throttle = u16(std::lround(std::clamp(l.throttle, 0.0f, 1.0f) * 4096.0f));
             pad.brake = u16(std::lround(std::clamp(l.brake, 0.0f, 1.0f) * 4096.0f));
+        }
+        // (ours: a gear button held as the flythrough was skipped changes no gear: none read until it is let go)
+        if (shift_wait_) {
+            if (pad.shift == 0) shift_wait_ = false;
+            else pad.shift = 0;
         }
         sim::rules::post_mail(pad, mail_, watched_ ? 1 : 0, true);
         const auto pedal = [](bool analog, u16 v) { return analog ? float(v) / 4096.0f : v ? 1.0f : 0.0f; };
@@ -4112,6 +4119,7 @@ private:
     race::ScenicCamera scenic_;
     int drop_left_ = 0, drop_total_ = 0; // begin_drop: steps left, in all
     bool flying_ = false; // a mod event's flythrough (fly()) until the run begins
+    bool shift_wait_ = false; // (hold_shift)
     bool bare_replay_ = false, skipping_ = false; // a replay under the music (no opening card, from 1 s before the start); its hold run through unseen
     float let_go_total_ = 0, let_go_t_ = 0; // let_go: its seconds, those run
     ModRaceHudDrawer::SplitTiming own_splits_; // (ours: the player's splits for a list's own display: own_splits())
@@ -6620,6 +6628,7 @@ private:
         menus_->game().during_quick_menu = false;
         apply_quick_tune();
         start_run(false);
+        if (race_) race_->hold_shift();
         if (race_) race_->begin_drop(1.5f); // (the chase view's way in; the others start in place)
     }
     // Start pauses it (the shots held, Continue and Quit Race over them); any other button, or the shots run, starts the race.
