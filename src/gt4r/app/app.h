@@ -97,7 +97,7 @@ public:
     virtual bool back_is_start() const { return false; }
     // Dynamic resolution keeps its scale while this screen is on top (the menus).
     virtual bool holds_dynamic_resolution() const { return false; }
-    // Ours: the screen comes in with the sideways wipe (App::start_wipe) as it goes on top (a mod's own pages).
+    // Ours: the screen comes and goes with a mod's page change (App::start_wipe: wiped out, black, wiped in) (a mod's own pages).
     virtual bool wipes_in() const { return false; }
     // Ours: App::pop_back stops at this screen (a mod's chapter page: where its results page goes back to).
     virtual bool back_stop() const { return false; }
@@ -245,10 +245,13 @@ public:
     const std::string& config_path() const { return config_path_; }
 
     void push(std::unique_ptr<Screen> s) { pending_.push_back(std::move(s)); }
-    // Ours: the sideways wipe over the picture from now (a mod's pages and races, as the game it brings): right of a soft
-    // edge the page before (a page coming up over it or back to it), else black, the edge crossing the screen from its
-    // left in kWipeSeconds (app_settings.cpp).
-    void start_wipe() { wipe_t_ = 0, wipe_on_ = true; }
+    // Ours: a mod's page change, as the game it brings: the page before (kept as the change was asked for) wiped out to
+    // black from the left, black a while, then the new page wiped in from the left (its items arriving one after another:
+    // app/mod_menu_arrival.h). `page_change` false: the wipe in alone (a race coming up as from a loading). Timings:
+    // app_settings.cpp (draw_wipe).
+    void start_wipe(bool page_change = false);
+    // Seconds since the page on top came up from the black (below 0: still covered).
+    float page_age() const { return page_age_; }
     void pop() { ++pops_; }
     // Ours: the screens over the nearest one with back_stop() popped (none: the top one alone).
     void pop_back() {
@@ -417,10 +420,11 @@ private:
     std::string data_dir_, config_path_;
     MenuInput menu_;
     std::vector<std::unique_ptr<Screen>> screens_, pending_;
-    bool wipe_on_ = false; // start_wipe
-    float wipe_t_ = 0;     // its seconds
-    // (ours: a change to a page that wipes in waits a frame, the page before it drawn once more and kept as wipe_from_,
-    // which the wipe then draws right of its edge in place of black)
+    bool wipe_on_ = false;   // start_wipe
+    float page_age_ = 1e9f;  // page_age
+    bool wipe_black_ = false; // (a page change: its wipe out, then the black)
+    // (ours: a change to or from a page that wipes in waits a frame, the page before it drawn once more and kept as
+    // wipe_from_, which the wipe out draws right of its edge)
     bool wipe_hold_ = false, wipe_snap_ = false;
     SDL_Texture* wipe_from_ = nullptr;
     int pops_ = 0;

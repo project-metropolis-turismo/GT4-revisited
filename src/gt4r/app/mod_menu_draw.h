@@ -5,6 +5,7 @@
 // cursor_rate times a second), and the help text by the cursor (a gold first line, then the text wrapped and centred),
 // brightened in help_delay after the cursor brought it.
 
+#include "gt4r/app/mod_menu_arrival.h"
 #include "gt4r/app/picture_font.h"
 #include "gt4r/app/app.h"
 #include "gt4r/formats/db/mod_quick_events.h"
@@ -151,10 +152,36 @@ void cursor_copies(const db::ModEventList::Home& home, float clock, SDL_FColor i
     copy(sw, sh, item, true);
 }
 
+// An item's arrival on a page just come up (arrival()): each item drawn kArriveStep after the one before it, from
+// kArriveFirst, streaking in over kArriveTime: 0 not there yet, 1 in place (and from then on).
+constexpr float kArriveFirst = 0.05f, kArriveStep = 0.07f, kArriveTime = 0.16f;
+inline float arrive() {
+    Arrival& a = arrival();
+    if (a.age >= kArrived) return 1;
+    const float p = (a.age - kArriveFirst - kArriveStep * float(a.drawn++)) / kArriveTime;
+    return std::clamp(p, 0.0f, 1.0f);
+}
+// An arriving item's streak: `copy(stretch, colour)` draws it stretched to the right from its left by `stretch` in
+// `colour`; first a pale smear of it shrinking into place, then the item brightening in under it.
+template <class Copy>
+void arriving(float p, SDL_FColor item, const Copy& copy) {
+    if (p <= 0) return;
+    const float e = 1 - (1 - p) * (1 - p), k = 1 - e;
+    copy(1 + 5 * k, SDL_FColor{0.95f, 0.62f, 0.3f, item.a * k * 0.7f});
+    copy(1 + 2.5f * k, SDL_FColor{1.0f, 0.92f, 0.75f, item.a * k});
+    copy(1, SDL_FColor{item.r, item.g, item.b, item.a * e});
+}
+
 // A picture (an icon) in a w x h box from (x, y) on the screen, as an item: under the cursor drawn as its copies.
 inline void draw_picture_item(SDL_Renderer* r, SDL_Texture* t, const db::ModEventList::Home& home, float x, float y, float w, float h, float px,
                               SDL_FColor color, bool under, float clock) {
     if (!t) return;
+    if (const float p = arrive(); p < 1)
+        return arriving(p, color, [&](float k, SDL_FColor c) {
+            SDL_SetTextureColorModFloat(t, c.r, c.g, c.b), SDL_SetTextureAlphaModFloat(t, c.a);
+            const SDL_FRect d{x, y, w * k, h};
+            SDL_RenderTexture(r, t, nullptr, &d);
+        });
     const auto copy = [&](float dw, float dh, SDL_FColor c, bool shadow) {
         const SDL_FRect d{x - dw * px / 2, y - dh * px / 2, w + dw * px, h + dh * px};
         if (d.w <= 0 || d.h <= 0) return;
@@ -196,6 +223,8 @@ inline void draw_item(SDL_Renderer* r, const PictureFont& font, const db::ModEve
             font.draw(r, label, left + home.shadow_x * px, top + home.shadow_y * px, px, {0, 0, 0, home.shadow_a * level}, kx, ky);
         font.draw(r, label, left, top, px, c, kx, ky);
     };
+    if (const float p = arrive(); p < 1)
+        return arriving(p, item, [&](float k, SDL_FColor c) { font.draw(r, label, x, y, px, c, small * narrow * k, small); });
     if (!under) return copy(0, 0, item, true);
     cursor_copies(home, clock, item, level, copy);
 }

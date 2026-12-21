@@ -57,6 +57,7 @@
 #include "app/text_keyboard.h"
 
 #include <algorithm>
+#include <functional>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -241,17 +242,25 @@ public:
         script_from_env();
     }
 
-    void update(App& app, double) override {
+    void update(App& app, double dt) override {
         // A front page's list: its music, again after a race.
         if (!music_.empty() && !app.audio().music_playing() && !app.audio().play_music_file(music_, true, audio::stream_request(115.0f / 128.0f)))
             LOG_WARN("Quick race: the music %s did not play", music_.c_str()), music_.clear();
         if (typing_) return edit(app);
         // An event's race (or practice) asked for by its page: started at once, the screen left when it is over (a series
         // kept for its standings).
+        // (a race asked for: a black page as the game's loading, kLoading seconds, then the race)
+        if (loading_) {
+            loading_t_ += float(dt);
+            if (loading_t_ < kLoading) return;
+            std::function<void()> go = std::move(loading_);
+            loading_ = nullptr;
+            return go();
+        }
         if (direct_go_ != ModListGo::Page) {
             if (!went_) {
                 went_ = true, practice_ = direct_go_ == ModListGo::Practice;
-                start(app);
+                loading_t_ = 0, loading_ = [this, &app] { start(app); };
                 return;
             }
             if (error_.empty() && series_ && std::exchange(series_->pages, false)) return show_series_pages(app);
@@ -1572,7 +1581,7 @@ private:
             app.pop();
             return app.push(make_mod_series_screen(app, list, music_, std::move(v), {}, {}));
         }
-        app.push(make_mod_series_screen(app, list, music_, std::move(v), [this] { run_series_race(app_); }, [this] {
+        app.push(make_mod_series_screen(app, list, music_, std::move(v), [this] { loading_t_ = 0, loading_ = [this] { run_series_race(app_); }; }, [this] {
             series_.reset();
             app_.pop();
         }));
@@ -1885,6 +1894,10 @@ private:
     int aids_ = 0;          // a mod event's or car challenge's driving aids: 0 none, 1 the TCS, 2 the TCS and ASM ([quickrace] aids)
     bool mod_aids_ = false; // start_grid for a mod event (its aids_)
     ModListGo direct_go_ = ModListGo::Page; // an event's page asked for its race (or practice) at once
+    // A race waiting on the black page as the game's loading would (direct_go_'s, a championship's next round).
+    static constexpr float kLoading = 1.5f;
+    std::function<void()> loading_;
+    float loading_t_ = 0;
     bool joker_ = false; // a joker played on that race (its Kudos doubled, spent with its result)
     int head_start_s_ = 0; // that race's head start (one opponent; seconds, below 0 the player's)
     bool went_ = false, practice_ = false; // (that race started; a practice: its first race alone, not counted)

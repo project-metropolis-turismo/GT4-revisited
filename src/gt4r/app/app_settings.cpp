@@ -1,6 +1,7 @@
 // App's settings: what the Settings page changes, applied to the window, the 3D device, the sound, the discs and the mods.
 
 #include "gt4r/app/app.h"
+#include "gt4r/app/mod_menu_arrival.h"
 #include "gt4r/app/game_area.h"
 #include "gt4r/race/scenery_lists.h"
 #include "gt4r/app/picture_shape.h"
@@ -339,14 +340,28 @@ void App::keep_wipe_picture() {
     if (wipe_from_) SDL_SetTextureBlendMode(wipe_from_, SDL_BLENDMODE_BLEND);
 }
 
-// The sideways wipe (start_wipe): right of an edge that crosses the window from its left in kWipeSeconds the page before
-// (wipe_from_, kept as the change was asked for), else black, over a soft band left of the edge (a seventh of a 4:3
-// picture's width) going from the new page to it. (The game's own: the edge crossing its 4:3 picture in about a third of
-// a second, its band about 90 of its 640 pixels.)
+// A mod's page change (start_wipe), as measured from the game's: the page before wiped out to black by an edge crossing the
+// window from its left in kOut (black left of it, over a soft band a seventh of a 4:3 picture wide), black for kBlack,
+// then the new page wiped in from the left in kIn (black right of the edge). A change to a race's loading: the wipe out
+// alone; a race coming up: the wipe in alone.
+namespace {
+constexpr float kOut = 0.27f, kBlack = 0.5f, kIn = 0.2f;
+}
+
+void App::start_wipe(bool page_change) {
+    wipe_on_ = true, wipe_black_ = page_change && wipe_from_;
+    page_age_ = wipe_black_ ? -(kOut + kBlack) : page_change && wipe_from_ ? -kOut : 0;
+    if (!page_change && wipe_from_) SDL_DestroyTexture(wipe_from_), wipe_from_ = nullptr;
+}
+
 void App::draw_wipe() {
-    constexpr float kWipeSeconds = 0.33f;
-    if (!wipe_on_) return;
-    wipe_t_ += float(double(frame_time_ns()) / 1e9);
+    if (!wipe_on_) {
+        if (page_age_ < mod_menu::kArrived) page_age_ += float(double(frame_time_ns()) / 1e9);
+        return;
+    }
+    // (the first frame after the change: from its start)
+    const float t = page_age_;
+    page_age_ += float(double(frame_time_ns()) / 1e9);
     int lw = 0, lh = 0;
     SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
     SDL_GetRenderLogicalPresentation(renderer_, &lw, &lh, &mode);
@@ -354,16 +369,15 @@ void App::draw_wipe() {
     int pw = 0, ph = 0;
     SDL_GetCurrentRenderOutputSize(renderer_, &pw, &ph);
     const float band = float(ph) * 4 / 3 / 7, w = float(pw);
-    const float edge = -band + (w + 2 * band) * std::clamp(wipe_t_ / kWipeSeconds, 0.0f, 1.0f);
     float tw = 0, th = 0;
     SDL_Texture* from = wipe_from_ && SDL_GetTextureSize(wipe_from_, &tw, &th) && tw == w && th == float(ph) ? wipe_from_ : nullptr;
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-    // A strip from x0 to x1 of the page before (or black), at opacity a.
-    const auto strip = [&](float x0, float x1, float a) {
+    // A strip from x0 to x1 of the page before (`page`) or black, at opacity a.
+    const auto strip = [&](float x0, float x1, float a, bool page) {
         x0 = std::max(0.0f, x0), x1 = std::min(w, x1);
         if (x1 <= x0) return;
         const SDL_FRect r{x0, 0, x1 - x0, float(ph)};
-        if (from) {
+        if (page && from) {
             SDL_SetTextureAlphaModFloat(from, a);
             SDL_RenderTexture(renderer_, from, &r, &r);
         } else {
@@ -371,19 +385,33 @@ void App::draw_wipe() {
             SDL_RenderFillRect(renderer_, &r);
         }
     };
-    if (edge < w) {
-        strip(edge, w, 1);
-        constexpr int kStrips = 24;
+    constexpr int kStrips = 24;
+    const float out_end = wipe_black_ ? -kBlack : 0;
+    if (t < out_end) {
+        // The wipe out (then black): black, the page before right of the edge, fading into the black over the band.
+        strip(0, w, 1, false);
+        const float edge = -band + (w + 2 * band) * std::clamp((t - (out_end - kOut)) / kOut, 0.0f, 1.0f);
+        strip(edge, w, 1, true);
         for (int i = 0; i < kStrips; ++i) {
             const float x = edge - band + band * float(i) / kStrips;
-            strip(x, x + band / kStrips + 0.5f, float(i + 1) / (kStrips + 1));
+            strip(x, x + band / kStrips + 0.5f, float(i + 1) / (kStrips + 1), true);
+        }
+    } else if (t < 0) {
+        strip(0, w, 1, false); // (the black)
+    } else {
+        // The wipe in: black right of the edge, fading from the new page over the band left of it.
+        const float edge = -band + (w + 2 * band) * std::clamp(t / kIn, 0.0f, 1.0f);
+        strip(edge, w, 1, false);
+        for (int i = 0; i < kStrips; ++i) {
+            const float x = edge - band + band * float(i) / kStrips;
+            strip(x, x + band / kStrips + 0.5f, float(i + 1) / (kStrips + 1), false);
+        }
+        if (t >= kIn) {
+            wipe_on_ = false;
+            if (wipe_from_) SDL_DestroyTexture(wipe_from_), wipe_from_ = nullptr;
         }
     }
     SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
-    if (wipe_t_ >= kWipeSeconds) {
-        wipe_on_ = false;
-        if (wipe_from_) SDL_DestroyTexture(wipe_from_), wipe_from_ = nullptr;
-    }
 }
 
 // The input display ([video] show_inputs): player 1's pad as the race and the menus read it (its buttons lit by how hard
