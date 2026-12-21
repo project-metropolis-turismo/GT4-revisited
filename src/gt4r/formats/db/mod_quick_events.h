@@ -285,6 +285,8 @@ struct ModEvent {
     int cars = 0, max_cars = 0, target_cars = 0;
     // A race to win against several cars (one race): the player's target place (the setup page's, from 1; 0: the first).
     int target_place = 0;
+    // A series of the points goal: the player's target points (the setup page's, from `points` to the most; 0: `points`).
+    int target_points = 0;
     float traffic_kmh = 0, traffic_corner = 0.85f; // the opponents as traffic (0: racing)
     std::vector<ModEventCar> opponents;
     int place = -1; // the player's start place: 0 the pole, -1 the back
@@ -474,6 +476,9 @@ struct ModEventList {
     struct IntroPage {
         std::string title = "Introduction", start = "START RACE", laps = "Laps -", weather = "Weather -", weather_value = "Clear";
         std::string unlimited = "Unlimited"; // (the laps of an overtaking goal: without end)
+        // A series of races (a championship): its round in place of the title (round_of: "%d" the round, then the rounds;
+        // the last one final_round), start_round in place of `start`.
+        std::string round_of = "Round %d of %d", final_round = "Final Round", start_round = "START ROUND";
         int logo_x = 32, logo_y = 60, title_x = 66, title_y = 86, area_x = 33, area_y = 296, area_step = 23;
         int laps_x = 98, laps_y = 348, weather_x = 98, weather_y = 374, start_x = 318, start_y = 368;
     };
@@ -495,6 +500,9 @@ struct ModEventList {
         // CPF box at opp_cpf_scale, the boxes' left from opp_cpf_x (opp_step_x further right a row), the rows opp_step_y
         // apart from opp_y (opp_lift higher for each row past three).
         std::string target_place = "Target Position", place_suffixes = "st, nd, rd, th";
+        // A series of the points goal: the target points (from the event's to 10 a race, one a step) under target_points,
+        // their unit points_unit.
+        std::string target_points = "Target Points", points_unit = "Points";
         float place_suffix_y = 356, opp_cpf_x = 487, opp_step_x = 16, opp_y = 178, opp_step_y = 31, opp_lift = 10.5f, opp_badge_height = 21;
         float opp_gap = 7.5f, opp_cpf_scale = 0.5f;
         std::string watch, vs, cpf_box, less, more, digits, joker_picture;
@@ -558,7 +566,19 @@ struct ModEventList {
         std::string race_title = "Results", pos = "Pos", race_time = "Race Time", place_line = "Target Position - ", place_suffixes = "st, nd, rd, th";
         int race_label_y = 196, race_box_y = 214, race_box_height = 29, pos_box_x = 136, pos_box_width = 62, pos_x = 186, pos_label_x = 141;
         int race_car_box_x = 200, race_car_box_width = 203, race_car_x = 207, race_time_x = 467;
-        float race_row_step = 32.7f, race_line = 2.8f;
+        float race_row_step = 32.1f, race_line = 2.8f;
+        // A series' rounds (a championship): each round's table under round_result (final_result for the last; "%d" the
+        // round), the race table round_dx further left with the points (pts) in a box at pts_box_x, pts_box_width wide
+        // (centred on pts_x); then the standings under after_round ("%d" the round, then the rounds; final_standings at the
+        // end): each car's points a round (rounds_label over them, rounds_label_dy from the labels; "-" a round not run) and the total, the table
+        // standings_dx left of the race table's, the rounds' boxes round_box_width wide round_box_step apart (the last at
+        // round_box_x), the total's at total_box_x, total_box_width wide; the target points after points_line, the
+        // verdict at the end.
+        std::string round_result = "Round %d Result", final_result = "Final Round Result", after_round = "after Round %d of %d",
+                    final_standings = "Final Standings", rounds_label = "Rounds", total = "Total", pts = "Pts", points_line = "Target Points - ";
+        float round_dx = -28.5f, pts_box_x = 490.6f, pts_box_width = 54.4f, pts_x = 523, standings_dx = -4.5f, rounds_label_dy = -16.4f;
+        float round_box_x = 433.5f, round_box_width = 32.6f, round_box_step = 35, total_box_x = 465.4f, total_box_width = 54.6f;
+        float round_value_scale = 0.75f;
         float label_scale = 0.61f, value_scale = 0.9f, target_scale = 0.8f, verdict_scale = 0.7f, box_alpha = 0.6f;
     };
     std::optional<OutcomePage> outcome_page;
@@ -637,6 +657,7 @@ struct KudosRace {
     int place = 0, opponents = 0, margin_tenths = 0, points = 0;
     int overtakes = 0, target_cars = 0; // an overtaking goal's: the cars overtaken, the player's target
     int target_place = 1; // a race to win: the player's target place (from 1)
+    int target_points = 0; // a series of the points goal: the player's target points (0: the event's)
     int head_start_s = 0; // the opponent's head start (seconds, the setup page's; below 0 the player's): added to the margin
     float opponents_cpf = 1;
 };

@@ -323,6 +323,9 @@ TEST(mod_events_series) {
     CHECK(db::series_state(e[0], {14, 20}, 1, 6) == S::Won);   // (the points reached)
     CHECK(db::series_state(e[0], {3, 20}, 1, 6) == S::Lost);   // (13 at best)
     CHECK(db::series_state(e[0], {4, 20}, 1, 6) == S::Open);
+    db::ModEvent t = e[0]; // (the player's target points, not the event's)
+    t.target_points = 20;
+    CHECK(db::series_state(t, {14, 20}, 1, 6) == S::Open && db::series_state(t, {20, 0}, 1, 6) == S::Won);
     // The most points, one on one over three races: two wins decide it.
     CHECK(db::series_state(e[2], {20, 12}, 1, 2) == S::Won);
     CHECK(db::series_state(e[2], {16, 16}, 1, 2) == S::Open);
@@ -455,6 +458,10 @@ TEST(mod_events_kudos_races) {
     e.more.push_back({"msr_b", 3});
     r.opponents = 5, r.points = 16;
     CHECK(std::fabs(db::event_kudos_parts(k, e, r).skill - 19.1f) < 0.01f);
+    // The target 16 points, not 12: its part scores 0.2 too (twice the first figure).
+    r.target_points = 16;
+    CHECK(std::fabs(db::event_kudos_parts(k, e, r).skill - 38.4f) < 0.2f);
+    r.target_points = 0;
     // Lost: the lost figure.
     r.won = false;
     CHECK(db::event_kudos(k, e, r) == -25.0f);

@@ -283,19 +283,57 @@ std::string goal_words(const db::ModEventList::EventPage& p, const db::ModEvent&
 
 // The page before an event's race ([intro_page]): the kind's logo and the title under it, where the event is raced, its laps
 // and the weather, the course's shape, and the start item; once the race is over, the event's page again.
+// A list's words with figures: each "%d" in turn the next of `v` (any other '%' kept as it is).
+static std::string with_figures(const std::string& f, std::initializer_list<int> v) {
+    std::string out;
+    auto it = v.begin();
+    for (size_t i = 0; i < f.size(); ++i)
+        if (f[i] == '%' && i + 1 < f.size() && f[i + 1] == 'd') out += it != v.end() ? std::to_string(*it++) : std::string(), ++i;
+        else out += f[i];
+    return out;
+}
+
 class ModIntroScreen : public ModChapterBase {
 public:
     // `goal_ms` (above 0): the player's target time (the setup page's), the race's goal.
     // `joker`: one played on its race (the setup page's).
+    // A championship's round past the first (`round`, from 2): its course's, its start calling `go`, its back `leave`.
     ModIntroScreen(App& app, std::string list, std::string music, size_t chapter, size_t event, long long goal_ms = 0, bool joker = false,
-                   int head_start_s = 0)
+                   int head_start_s = 0, int round = 0, std::function<void()> go = {}, std::function<void()> leave = {})
         : ModChapterBase(app, std::move(list), std::move(music)), chapter_(chapter), event_(event), goal_ms_(goal_ms), joker_(joker),
-          head_start_s_(head_start_s) {
+          head_start_s_(head_start_s), round_(round), go_(std::move(go)), leave_(std::move(leave)) {
         if (data_.intro_page) page_ = *data_.intro_page;
+        // (the round shown: the event's race of that round, the area from an event of its course)
+        if (const db::ModEvent* e = this->event(); e && championship(*e)) {
+            shown_ = *e;
+            if (round_ < 1) round_ = 1;
+            if (round_ > 1 && size_t(round_ - 2) < e->more.size()) {
+                const db::ModEventRace& rc = e->more[size_t(round_ - 2)];
+                shown_->course = rc.course, shown_->laps = rc.laps, shown_->area.clear(), shown_->where.clear();
+                for (const db::ModEventChapter& c : data_.chapters)
+                    for (const db::ModEvent& o : c.events)
+                        if (o.course == rc.course && !o.area.empty() && shown_->area.empty()) shown_->area = o.area;
+                if (shown_->area.empty()) shown_->area = rc.course;
+            }
+        }
     }
+
+    static bool championship(const db::ModEvent& e) { return db::is_series(e) && e.goal == db::ModEvent::Goal::Points; }
 
     void update(App& app, double dt) override {
         step(app, dt);
+        if (go_) { // (a championship's next round)
+            if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
+                beep("ok");
+                app.pop();
+                return go_();
+            }
+            if (app.menu().pressed(PadButton::Triangle)) {
+                app.pop();
+                if (leave_) leave_();
+            }
+            return;
+        }
         const db::ModEvent* e = event();
         if (!e || went_ || app.menu().pressed(PadButton::Triangle)) return app.pop(); // (back from the race: the event's page)
         if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
@@ -306,10 +344,14 @@ public:
     }
 
     void render(App&, Ui& ui) override {
-        const db::ModEvent* e = event();
+        const db::ModEvent* e = shown_ ? &*shown_ : event();
         float px = 1, x0 = 0, level = 0;
         backdrop(ui, px, x0, level, e ? e->backdrop : std::string(), data_.event_page ? data_.event_page->backdrop_dim : 0.0f);
         if (!e) return;
+        // (a championship: its round's words, "START ROUND")
+        std::string title = page_.title;
+        if (shown_)
+            title = round_ >= db::series_races(*e) && round_ > 1 ? page_.final_round : with_figures(page_.round_of, {round_, db::series_races(*e)});
         SDL_Renderer* r = app_.renderer();
         const auto X = [&](int v) { return x0 + float(v) * px; };
         const auto Y = [&](int v) { return float(v) * px; };
@@ -336,7 +378,7 @@ public:
                 line(head, X(x), Y(y), white);
                 line(value, X(x) + help_font_.width(head, px), Y(y), gold);
             };
-            line(page_.title, X(page_.title_x), Y(page_.title_y), {0.9f, 0.9f, 0.9f, level});
+            line(title, X(page_.title_x), Y(page_.title_y), {0.9f, 0.9f, 0.9f, level});
             int y = page_.area_y;
             for (std::string_view l : gt3r::split(e->area.empty() ? (e->where.empty() ? e->name : e->where) : e->area, '|')) {
                 line(std::string(gt3r::trim(l)), X(page_.area_x), Y(y), white);
@@ -345,7 +387,7 @@ public:
             pair(page_.laps, e->goal == db::ModEvent::Goal::Overtake ? page_.unlimited : std::to_string(e->laps), page_.laps_x, page_.laps_y);
             pair(page_.weather, page_.weather_value, page_.weather_x, page_.weather_y);
         }
-        mod_menu::draw_item(r, items_font_, home_, page_.start, X(page_.start_x), Y(page_.start_y), px, level, true, clock_);
+        mod_menu::draw_item(r, items_font_, home_, shown_ ? page_.start_round : page_.start, X(page_.start_x), Y(page_.start_y), px, level, true, clock_);
     }
 
 private:
@@ -360,6 +402,9 @@ private:
     bool joker_ = false;
     int head_start_s_ = 0; // (a one-on-one's: the setup page's)
     bool went_ = false; // (the race started: back on this page, it is over)
+    int round_ = 0;
+    std::function<void()> go_, leave_;
+    std::optional<db::ModEvent> shown_; // (a championship's: its round's race)
 };
 
 // An event's page before its introduction ([setup_page]). A time goal's: its car (badge, CPF) against the watch of the
@@ -393,6 +438,11 @@ public:
             preview_.prepare(e->opponents[0].label, e->opponents[0].paint);
         }
         if (mode_ == Mode::Joker) cursor_ = 3;
+        if (mode_ == Mode::Points) { // (a championship's target points, kept: the event's at first)
+            want_points_ = e->points;
+            if (const std::optional<std::string> v = app.config().get(kEventsSection, list_ + "#points:" + e->id)) want_points_ = std::atoi(v->c_str());
+            want_points_ = std::clamp(want_points_, e->points, most_points(*e));
+        }
         if (mode_ == Mode::Place) { // (a race's target place, kept: the last but one at first)
             const int most = int(e->opponents.size());
             want_place_ = most;
@@ -435,7 +485,10 @@ public:
             return held_ > 0.33f && int((held_ - 0.33f) * 20) != int(std::max(0.0f, before - 0.33f) * 20);
         };
         if (cursor_ < 2) {
-            if (stepped() && mode_ == Mode::Place) { // (the target place: one a step; a better one on the left)
+            if (stepped() && mode_ == Mode::Points) { // (the target points: one a step)
+                if (cursor_ == 0 && want_points_ > e->points) --want_points_, less_lit_ = 0.15f, beep("cursor");
+                else if (cursor_ == 1 && want_points_ < most_points(*e)) ++want_points_, more_lit_ = 0.15f, beep("cursor");
+            } else if (stepped() && mode_ == Mode::Place) { // (the target place: one a step; a better one on the left)
                 if (cursor_ == 0 && want_place_ > 1) --want_place_, less_lit_ = 0.15f, beep("cursor");
                 else if (cursor_ == 1 && want_place_ < int(e->opponents.size())) ++want_place_, more_lit_ = 0.15f, beep("cursor");
             } else if (stepped() && mode_ == Mode::Cars) { // (the target cars: one a step)
@@ -461,9 +514,10 @@ public:
             if (mode_ == Mode::HeadStart) app.config().set(kEventsSection, list_ + "#head_start:" + e->id, std::to_string(head_));
             if (mode_ == Mode::Cars) app.config().set(kEventsSection, list_ + "#cars:" + e->id, std::to_string(want_cars_));
             if (mode_ == Mode::Place) app.config().set(kEventsSection, list_ + "#place:" + e->id, std::to_string(want_place_));
+            if (mode_ == Mode::Points) app.config().set(kEventsSection, list_ + "#points:" + e->id, std::to_string(want_points_));
             app.save_config();
             went_ = true;
-            const long long goal = mode_ == Mode::Time ? target_ : mode_ == Mode::Cars ? want_cars_ : mode_ == Mode::Place ? want_place_ : 0;
+            const long long goal = mode_ == Mode::Time ? target_ : mode_ == Mode::Cars ? want_cars_ : mode_ == Mode::Place ? want_place_ : mode_ == Mode::Points ? want_points_ : 0;
             const int head = mode_ == Mode::HeadStart ? head_ : 0;
             if (practice) app.push(make_mod_list_screen(app, list_, music_, false, e->id, ModListGo::Practice));
             else if (data_.intro_page) app.push(std::make_unique<ModIntroScreen>(app, list_, music_, chapter_, event_, goal, joker_, head));
@@ -555,7 +609,7 @@ public:
         }
         // A race against several cars: the opponents (badge and CPF, row by row), the target place (its figure in gold, its
         // suffix after it).
-        if (mode_ == Mode::Place) {
+        if (mode_ == Mode::Place || mode_ == Mode::Points) {
             const size_t n = e->opponents.size();
             SDL_Texture* box = picture(page_.cpf_box);
             for (size_t i = 0; i < n; ++i) {
@@ -588,6 +642,8 @@ public:
                     help_font_.draw(r, name, X(0) + (bx - page_.opp_gap) * px - help_font_.width(name, px), row * px, px, white);
                 }
             }
+        }
+        if (mode_ == Mode::Place) {
             centred(page_.target_place, X(page_.centre_x), Y(page_.target_y), {page_.target_r, page_.target_g, page_.target_b, level});
             std::vector<std::string> sfx;
             for (std::string_view t : gt3r::split(page_.place_suffixes, ',')) sfx.emplace_back(gt3r::trim(t));
@@ -600,14 +656,16 @@ public:
             else centred(t, X(page_.centre_x), Y(page_.digits_y), {0.95f, 0.8f, 0.1f, level});
             if (unit_font_.ok()) unit_font_.draw(r, suffix, x + w0 + 2 * px, page_.place_suffix_y * px, px, white);
         }
-        // An overtaking goal: the target cars (its figure in gold), their unit.
-        if (mode_ == Mode::Cars) {
-            centred(page_.target_cars, X(page_.centre_x), Y(page_.target_y), {page_.target_r, page_.target_g, page_.target_b, level});
-            const std::string t = std::to_string(want_cars_);
+        // An overtaking goal: the target cars (its figure in gold), their unit; a championship's target points the same way.
+        if (mode_ == Mode::Cars || mode_ == Mode::Points) {
+            const bool points = mode_ == Mode::Points;
+            centred(points ? page_.target_points : page_.target_cars, X(page_.centre_x), Y(page_.target_y), {page_.target_r, page_.target_g, page_.target_b, level});
+            const std::string t = std::to_string(points ? want_points_ : want_cars_);
             if (digits_.ok()) digits_.draw(r, t, X(page_.centre_x) - digits_.width(t, px) / 2, Y(page_.digits_y), px, {0.95f, 0.8f, 0.1f, level});
             else centred(t, X(page_.centre_x), Y(page_.digits_y), {0.95f, 0.8f, 0.1f, level});
-            if (unit_font_.ok()) unit_font_.draw(r, page_.cars_unit, X(page_.centre_x) - unit_font_.width(page_.cars_unit, px) / 2, Y(page_.unit_y), px, white);
-            else centred(page_.cars_unit, X(page_.centre_x), Y(page_.unit_y), white);
+            const std::string& unit = points ? page_.points_unit : page_.cars_unit;
+            if (unit_font_.ok()) unit_font_.draw(r, unit, X(page_.centre_x) - unit_font_.width(unit, px) / 2, Y(page_.unit_y), px, white);
+            else centred(unit, X(page_.centre_x), Y(page_.unit_y), white);
         }
         // The watch, the time allowed and the par in it.
         if (SDL_Texture* w = mode_ == Mode::Time ? picture(page_.watch) : nullptr) {
@@ -658,12 +716,14 @@ private:
 public:
     // What an event's setup page sets: a target time (a time goal), a one-on-one's head start (one opponent, one race, to
     // win), or nothing but the joker (another race against cars, with jokers in the list); None: no setup page.
-    enum class Mode { None, Time, HeadStart, Joker, Cars, Place };
+    enum class Mode { None, Time, HeadStart, Joker, Cars, Place, Points };
+    static int most_points(const db::ModEvent& e) { return std::max(e.points, db::series_races(e) * db::series_points(0)); }
     static Mode setup_mode(const db::ModEvent& e, bool jokers = true) {
         if (e.goal == db::ModEvent::Goal::Overtake) return Mode::Cars;
         if (e.goal == db::ModEvent::Goal::Lap || e.goal == db::ModEvent::Goal::Average || e.goal == db::ModEvent::Goal::Time) return Mode::Time;
         if (e.goal == db::ModEvent::Goal::Win && e.opponents.size() == 1 && e.more.empty()) return Mode::HeadStart;
         if (e.goal == db::ModEvent::Goal::Win && e.opponents.size() > 1 && e.more.empty()) return Mode::Place;
+        if (e.goal == db::ModEvent::Goal::Points && e.points > 0) return Mode::Points;
         return jokers ? Mode::Joker : Mode::None;
     }
 
@@ -684,6 +744,7 @@ private:
     int head_ = 0; // the opponent's head start (seconds; below 0 the player's)
     int want_cars_ = 0; // an overtaking goal's target cars
     int want_place_ = 1; // a race's target place (from 1)
+    int want_points_ = 0; // a championship's target points
 };
 
 class ModEventScreen : public ModChapterBase {
@@ -1283,12 +1344,15 @@ public:
 
 private:
     // A time as m:ss.mmm (under a minute: s.mmm).
+public:
     static std::string clock_text(long long ms) {
         char b[32];
         if (ms >= 60000) std::snprintf(b, sizeof b, "%lld:%02lld.%03lld", ms / 60000, ms / 1000 % 60, ms % 1000);
         else std::snprintf(b, sizeof b, "%lld.%03lld", ms / 1000, ms % 1000);
         return b;
     }
+
+private:
 
     db::ModEventList::OutcomePage page_;
     db::ModEventList::SetupPage setup_;
@@ -1316,6 +1380,173 @@ private:
     }
     bool went_ = false;
 };
+
+// A championship's pages after a round (ModSeriesView): the round's result (its cars, times and points), then the
+// standings (each car's points a round and the total; the target points, and at the end the verdict). Cross or Start goes
+// on: to the next round's introduction, or to the Kudos page once the series is over.
+class ModSeriesScreen : public ModChapterBase {
+public:
+    ModSeriesScreen(App& app, std::string list, std::string music, ModSeriesView view, std::function<void()> go, std::function<void()> leave)
+        : ModChapterBase(app, std::move(list), std::move(music)), view_(std::move(view)), go_(std::move(go)), leave_(std::move(leave)) {
+        if (data_.outcome_page) page_ = *data_.outcome_page;
+        if (data_.setup_page) setup_ = *data_.setup_page;
+        for (size_t c = 0; c < data_.chapters.size(); ++c)
+            for (size_t i = 0; i < data_.chapters[c].events.size(); ++i)
+                if (data_.chapters[c].events[i].id == view_.event_id) event_ = &data_.chapters[c].events[i], chapter_ = c, index_ = i;
+    }
+
+    void update(App& app, double dt) override {
+        step(app, dt);
+        if (!(app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start))) return;
+        beep("ok");
+        if (++stage_ < 2) return;
+        app.pop();
+        if (view_.over) return app.push(make_mod_results_screen(app, list_, music_, view_.event_id));
+        if (data_.intro_page && event_)
+            return app.push(std::make_unique<ModIntroScreen>(app, list_, music_, chapter_, index_, 0, false, 0, view_.round + 1, go_, leave_));
+        if (go_) go_();
+    }
+
+    void render(App&, Ui& ui) override {
+        float px = 1, x0 = 0, level = 0;
+        backdrop(ui, px, x0, level);
+        if (!event_ || view_.order.empty()) return;
+        SDL_Renderer* r = app_.renderer();
+        const auto X = [&](float v) { return x0 + v * px; };
+        const SDL_FColor gold{0.75f, 0.565f, 0, level}, grey{0.69f, 0.69f, 0.69f, level}, figure{0.88f, 0.75f, 0.06f, level};
+        const auto text = [&](const std::string& t, float x, float y, float k, SDL_FColor c, int align) { // (align: -1 left, 0 centred, 1 right)
+            if (!help_font_.ok()) return;
+            const float w = help_font_.width(t, px * k);
+            help_font_.draw(r, t, align < 0 ? x : align == 0 ? x - w / 2 : x - w, y, px * k, c);
+        };
+        // The kind's logo and the page's title.
+        if (const db::ModEventList::Kind* k = kind_of(*event_))
+            if (SDL_Texture* logo = picture(k->logo)) {
+                float w = 0, h = 0;
+                SDL_GetTextureSize(logo, &w, &h);
+                SDL_SetTextureColorModFloat(logo, 1, 1, 1), SDL_SetTextureAlphaModFloat(logo, level);
+                const SDL_FRect d{X(float(setup_.logo_x)), float(setup_.logo_y) * px, w * px, h * px};
+                SDL_RenderTexture(r, logo, nullptr, &d);
+            }
+        const bool last = view_.round >= view_.rounds;
+        const std::string title = stage_ == 0 ? with_figures(last ? page_.final_result : page_.round_result, {view_.round})
+                                  : last || view_.over ? page_.final_standings
+                                                       : with_figures(page_.after_round, {view_.round, view_.rounds});
+        text(title, X(float(setup_.title_x)), float(setup_.title_y) * px, 1, {0.9f, 0.9f, 0.9f, level}, -1);
+
+        // The table: a row a car, centred where two rows are (half a row higher for each row more).
+        const size_t n = stage_ == 0 ? view_.order.size() : view_.standing.size();
+        const float step = page_.race_row_step, h = float(page_.race_box_height);
+        const float lift = (float(n) - 2) * step / 2, label_y = (float(page_.race_label_y) - lift) * px;
+        const float dx = stage_ == 0 ? page_.round_dx : page_.standings_dx, k = page_.label_scale, vs = page_.value_scale;
+        const Color box{26, 28, 30, u8(255 * page_.box_alpha * level)}, rule{50, 50, 50, u8(255 * level)};
+        const int rounds = std::max(1, view_.rounds);
+        const auto round_x = [&](int i) { return page_.round_box_x - float(rounds - 1 - i) * page_.round_box_step; };
+        // The columns' boxes: the place's, the car's, then the time's and the points' (a round) or the rounds' and the total.
+        std::vector<std::pair<float, float>> boxes{{float(page_.pos_box_x) + dx, float(page_.pos_box_width)}};
+        if (stage_ == 0) {
+            boxes.push_back({float(page_.race_car_box_x) + dx, float(page_.race_car_box_width)});
+            boxes.push_back({float(page_.time_box_x) + dx, float(page_.time_box_width)});
+            boxes.push_back({page_.pts_box_x, page_.pts_box_width});
+        } else {
+            const float car_x = float(page_.race_car_box_x) + dx;
+            boxes.push_back({car_x, round_x(0) - 2 - car_x});
+            for (int i = 0; i < rounds; ++i) boxes.push_back({round_x(i), page_.round_box_width});
+            boxes.push_back({page_.total_box_x, page_.total_box_width});
+        }
+        // The labels.
+        text(page_.pos, X(float(page_.pos_label_x) + dx), label_y, k, gold, -1);
+        text(page_.car, X(float(page_.race_car_x) + dx), label_y, k, gold, -1);
+        if (stage_ == 0) {
+            text(page_.race_time, X(float(page_.race_time_x) + dx), label_y, k, gold, 0);
+            text(page_.pts, X(page_.pts_x), label_y, k, gold, 0);
+        } else {
+            text(page_.rounds_label, X((round_x(0) + round_x(rounds - 1) + page_.round_box_width) / 2), label_y + page_.rounds_label_dy * px, k, gold, 0);
+            for (int i = 0; i < rounds; ++i) text(std::to_string(i + 1), X(round_x(i) + page_.round_box_width / 2), label_y, k, gold, 0);
+            text(page_.total, X(page_.total_box_x + page_.total_box_width / 2), label_y, k, gold, 0);
+        }
+        const long long winner = view_.order[0].ms;
+        for (size_t i = 0; i < n; ++i) {
+            const float y = float(page_.race_box_y) - lift + step * float(i);
+            for (const auto& [bx, bw] : boxes) ui.fill(X(bx), y * px, bw * px, h * px, box);
+            if (i + 1 < n && page_.race_line > 0) {
+                const float left = boxes.front().first, right = boxes.back().first + boxes.back().second;
+                ui.fill(X(left), (y + h) * px, (right - left) * px, page_.race_line * px, rule);
+            }
+            const float vy = (y + float(page_.value_y - page_.box_y)) * px;
+            text(place_text(static_cast<long long>(i + 1)), X(float(page_.pos_x) + dx), vy, vs, grey, 1);
+            const int entry = stage_ == 0 ? view_.order[i].entry : view_.standing[i];
+            const std::string car = entry >= 0 && size_t(entry) < view_.cars.size() ? view_.cars[size_t(entry)] : std::string();
+            if (SDL_Texture* b = badge(car)) {
+                float bw = 0, bh = 0;
+                SDL_GetTextureSize(b, &bw, &bh);
+                const float hh = float(page_.badge_height) * px, ww = bh > 0 ? bw * hh / bh : 0;
+                SDL_SetTextureColorModFloat(b, 1, 1, 1), SDL_SetTextureAlphaModFloat(b, level);
+                const SDL_FRect d{X(float(page_.race_car_x) + dx), (y + float(page_.badge_y - page_.box_y)) * px, ww, hh};
+                SDL_RenderTexture(r, b, nullptr, &d);
+            } else text(car, X(float(page_.race_car_x) + dx), vy, vs, grey, -1);
+            if (stage_ == 0) {
+                const ModSeriesView::Finisher& f = view_.order[i];
+                if (f.ms > 0) {
+                    std::string t = ModOutcomeScreen::clock_text(f.ms);
+                    if (i > 0 && winner > 0) {
+                        const long long d = std::max(0LL, f.ms - winner);
+                        char b[32];
+                        std::snprintf(b, sizeof b, "+%lld.%03lld", d / 1000, d % 1000);
+                        t = b;
+                    }
+                    text(t, X(float(page_.value_x) + dx), vy, vs, grey, 0);
+                }
+                text(std::to_string(f.points), X(page_.pts_x), vy, vs, grey, 0);
+            } else {
+                int total = 0;
+                for (int j = 0; j < rounds; ++j) {
+                    const int got = size_t(j) < view_.points.size() && size_t(entry) < view_.points[size_t(j)].size() ? view_.points[size_t(j)][size_t(entry)] : -1;
+                    if (got > 0) total += got;
+                    const float rs = vs * page_.round_value_scale;
+                    const float ry = vy + (help_font_.ok() ? help_font_.height() * px * (vs - rs) / 2 : 0);
+                    text(size_t(j) < view_.points.size() ? std::to_string(std::max(0, got)) : std::string("-"), X(round_x(j) + page_.round_box_width / 2), ry, rs, grey, 0);
+                }
+                text(std::to_string(total), X(page_.total_box_x + page_.total_box_width / 2), vy, vs, grey, 0);
+            }
+        }
+        // Under the standings: the target points, and at the end the verdict.
+        if (stage_ == 1) {
+            std::string head = page_.points_line;
+            if (!head.empty() && head.back() != ' ') head += ' ';
+            const std::string goal = std::to_string(view_.target_points);
+            if (help_font_.ok()) {
+                const float s = page_.target_scale, w0 = help_font_.width(head, px * s), w1 = help_font_.width(goal, px * s);
+                const float x = X(float(page_.centre_x)) - (w0 + w1) / 2;
+                help_font_.draw(r, head, x, float(page_.target_y) * px, px * s, {0.9f, 0.9f, 0.9f, level});
+                help_font_.draw(r, goal, x + w0, float(page_.target_y) * px, px * s, figure);
+            }
+            if (view_.over) text(view_.won ? page_.won : page_.failed, X(float(page_.centre_x)), float(page_.verdict_y) * px, page_.verdict_scale, grey, 0);
+        }
+    }
+
+private:
+    std::string place_text(long long n) const {
+        std::vector<std::string> s;
+        for (std::string_view t : gt3r::split(page_.place_suffixes, ',')) s.emplace_back(gt3r::trim(t));
+        const long long tens = n % 100;
+        const size_t k = tens >= 11 && tens <= 13 ? 3 : n % 10 == 1 ? 0 : n % 10 == 2 ? 1 : n % 10 == 3 ? 2 : 3;
+        return std::to_string(n) + (k < s.size() ? s[k] : std::string());
+    }
+
+    ModSeriesView view_;
+    std::function<void()> go_, leave_;
+    db::ModEventList::OutcomePage page_;
+    db::ModEventList::SetupPage setup_;
+    const db::ModEvent* event_ = nullptr;
+    size_t chapter_ = 0, index_ = 0;
+    int stage_ = 0; // 0 the round's result, 1 the standings
+};
+
+std::unique_ptr<Screen> make_mod_series_screen(App& app, const std::string& list, const std::string& music, ModSeriesView view,
+                                               std::function<void()> go, std::function<void()> leave) {
+    return std::make_unique<ModSeriesScreen>(app, list, music, std::move(view), std::move(go), std::move(leave));
+}
 
 // The Kudos page, after the outcome's for an event with a time goal (kept: <list>#outcome:<id>) when the list has one.
 std::unique_ptr<Screen> make_mod_results_screen(App& app, const std::string& list, const std::string& music, const std::string& event_id) {

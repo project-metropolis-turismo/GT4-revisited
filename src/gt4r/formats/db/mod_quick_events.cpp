@@ -79,7 +79,7 @@ KudosParts event_kudos_parts(const ModEventList::Kudos& k, const ModEvent& e, co
         if (e.goal == ModEvent::Goal::Points) {
             const float most = float(races * series_points(0)), goal = float(e.points);
             const auto score = [&](float x) { return tenth(most > goal ? (x - goal) / (most - goal) * g : 0.0f); };
-            sum = tenth(k.per_points * score(float(race.points)) + k.per_points * score(goal));
+            sum = tenth(k.per_points * score(float(race.points)) + k.per_points * score(float(std::max(race.target_points, e.points)))); // (the target's)
         } else if (race.opponents == 1 && races == 1) {
             const float m = float(race.margin_tenths + 10 * race.head_start_s) / std::max(k.margin_scale, 0.001f);
             sum = tenth(k.per_margin * (1 + (m > 0 ? std::sqrt(m) : -std::sqrt(-m))) * 2 * g);
@@ -182,8 +182,9 @@ SeriesState series_state(const ModEvent& e, const std::vector<int>& points, int 
     const int mine = points[0], most = series_points(0), least = series_points(std::max(0, cars - 1));
     left = std::max(0, left);
     if (e.goal == ModEvent::Goal::Points) {
-        if (mine >= e.points) return SeriesState::Won;
-        return mine + most * left < e.points ? SeriesState::Lost : SeriesState::Open;
+        const int goal = e.target_points > 0 ? e.target_points : e.points; // (the player's target)
+        if (mine >= goal) return SeriesState::Won;
+        return mine + most * left < goal ? SeriesState::Lost : SeriesState::Open;
     }
     // The most points: ahead of every opponent even should the player take the least of each race left and they the most;
     // lost once one is sure to stay level or ahead.
@@ -601,7 +602,8 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             ModEventList::IntroPage& g = *out.intro_page;
             using P = ModEventList::IntroPage;
             static const std::map<std::string, std::string P::*> texts{
-                {"title", &P::title}, {"start", &P::start}, {"laps", &P::laps}, {"weather", &P::weather}, {"weather_value", &P::weather_value}, {"unlimited", &P::unlimited}};
+                {"title", &P::title}, {"start", &P::start}, {"laps", &P::laps}, {"weather", &P::weather}, {"weather_value", &P::weather_value}, {"unlimited", &P::unlimited},
+                {"round_of", &P::round_of}, {"final_round", &P::final_round}, {"start_round", &P::start_round}};
             static const std::map<std::string, int P::*> numbers{
                 {"logo_x", &P::logo_x}, {"logo_y", &P::logo_y}, {"title_x", &P::title_x}, {"title_y", &P::title_y},
                 {"area_x", &P::area_x}, {"area_y", &P::area_y}, {"area_step", &P::area_step}, {"laps_x", &P::laps_x},
@@ -764,7 +766,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             using P = ModEventList::SetupPage;
             static const std::map<std::string, std::string P::*> texts{
                 {"title", &P::title}, {"allowed", &P::allowed}, {"par", &P::par}, {"target", &P::target}, {"unit", &P::unit}, {"go", &P::go},
-                {"joker", &P::joker}, {"play_joker", &P::play_joker}, {"joker_played", &P::joker_played}, {"head_start", &P::head_start}, {"unit_one", &P::unit_one}, {"target_cars", &P::target_cars}, {"cars_unit", &P::cars_unit}, {"target_place", &P::target_place}, {"place_suffixes", &P::place_suffixes}, {"watch", &P::watch}, {"vs", &P::vs}, {"cpf_box", &P::cpf_box}, {"less", &P::less}, {"more", &P::more},
+                {"joker", &P::joker}, {"play_joker", &P::play_joker}, {"joker_played", &P::joker_played}, {"head_start", &P::head_start}, {"unit_one", &P::unit_one}, {"target_cars", &P::target_cars}, {"cars_unit", &P::cars_unit}, {"target_place", &P::target_place}, {"place_suffixes", &P::place_suffixes}, {"target_points", &P::target_points}, {"points_unit", &P::points_unit}, {"watch", &P::watch}, {"vs", &P::vs}, {"cpf_box", &P::cpf_box}, {"less", &P::less}, {"more", &P::more},
                 {"digits", &P::digits}, {"joker_picture", &P::joker_picture}};
             static const std::map<std::string, int P::*> numbers{
                 {"logo_x", &P::logo_x}, {"logo_y", &P::logo_y}, {"title_x", &P::title_x}, {"title_y", &P::title_y}, {"badge_x", &P::badge_x},
@@ -920,7 +922,9 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 {"title", &P::title}, {"car", &P::car}, {"lap", &P::lap}, {"time", &P::time}, {"target", &P::target}, {"won", &P::won},
                 {"failed", &P::failed}, {"abandoned", &P::abandoned}, {"remaining", &P::remaining},
                 {"remaining_line", &P::remaining_line}, {"overtaken", &P::overtaken}, {"cars_line", &P::cars_line}, {"cars_unit", &P::cars_unit},
-                {"race_title", &P::race_title}, {"pos", &P::pos}, {"race_time", &P::race_time}, {"place_line", &P::place_line}, {"place_suffixes", &P::place_suffixes}};
+                {"round_result", &P::round_result}, {"final_result", &P::final_result}, {"after_round", &P::after_round},
+                {"final_standings", &P::final_standings}, {"rounds_label", &P::rounds_label}, {"total", &P::total}, {"pts", &P::pts},
+                {"points_line", &P::points_line}, {"race_title", &P::race_title}, {"pos", &P::pos}, {"race_time", &P::race_time}, {"place_line", &P::place_line}, {"place_suffixes", &P::place_suffixes}};
             static const std::map<std::string, int P::*> numbers{
                 {"label_y", &P::label_y}, {"car_x", &P::car_x}, {"time_x", &P::time_x}, {"box_y", &P::box_y}, {"box_height", &P::box_height},
                 {"car_box_x", &P::car_box_x}, {"car_box_width", &P::car_box_width}, {"time_box_x", &P::time_box_x},
@@ -933,7 +937,12 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             static const std::map<std::string, float P::*> fractions{{"label_scale", &P::label_scale}, {"value_scale", &P::value_scale},
                                                                      {"target_scale", &P::target_scale}, {"verdict_scale", &P::verdict_scale},
                                                                      {"box_alpha", &P::box_alpha}, {"race_row_step", &P::race_row_step},
-                                                                     {"race_line", &P::race_line}};
+                                                                     {"race_line", &P::race_line}, {"round_dx", &P::round_dx},
+                                                                     {"pts_box_x", &P::pts_box_x}, {"pts_box_width", &P::pts_box_width}, {"pts_x", &P::pts_x},
+                                                                     {"standings_dx", &P::standings_dx}, {"rounds_label_dy", &P::rounds_label_dy},
+                                                                     {"round_box_x", &P::round_box_x}, {"round_box_width", &P::round_box_width},
+                                                                     {"round_box_step", &P::round_box_step}, {"total_box_x", &P::total_box_x},
+                                                                     {"total_box_width", &P::total_box_width}, {"round_value_scale", &P::round_value_scale}};
             if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
             else if (const auto i = numbers.find(key); i != numbers.end()) {
                 const std::optional<int> k = number(v);
@@ -942,8 +951,10 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             } else if (const auto f = fractions.find(key); f != fractions.end()) {
                 char* end = nullptr;
                 const float x = std::strtof(v.c_str(), &end);
-                const float most = key == "race_row_step" || key == "race_line" ? 200.0f : 20.0f; // (those two in pixels)
-                if (end == v.c_str() || x < 0 || x > most) warn(n, key + " = " + v + ": a number, 0 .. " + (most > 20 ? "200" : "20"));
+                const bool pixels = key != "round_value_scale" && (key.rfind("race_", 0) == 0 || key.rfind("round_", 0) == 0 || key.rfind("pts_", 0) == 0 ||
+                                                                   key.rfind("total_", 0) == 0 || key == "standings_dx" || key == "rounds_label_dy");
+                const float most = pixels ? 1000.0f : 20.0f; // (the places in pixels, below 0 too)
+                if (end == v.c_str() || x < (pixels ? -most : 0) || x > most) warn(n, key + " = " + v + (pixels ? ": a number, -1000 .. 1000" : ": a number, 0 .. 20"));
                 else g.*(f->second) = x;
             } else warn(n, key + " is not read");
             break;

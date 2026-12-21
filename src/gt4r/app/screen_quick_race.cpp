@@ -231,6 +231,7 @@ public:
                         db::ModEvent& me = mod_events_[size_t(events_[i].mod)];
                         if (me.goal == db::ModEvent::Goal::Overtake) me.target_cars = int(goal_ms); // (an overtaking goal's: its cars)
                         else if (me.goal == db::ModEvent::Goal::Win) me.target_place = int(goal_ms); // (a race's: its target place)
+                        else if (me.goal == db::ModEvent::Goal::Points) me.target_points = int(goal_ms); // (a championship's: its points)
                         else allowed_ms_[events_[i].mod] = me.time_ms, me.time_ms = goal_ms;      // (its own, for its Kudos)
                     }
                     open_setup();
@@ -251,6 +252,13 @@ public:
             if (!went_) {
                 went_ = true, practice_ = direct_go_ == ModListGo::Practice;
                 start(app);
+                return;
+            }
+            if (error_.empty() && series_ && std::exchange(series_->pages, false)) return show_series_pages(app);
+            if (error_.empty() && series_ && series_->over && db::is_series(mod_events_[size_t(events_[size_t(series_->event)].mod)]) &&
+                mod_events_[size_t(events_[size_t(series_->event)].mod)].goal == db::ModEvent::Goal::Points) { // (not finished: its Kudos)
+                series_.reset(), app.pop();
+                if (!result_event_.empty()) app.push(make_mod_results_screen(app, result_list_, music_, result_event_));
                 return;
             }
             if (error_.empty() && (pages_.empty() || pages_.back().kind != Page::Series)) {
@@ -1500,6 +1508,12 @@ private:
         std::optional<db::KudosRace> kudos;      // its Kudos' inputs ([kudos]), the style counted over all its races
         std::shared_ptr<race::StyleCount> style;
         bool joker = false; // (a joker played on it: its Kudos doubled)
+        // A championship run from its page (an event's race asked for at once): its pages after each round
+        // (make_mod_series_screen): each round's points by entry (-1 not in it), the last round's order, the standing.
+        std::vector<std::vector<int>> round_points;
+        std::vector<ModSeriesView::Finisher> last;
+        std::vector<int> standing;
+        bool pages = false; // (a round over: its pages to show)
     };
 
     static db::ModEventRace series_race(const db::ModEvent& m, int i) {
@@ -1537,6 +1551,31 @@ private:
                 if (pages_.size() > 1) pages_.pop_back();
             };
         });
+    }
+
+    // A championship's pages after its round: the result and standings, then its next round's introduction (the round run
+    // from there; back leaves the series and this screen) or, over, its Kudos (this screen left).
+    void show_series_pages(App& app) {
+        Series& sr = *series_;
+        const QuickEvent& e = events_[size_t(sr.event)];
+        const db::ModEvent& m = mod_events_[size_t(e.mod)];
+        ModSeriesView v;
+        v.event_id = m.id, v.round = int(sr.round_points.size()), v.rounds = db::series_races(m);
+        v.cars.push_back(sr.grid.car.label);
+        for (const PickedCar& o : sr.grid.opponents) v.cars.push_back(o.label);
+        v.order = sr.last, v.points = sr.round_points, v.standing = sr.standing;
+        v.target_points = m.target_points > 0 ? m.target_points : m.points;
+        v.over = sr.over, v.won = sr.won;
+        const std::string list = mod_lists_[size_t(e.list)].file;
+        if (sr.over) {
+            series_.reset();
+            app.pop();
+            return app.push(make_mod_series_screen(app, list, music_, std::move(v), {}, {}));
+        }
+        app.push(make_mod_series_screen(app, list, music_, std::move(v), [this] { run_series_race(app_); }, [this] {
+            series_.reset();
+            app_.pop();
+        }));
     }
 
     void run_series_race(App& app) {
@@ -1601,6 +1640,32 @@ private:
             }
             LOG_INFO("Quick race: series %s over after %d races: %s", id.c_str(), sr.next, sr.said.c_str());
         };
+        // (a championship from its page: its round's result and standings for its pages; not finished, the Kudos at once)
+        if (direct_go_ == ModListGo::Race && m.goal == db::ModEvent::Goal::Points && r.finished) {
+            std::vector<int> got(sr.points.size(), -1);
+            sr.last.clear();
+            for (size_t k = 0; k < r.order.size(); ++k) {
+                const menu::RaceResult::Finisher& f = r.order[k];
+                if (f.entry < 0 || f.entry >= int(got.size())) continue;
+                got[size_t(f.entry)] = db::series_points(int(k));
+                const long long ms = f.finished && f.time_ms != menu::kNoTime ? (long long)f.time_ms : (long long)f.estimate_ms;
+                sr.last.push_back({f.entry, ms, got[size_t(f.entry)]});
+            }
+            sr.round_points.push_back(got);
+            std::vector<int> order = sr.standing;
+            if (order.empty()) // (the first round: its finishing order, then any car not in it)
+                for (const ModSeriesView::Finisher& f : sr.last) order.push_back(f.entry);
+            for (int i = 0; i < int(got.size()); ++i)
+                if (std::find(order.begin(), order.end(), i) == order.end()) order.push_back(i);
+            const auto total = [&](int e) {
+                int t = 0;
+                for (const std::vector<int>& p : sr.round_points)
+                    if (size_t(e) < p.size() && p[size_t(e)] > 0) t += p[size_t(e)];
+                return t;
+            };
+            std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return total(a) > total(b); });
+            sr.standing = order, sr.pages = true;
+        }
         if (!r.finished) {
             sr.results.push_back(m.goal == db::ModEvent::Goal::Time ? "out of time" : "not finished");
             return end(false, m.goal == db::ModEvent::Goal::Time ? "Out of time: not won" : "Not finished: not won");
@@ -1624,6 +1689,8 @@ private:
         if (int(sr.results.size()) < sr.next) sr.results.push_back(ordinal(r.place + 1));
         const db::SeriesState st = db::series_state(m, sr.points, n - sr.next, std::max(cars, 2));
         const std::string pts = std::to_string(sr.points[0]) + " points";
+        // (the points goal: every round run, as a championship's; the most points: over once decided)
+        if (m.goal == db::ModEvent::Goal::Points && sr.next < n) return;
         if (st == db::SeriesState::Won) end(true, pts + ": won");
         else if (st == db::SeriesState::Lost || sr.next >= n) end(false, pts + ": not won");
     }
@@ -1795,6 +1862,7 @@ private:
         k.allowed_ms = own != allowed_ms_.end() ? own->second : m.time_ms, k.target_ms = m.time_ms;
         k.target_cars = m.target_cars > 0 ? m.target_cars : m.cars;
         k.target_place = m.target_place > 0 ? m.target_place : 1;
+        k.target_points = m.target_points;
         const auto cpf = [&](const std::string& label) {
             const auto c = list.car_cpf.find(label);
             return c != list.car_cpf.end() ? c->second : 1.0f;

@@ -499,6 +499,25 @@ void apply_mod_options(App& app, const std::string& list);
 std::unique_ptr<Screen> make_mod_chapter_screen(App& app, const std::string& list, const std::string& music, size_t chapter);
 // Ours: a mod events list's results page ([results_page]) for the event `event_id`'s last race (its kept Kudos parts).
 std::unique_ptr<Screen> make_mod_results_screen(App& app, const std::string& list, const std::string& music, const std::string& event_id);
+// Ours: a championship's pages after a round ([outcome_page]): the round's result, then the standings; then the next
+// round's introduction (its start calls `go`, its back `leave`) or, the series over, its Kudos (make_mod_results_screen).
+struct ModSeriesView {
+    std::string event_id;
+    int round = 1, rounds = 1;     // the round just run (from 1), and the rounds
+    std::vector<std::string> cars; // by entry (0 the player's): the car's label
+    struct Finisher {
+        int entry = 0;
+        long long ms = 0; // its time (not finished: its estimate; 0 none)
+        int points = 0;
+    };
+    std::vector<Finisher> order;           // the round's finishing order
+    std::vector<std::vector<int>> points;  // by round run, by entry (-1: not in it)
+    std::vector<int> standing;             // the entries by their standing
+    int target_points = 0;
+    bool over = false, won = false;
+};
+std::unique_ptr<Screen> make_mod_series_screen(App& app, const std::string& list, const std::string& music, ModSeriesView view,
+                                               std::function<void()> go, std::function<void()> leave);
 // The Event creator (screen_event_creator.cpp): the player's own Gran Turismo mode events. Throws FormatError without the
 // disc's database, and on Prologue.
 std::unique_ptr<Screen> make_event_creator_screen(App& app);
