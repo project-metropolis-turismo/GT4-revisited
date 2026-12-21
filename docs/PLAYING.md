@@ -503,6 +503,12 @@ each wheel (and the wheels with no road under them) and the collision step's wal
 picks the cars: `0` (the default: the player's car in a single race), `all`, or a list such as `0,2`. F8 marks the next
 row, a place to look at; each new race in the same run of the app is a new `run` in the file.
 
+**Off-load engine sounds**: a mod can add, beside a car's engine or exhaust sound, a recording of the same engine with the
+throttle shut: `files/sound/engine_off/<number>` for `sound/engine/<number>`, `files/sound/normal0_off/<number>` for
+`sound/normal0/<number>` and so on to `turbo3_off` (the game's own format; `gt4tool sound <disc> car <label>` names a
+car's two files). The car then changes its tone, not only its level, as you lift off and get back on the throttle. A car
+without these files sounds as the game has it. Each such sound plays up to two more sounds at once: raise Settings >
+Audio > *Sounds at once* if a full grid loses sounds.
 
 **Mod events** are `events/<name>.ini` files in a mod, in GT3 Revisited's format (its modding guide's "Adding events"). A
 series joins the end of a hall's list in Gran Turismo mode: the Professional Hall for a `league` naming "professional" or

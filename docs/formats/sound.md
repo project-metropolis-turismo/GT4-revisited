@@ -35,6 +35,7 @@ names `SDDRV::SqSequencer` and `SDDRV::SeSequencer`); [F] from the files; 🔎 i
 | Streams (`.ads`): reading, decoding, playing | `stream_voices.*`: a PS-ADPCM piece on the shared mixer's two spare voices (`VoiceMixer::key_on_spare`, the SPU2's last two, which the driver's 46 never take; its music bus), as the IOP's stream module plays it on core 1's voices 22 and 23; anything else (a mod's PCM `.ads`) through the shared `gt3r::AudioEngine` stream player | Gran Turismo 4's voices: the SPU2 pitch rate x 4096 / 48000 (3763 at 44.1 kHz), envelope 0x000F / 0x0000, no reverb, the level x 16384 on each voice's side, the piece from its start again when it repeats (the headers' loop fields are -1), the SPU2's interpolation. The stream module itself is not in `CORE.GT4` (its reading ahead is ours: two seconds at once, the rest on a thread that keeps four seconds ahead of the voices) |
 | The player's own race songs (ours, not the game's) | `your_music.*`; `RaceSound::play_racing` / `play_song` / `skip_song`; the app's Settings > Audio and the race's pause (`screen_race.cpp` `draw_song`) | the folder's scan, the tags, the decoders and the loudness meter are the shared engine's (`gt3r::race::MusicLibrary`, `audio/music_file`, `audio/loudness`), and so are the Both mix's draw (`pick_custom`) and the held skip's repeat (`SongSkipHold`); the player's list is GT4's play list (`RacePlaylist`: its order, shuffle and rounds) and follows the game's list's shuffle; the songs' level is matched to the game's list's pieces, capped by the mix table's stream level (0.3), not GT3's |
 | The cars' narrations (Japan's disc) | `narration.*` (`AppSound::narration()`): Speex's decoder (fetched at build time), each clip turned into PS-ADPCM as it plays on one voice of the shared mixer (its music bus) | the program's clips, rate, level and pause (below); its decoding and output path are not followed |
+| A mod's off-load banks | `car_sound.*` (`off_load_bank`, `off_load_target`, `off_load_shares`; `CarSound::engine_off()`, `exhaust_off()`) | ours: "A mod's off-load banks" below; a car without the files sounds as Gran Turismo 4's |
 | A mod's recording of the menus' music | `MenuSound` (`MusicRecordings`), `app_sound.cpp` `music_recordings` | ours: the recording on the shared engine's stream at the menus' stream level, in place of the sequence; a fade out stops it at once |
 | Pit sounds | `RaceSound::pit_effect`, `RaceSound::refueling`; the Drive world takes the stop's bit 0x200 | `jackdown` as Gran Turismo 4's pit scene plays it (0x35BE38, for the car shown 🔎), heard in the app's B-spec stop; the crew's (`wheelgun`, `dropnut`, `droptire`, `jackup`: their motions' channels), `oiltank` and the held `refueling` wait for the pit crews' scene (0x3CFA98, 0x3D03E0), which is to call these two |
 
@@ -427,6 +428,32 @@ So a fitted muffler or turbo kit changes the exhaust heard: another muffler name
 All 722 cars' two files are on the US disc (383 different numbers; 259 cars are turbo), e.g.
 the Isuzu 117 Coupe: `sound/engine/55201` and `sound/normal0/55201`. The wind's bank is
 `sound/roadnoiz.es` [P].
+
+### A mod's off-load banks (ours)
+
+Gran Turismo 4 has one recording of an engine at each speed and turns it down off the load ("The levels" below). A mod
+may add, beside either bank of a car, the same engine recorded with the throttle shut, in the same `ENGN` format:
+
+| The game's bank | The mod's |
+|---|---|
+| `sound/engine/<id>` | `sound/engine_off/<id>` |
+| `sound/normal0..3/<id>`, `sound/turbo0..3/<id>` | `sound/normal0_off..3_off/<id>`, `sound/turbo0_off..3_off/<id>` |
+
+A bank with its off-load bank is a pair: a second layer player plays the off-load bank at the same revs, place and
+Doppler factor, and the two are blended by the engine's load:
+
+- the target = (the load - n) / (1 - n), held to 0..1, with the levels' own n (the throttle that just holds the revs) and
+  load (the throttle, a boosted engine's times its boost): 0 with the throttle shut or just holding the revs, 1 with it
+  open (`off_load_target`);
+- the blend moves a quarter of the way to the target each step (`kOffLoadEase`; a car starts at 1);
+- the game's bank plays at its own gain x sin(blend x 90 degrees), the off-load bank at the bank's full level (127 x its
+  scale, halved for a hybrid, 0 for a car out of the session or a hybrid under its idle revs) x cos(blend x 90 degrees)
+  (`off_load_shares`): equal power, as the two recordings are not in phase. How loud the engine is off the load is then
+  the off-load bank's own layers' volumes.
+
+Each bank of a car is paired or not by itself. A pair takes up to four voices where a bank takes two; the off-load
+players' voices have the layer players' priority (their level), so with none free the quieter cars' go first
+(`[audio] voices` raises the 46). Tested without a disc: `sound_race_off_load_banks`.
 
 ### The layer players [P] (`audio/layer_player.*`)
 

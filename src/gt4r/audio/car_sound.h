@@ -67,6 +67,24 @@ CarSoundFiles car_sound_files(gt3r::Vfs& vfs, const std::string& car_label);
 // stored in the order of the table, each layer's size from the next sample in the data.
 gt3r::sound::EngineBank parse_engine_bank(ByteSpan file);
 
+// Off-load banks (not the game's: a mod's files). Beside a car's two banks a mod may add
+//   sound/engine_off/<id>            for sound/engine/<id>
+//   sound/<variant>_off/<id>         for sound/<variant>/<id>   (normal0_off .. turbo3_off)
+// in the same "ENGN" format: the engine recorded with the throttle shut. A car with one plays
+// both banks of the pair at the same revs and blends them by the engine's load; without one it
+// sounds as the game has it.
+std::string off_load_bank(const std::string& bank);
+// The load the blend follows, 0..1: how far the throttle is over the one that just holds the
+// revs (the exhaust level's own measure, before its curve).
+float off_load_target(float throttle, float torque_full, float torque_friction);
+// The blend's step toward its target: a quarter of the way, 60 times a second.
+inline constexpr float kOffLoadEase = 0.25f;
+// The two banks' shares at a blend: equal power (the two recordings are not in phase).
+struct OffLoadShares {
+    float on = 1, off = 0;
+};
+OffLoadShares off_load_shares(float blend);
+
 // A wheel's surface as the sounds tell surfaces apart (the game's surface index): the road's
 // material, or for a wet triangle (flags bit 1) 20 for materials 0 and 7, 21 for 1, 10, 11
 // and 12, 22 for 9.
@@ -233,6 +251,8 @@ public:
         int engine_level = 0, exhaust_level = 0; // 0..127
         Placement engine, body, exhaust;
         float engine_gain = 0, exhaust_gain = 0, wind_gain = 0; // before the two sides' shares
+        float off_load = 1;                             // the blend: 0 the off-load banks alone, 1 the game's
+        float engine_off_gain = 0, exhaust_off_gain = 0; // the off-load banks' (0 without one)
         float wind_rpm = 0;
         float turbine = 0, whine = 0, cabin = 0;
         std::array<std::array<float, 10>, 4> wheel{}; // each wheel's ten held notes
@@ -248,6 +268,9 @@ public:
     const LayerPlayer& engine() const { return engine_; }
     const LayerPlayer& exhaust() const { return exhaust_; }
     const LayerPlayer& wind() const { return wind_; }
+    // A mod's off-load banks' players (not loaded without the files).
+    const LayerPlayer& engine_off() const { return engine_off_; }
+    const LayerPlayer& exhaust_off() const { return exhaust_off_; }
 
     // The held notes of a wheel, in the order of Report::wheel.
     enum WheelNote { OnSkill, OnRoad, Rain, OffRoad, OffSkill, Pebble, Sand, Rumble, Rumble2, Rumble3, kWheelNotes };
@@ -281,6 +304,8 @@ private:
     std::shared_ptr<const RaceMix> mix_;
     CarSoundFiles files_;
     LayerPlayer engine_, exhaust_, wind_;
+    LayerPlayer engine_off_, exhaust_off_; // a mod's off-load banks
+    float off_load_ = 1;                   // the blend, eased
     std::shared_ptr<EngineBanks> banks_;
     bool wind_tried_ = false, resolved_ = false;
     int engine_level_ = 0, exhaust_level_ = 0;

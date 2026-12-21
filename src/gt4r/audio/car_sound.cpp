@@ -267,6 +267,23 @@ bool CarSound::load(const sim::Equipment& equipment) {
     return load(files_.id, files_.variant_index());
 }
 
+std::string off_load_bank(const std::string& bank) {
+    const size_t slash = bank.rfind('/');
+    return slash == std::string::npos ? std::string() : bank.substr(0, slash) + "_off" + bank.substr(slash);
+}
+
+float off_load_target(float throttle, float torque_full, float torque_friction) {
+    const float sum = torque_full + torque_friction;
+    const float quiet = sum > 0 ? torque_friction / sum : 0.0f;
+    if (quiet >= 1.0f) return 0.0f;
+    return std::clamp((std::min(throttle, 1.0f) - quiet) / (1.0f - quiet), 0.0f, 1.0f);
+}
+
+OffLoadShares off_load_shares(float blend) {
+    const float a = std::clamp(blend, 0.0f, 1.0f) * 1.57079633f;
+    return {std::sin(a), std::max(std::cos(a), 0.0f)};
+}
+
 bool CarSound::load(int sound_id, int variant) {
     stop();
     files_.id = sound_id;
@@ -291,7 +308,11 @@ bool CarSound::load(int sound_id, int variant) {
     };
     engine_.set_bank(bank(files_.engine));
     exhaust_.set_bank(bank(files_.exhaust));
+    // A mod's off-load banks, each beside a bank that read.
+    engine_off_.set_bank(engine_.loaded() ? bank(off_load_bank(files_.engine)) : nullptr);
+    exhaust_off_.set_bank(exhaust_.loaded() ? bank(off_load_bank(files_.exhaust)) : nullptr);
     engine_level_ = exhaust_level_ = 0;
+    off_load_ = 1;
     if (!wind_tried_) {
         wind_tried_ = true;
         if (const auto w = bank(kWindBank)) wind_.set_bank(w);
@@ -445,11 +466,33 @@ void CarSound::update(const CarSoundState& car, const SoundListener& listener, b
     report_.exhaust_gain = g_exhaust * gain(SoundChannel::Exhaust) * float(exhaust_level_) / 64.0f;
     report_.wind_gain = g_engine * gain(SoundChannel::Wind) * wind;
     report_.wind_rpm = wind_rpm;
+    // A mod's off-load banks: each pair blended by the engine's load. The off-load bank plays at
+    // the bank's full level (the game's fall of the level off the load is the pair's blend).
+    report_.off_load = 1, report_.engine_off_gain = report_.exhaust_off_gain = 0;
+    if (engine_off_.loaded() || exhaust_off_.loaded()) {
+        const bool running = car.live && !(car.hybrid && car.rpm < car.idle_rpm);
+        off_load_ += (off_load_target(car.throttle, car.torque_full, car.torque_friction) - off_load_) * kOffLoadEase;
+        report_.off_load = off_load_;
+        const OffLoadShares share = off_load_shares(off_load_);
+        const auto full = [&](float scale) { return running ? float(std::min(127, int(127.0f * scale))) * (car.hybrid ? 0.5f : 1.0f) / 64.0f : 0.0f; };
+        if (engine_off_.loaded()) {
+            report_.engine_off_gain = g_engine * gain(SoundChannel::Engine) * full(k.engine_level) * share.off;
+            report_.engine_gain *= share.on;
+        }
+        if (exhaust_off_.loaded()) {
+            report_.exhaust_off_gain = g_exhaust * gain(SoundChannel::Exhaust) * full(k.exhaust_level) * share.off;
+            report_.exhaust_gain *= share.on;
+        }
+    }
     feed(engine_, car.rpm, report_.engine_gain, at_engine, doppler);
     feed(exhaust_, car.rpm, report_.exhaust_gain, at_exhaust, doppler);
+    feed(engine_off_, car.rpm, report_.engine_off_gain, at_engine, doppler);
+    feed(exhaust_off_, car.rpm, report_.exhaust_off_gain, at_exhaust, doppler);
     feed(wind_, wind_rpm, report_.wind_gain, at_engine, doppler);
     const bool mono = mode == OutputMode::Mono;
     engine_.step(&mixer_, mono, effects_), exhaust_.step(&mixer_, mono, effects_), wind_.step(&mixer_, mono, effects_);
+    if (engine_off_.loaded()) engine_off_.step(&mixer_, mono, effects_);
+    if (exhaust_off_.loaded()) exhaust_off_.step(&mixer_, mono, effects_);
     if (!effects_) return;
 
     // The turbo's spool and the gearbox's whine, at the engine.
@@ -590,6 +633,8 @@ void CarSound::stop_loops() {
 void CarSound::stop() {
     engine_.stop(mixer_);
     exhaust_.stop(mixer_);
+    engine_off_.stop(mixer_);
+    exhaust_off_.stop(mixer_);
     wind_.stop(mixer_);
     stop_loops();
 }
