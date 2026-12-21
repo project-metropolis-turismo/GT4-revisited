@@ -245,11 +245,11 @@ public:
     const std::string& config_path() const { return config_path_; }
 
     void push(std::unique_ptr<Screen> s) { pending_.push_back(std::move(s)); }
-    // Ours: a mod's page change, as the game it brings: the page before (kept as the change was asked for) wiped out to
-    // black from the left, black a while, then the new page wiped in from the left (its items arriving one after another:
-    // app/mod_menu_arrival.h). `page_change` false: the wipe in alone (a race coming up as from a loading). Timings:
+    // Ours: a mod's page change, as the game it brings: the page on top wiped out to black from the left while the change
+    // waits, black a while, then the new page wiped in from the left (its items arriving one after another:
+    // app/mod_menu_arrival.h). start_wipe: the wipe in alone, from now (a race coming up as from a loading). Timings:
     // app_settings.cpp (draw_wipe).
-    void start_wipe(bool page_change = false);
+    void start_wipe() { wipe_on_ = true, wipe_hold_ = false, page_age_ = 0; }
     // Seconds since the page on top came up from the black (below 0: still covered).
     float page_age() const { return page_age_; }
     void pop() { ++pops_; }
@@ -340,7 +340,8 @@ private:
     void draw_fps(bool own_page);
     void draw_inputs(); // ([video] show_inputs: app_settings.cpp)
     void draw_wipe(); // (start_wipe: app_settings.cpp)
-    void keep_wipe_picture(); // (the frame drawn so far as wipe_from_)
+    bool wipe_out_done() const;
+    static float wipe_black_seconds();
     void idle_cursor(Uint64 now);
     void mouse_event(const SDL_Event& e);
     void use_texture_packs();
@@ -420,13 +421,11 @@ private:
     std::string data_dir_, config_path_;
     MenuInput menu_;
     std::vector<std::unique_ptr<Screen>> screens_, pending_;
-    bool wipe_on_ = false;   // start_wipe
+    bool wipe_on_ = false;   // (the black, then the wipe in: page_age_ from below 0)
     float page_age_ = 1e9f;  // page_age
-    bool wipe_black_ = false; // (a page change: its wipe out, then the black)
-    // (ours: a change to or from a page that wipes in waits a frame, the page before it drawn once more and kept as
-    // wipe_from_, which the wipe out draws right of its edge)
-    bool wipe_hold_ = false, wipe_snap_ = false;
-    SDL_Texture* wipe_from_ = nullptr;
+    // (a change to or from a page that wipes in waits while the page on top is wiped out: wipe_out_ its seconds so far)
+    bool wipe_hold_ = false;
+    float wipe_out_ = 0;
     int pops_ = 0;
     bool quit_ = false;
     Uint64 last_ticks_ = 0;

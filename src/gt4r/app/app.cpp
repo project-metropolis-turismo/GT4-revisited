@@ -525,26 +525,23 @@ void App::request_disc(std::string path) {
 
 void App::apply_screen_changes() {
     const Screen* was = screens_.empty() ? nullptr : screens_.back().get();
-    // (ours: a change to or from a page that wipes in, from another page: held a frame, the page before drawn and kept for
-    // the wipe out)
-    bool from_page = false;
+    // (ours: a change to or from a page that wipes in, from another page: it waits while the page on top is wiped out)
+    bool page = false, to_page = false;
     if (was && !run_.windowless) {
         const size_t left = screens_.size() > size_t(pops_) ? screens_.size() - size_t(pops_) : 0;
         const Screen* next = !pending_.empty() ? pending_.back().get() : left > 0 ? screens_[left - 1].get() : nullptr;
-        from_page = next && next != was && was->wipes_in();
-        if (!wipe_hold_ && next && next != was && (next->wipes_in() || from_page)) {
-            wipe_hold_ = wipe_snap_ = true;
-            return;
-        }
+        to_page = next && next != was && next->wipes_in();
+        page = to_page || (next && next != was && was->wipes_in());
+        if (page && !wipe_hold_) wipe_hold_ = true, wipe_out_ = 0, wipe_on_ = false;
+        if (page && !wipe_out_done()) return;
     }
     wipe_hold_ = false;
     for (; pops_ > 0 && !screens_.empty(); --pops_) screens_.pop_back();
     pops_ = 0;
     for (auto& s : pending_) screens_.push_back(std::move(s));
     pending_.clear();
-    if (screens_.empty() || screens_.back().get() == was) return;
-    if (screens_.back()->wipes_in()) start_wipe(true);
-    else if (from_page) start_wipe(true), wipe_black_ = false; // (to a race or its loading: the wipe out alone)
+    if (screens_.empty() || screens_.back().get() == was || !page) return;
+    if (to_page) wipe_on_ = true, page_age_ = -wipe_black_seconds(); // (the black, then the wipe in)
 }
 
 // --keys: each name is a pad button held for two frames and let go for six ("select+start": both
@@ -808,11 +805,11 @@ SDL_AppResult App::iterate() {
                 const bool on_back = a.kind == gt3r::PointerInput::Action::Kind::Click && on_back_button(a.x, a.y);
                 if (a.kind == gt3r::PointerInput::Action::Kind::Back || on_back) pad.buttons |= u16(1u << unsigned(PadButton::Triangle)), pad.connected = true;
             }
+        if (wipe_hold_ || (wipe_on_ && page_age_ < 0)) pad = {}; // (ours: no button reaches a page under a page change)
         menu_.update(pad, dt);
     }
     if (modal) updates().dialog_update(*this);
-    else if (!screens_.empty() && !wipe_hold_ && !(wipe_on_ && page_age_ < 0)) // (not while held for the wipe's picture, nor
-        screens_.back()->update(*this, dt);                                     // while the page change covers it)
+    else if (!screens_.empty() && !wipe_hold_) screens_.back()->update(*this, dt); // (not the page being wiped out: its change is asked for)
     apply_screen_changes();
     if (screens_.empty()) quit_ = true;
 
@@ -833,12 +830,11 @@ SDL_AppResult App::iterate() {
     begin_gamma_frame();
     ui_->clear();
     back_button_ = {}; // (the page draws it again: page_header)
-    if (!screens_.empty() && !(wipe_on_ && page_age_ < 0 && !wipe_snap_)) {
-        mod_menu::arrival() = {screens_.back()->wipes_in() ? page_age_ : mod_menu::kArrived, 0};
+    if (!screens_.empty()) {
+        mod_menu::arrival() = {screens_.back()->wipes_in() && !wipe_hold_ ? page_age_ : mod_menu::kArrived, 0};
         screens_.back()->render(*this, *ui_);
         mod_menu::arrival() = {};
     }
-    if (wipe_snap_) keep_wipe_picture();
     draw_wipe();
     updates().dialog_render(*ui_); // (centered on whatever width the screen below laid out)
     if (touch_ui_) {

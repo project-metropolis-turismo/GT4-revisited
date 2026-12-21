@@ -1356,7 +1356,7 @@ public:
     void step(const input::RaceInput& player, bool auto_drive) {
         if (let_go_total_ > 0 && let_go_set_) { // (the let-go camera slowing to a stop: its speed eased out to 0)
             const float k = std::max(0.0f, 1 - let_go_t_ / let_go_total_), d = k * k * kStep;
-            let_go_eye_ = {let_go_eye_.x + let_go_vel_.x * d, let_go_eye_.y + let_go_vel_.y * d, let_go_eye_.z + let_go_vel_.z * d};
+            let_go_v_ += let_go_speed_ * d;
             let_go_t_ += kStep;
         }
         step_narration();
@@ -3531,16 +3531,31 @@ public:
         }
         // (a mod event's finish: the view of the moment taken, then let go of the car)
         if (let_go_total_ > 0 && !replaying_ && !menu_scene_ && f == 0 && view != kTvView) {
+            // It runs on along the road's middle at a driver's height, looking down the road (up and down its slopes), the
+            // view of the moment eased onto that line over kJoin seconds, its speed the car's eased out to a stop.
+            constexpr float kHeight = 1.1f, kAhead = 20, kJoin = 1.2f;
+            const auto on_road = [&](float v) {
+                const RVec p = road_middle(v);
+                return RVec{p.x, p.y + kHeight, p.z};
+            };
             if (!let_go_set_) {
                 let_go_set_ = true, let_go_pose_ = pose;
-                let_go_eye_ = pose.eye, let_go_vel_ = {me.velocity.x, me.velocity.y, me.velocity.z};
-                const RVec at{me.position.x + me.forward.x * 20 + me.up.x * 0.5f, me.position.y + me.forward.y * 20 + me.up.y * 0.5f,
-                              me.position.z + me.forward.z * 20 + me.up.z * 0.5f};
-                let_go_dir_ = {at.x - pose.eye.x, at.y - pose.eye.y, at.z - pose.eye.z};
+                const float back = (me.position.x - pose.eye.x) * me.forward.x + (me.position.y - pose.eye.y) * me.forward.y +
+                                   (me.position.z - pose.eye.z) * me.forward.z;
+                let_go_v_ = me.course_v - back;
+                let_go_speed_ = std::sqrt(me.velocity.x * me.velocity.x + me.velocity.y * me.velocity.y + me.velocity.z * me.velocity.z);
+                const RVec at{me.position.x + me.forward.x * kAhead + me.up.x * 0.5f, me.position.y + me.forward.y * kAhead + me.up.y * 0.5f,
+                              me.position.z + me.forward.z * kAhead + me.up.z * 0.5f};
+                const RVec e0 = on_road(let_go_v_), a0 = on_road(let_go_v_ + kAhead);
+                let_go_eye_ = {pose.eye.x - e0.x, pose.eye.y - e0.y, pose.eye.z - e0.z}; // (the view's own, from the line's)
+                let_go_dir_ = {at.x - a0.x, at.y - a0.y, at.z - a0.z};
             }
+            const float j = std::clamp(let_go_t_ / kJoin, 0.0f, 1.0f), off = 1 - j * j * (3 - 2 * j);
+            const RVec e1 = on_road(let_go_v_), a1 = on_road(let_go_v_ + kAhead);
+            const RVec eye{e1.x + let_go_eye_.x * off, e1.y + let_go_eye_.y * off, e1.z + let_go_eye_.z * off};
             pose = let_go_pose_;
-            pose.eye = let_go_eye_, pose.on_board = pose.body_hidden = false;
-            pose.view = render::look_at(let_go_eye_, {let_go_eye_.x + let_go_dir_.x, let_go_eye_.y + let_go_dir_.y, let_go_eye_.z + let_go_dir_.z}, {0, 1, 0});
+            pose.eye = eye, pose.on_board = pose.body_hidden = false;
+            pose.view = render::look_at(eye, {a1.x + let_go_dir_.x * off, a1.y + let_go_dir_.y * off, a1.z + let_go_dir_.z * off}, {0, 1, 0});
         }
         if (setup_.eye) {
             const std::array<float, 9>& e = *setup_.eye;
@@ -4124,7 +4139,27 @@ private:
     float let_go_total_ = 0, let_go_t_ = 0; // let_go: its seconds, those run
     ModRaceHudDrawer::SplitTiming own_splits_; // (ours: the player's splits for a list's own display: own_splits())
     bool let_go_set_ = false;               // its camera taken from the view of the moment
-    RVec let_go_eye_{}, let_go_dir_{}, let_go_vel_{};
+    RVec let_go_eye_{}, let_go_dir_{}; // (the view's eye and aim as it was taken, from the road's line's)
+    float let_go_v_ = 0, let_go_speed_ = 0; // (its metres along the course, the car's speed as it was taken)
+    // The road's middle at `v` metres along the course (wrapped to the lap), between its checkpoints.
+    RVec road_middle(float v) const {
+        const std::vector<course::Runway::Checkpoint>& cp = world_->course().road().checkpoints;
+        if (cp.empty()) return {};
+        const float lap = world_->lap_length();
+        if (lap > 0) v = std::fmod(std::fmod(v, lap) + lap, lap);
+        const auto mid = [](const course::Runway::Checkpoint& c) { return RVec{c.middle.x, c.middle.y, c.middle.z}; };
+        for (size_t i = 0; i < cp.size(); ++i) {
+            const course::Runway::Checkpoint& a = cp[i];
+            const course::Runway::Checkpoint& b = cp[(i + 1) % cp.size()];
+            const float bv = i + 1 < cp.size() ? b.v : (lap > a.v ? lap : a.v);
+            if (v < a.v && i > 0) continue;
+            if (v > bv) continue;
+            const float t = bv > a.v ? std::clamp((v - a.v) / (bv - a.v), 0.0f, 1.0f) : 0.0f;
+            const RVec p = mid(a), q = mid(b);
+            return {p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t, p.z + (q.z - p.z) * t};
+        }
+        return mid(cp.back());
+    }
     race::ViewPose let_go_pose_;
     // A replay's states and pit stages (RaceWorld::pit_stage) about the step it shows; a film's frames whole.
     StepWindow<std::vector<race::CarState>> history_;
