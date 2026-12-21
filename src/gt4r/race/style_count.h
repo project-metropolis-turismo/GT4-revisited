@@ -42,6 +42,9 @@ public:
     int slide_points() const { return points_; }
     int penalty_points() const { return penalty_; }
     int level() const { return level_; } // the slide under way's level (0: none)
+    // As if the slide under way ended now (for a count shown as the race goes; a hit can still cancel it).
+    int live_slides() const { return slides_ + (level_ > 0 ? 1 : 0); }
+    int live_slide_points() const { return points_ + level_ * level_; }
     // Counts that only grow, to show them as they happen: the levels climbed, the hits that counted.
     int level_ups() const { return level_ups_; }
     int hits() const { return hits_; }

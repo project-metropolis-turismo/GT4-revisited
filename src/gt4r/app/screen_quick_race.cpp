@@ -34,6 +34,7 @@
 // in [quickrace_race<n>]; the last in [quickrace_custom].
 
 #include "gt4r/app/app.h"
+#include "gt4r/app/picture_font.h"
 #include "gt4r/app/car_picker.h"
 #include "gt4r/app/page.h"
 
@@ -57,6 +58,7 @@
 #include "app/text_keyboard.h"
 
 #include <algorithm>
+#include <ctime>
 #include <functional>
 #include <cctype>
 #include <cstdio>
@@ -318,7 +320,10 @@ public:
     void render(App& app, Ui& ui) override {
         // An event's race asked for by its page: nothing of this screen shows while the race loads or once it is over (black,
         // as a loading), but its error or a series' standings.
-        if (direct_go_ != ModListGo::Page && error_.empty() && (pages_.empty() || pages_.back().kind != Page::Series)) return;
+        if (direct_go_ != ModListGo::Page && error_.empty() && (pages_.empty() || pages_.back().kind != Page::Series)) {
+            if (loading_) draw_loading(app, ui);
+            return;
+        }
         Page& p = pages_.back();
         build(p);
         if (typing_ && keys_.is_open()) {
@@ -641,9 +646,25 @@ private:
             if (c.id == id) return c.name;
         return id;
     }
+    // A car challenge opened: at the start, by its chapter won, or by its event's special race won.
     bool challenge_open(const QuickEvent& e) const {
-        const db::ModCarChallenge& c = mod_lists_[size_t(e.list)].cars[size_t(e.mod)];
-        return c.open.empty() || chapter_won(e.list, c.open);
+        const auto& l = mod_lists_[size_t(e.list)];
+        const db::ModCarChallenge& c = l.cars[size_t(e.mod)];
+        if (c.open.empty()) return true;
+        if (std::any_of(l.chapters.begin(), l.chapters.end(), [&](const db::ModEventChapter& ch) { return ch.id == c.open; }))
+            return chapter_won(e.list, c.open);
+        return app_.config().get(kModEventsSection, l.file + "#special:" + c.open).has_value();
+    }
+    // An event's special race judged on its race's Kudos (`total`) in `car`: won once (`<list>#special:<id>`), the race's
+    // verdict kept for its page after the Kudos (`<list>#special_race` = id, 1 passed | 0 failed | - not valid: the car
+    // or the hours not the special's).
+    void judge_special(const std::string& file, const db::ModEvent& m, const std::string& car, float total) {
+        if (practice_ || !(m.special > 0) || app_.config().get(kModEventsSection, file + "#special:" + m.id)) return;
+        const bool valid = (m.special_car.empty() || m.special_car == car) && db::special_hours_hold(m, (long long)std::time(nullptr));
+        const bool passed = valid && total + 0.0001f >= m.special;
+        if (passed) app_.config().set(kModEventsSection, file + "#special:" + m.id, "1");
+        app_.config().set(kModEventsSection, file + "#special_race", m.id + "," + (passed ? "1" : valid ? "0" : "-"));
+        LOG_INFO("Quick race: special race %s: %s", m.id.c_str(), passed ? "passed" : valid ? "failed" : "not valid");
     }
     bool in_garage(int list, const std::string& label) const {
         const std::vector<PickedCar> g = garage_of(list);
@@ -653,7 +674,12 @@ private:
         const db::ModCarChallenge& c = mod_lists_[size_t(e.list)].cars[size_t(e.mod)];
         if (in_garage(e.list, c.label)) return "In your garage";
         if (won(mod_key(e))) return "Won";
-        if (!challenge_open(e)) return "Opens once " + chapter_name(e.list, c.open) + " is won";
+        if (!challenge_open(e)) {
+            const auto& chs = mod_lists_[size_t(e.list)].chapters;
+            if (std::any_of(chs.begin(), chs.end(), [&](const db::ModEventChapter& ch) { return ch.id == c.open; }))
+                return "Opens once " + chapter_name(e.list, c.open) + " is won";
+            return "Opens with a special race";
+        }
         return "Open";
     }
 
@@ -1113,7 +1139,8 @@ private:
         k.finished = true, k.won = true;
         return [rules, m, k, style, joker]() -> std::optional<float> {
             db::KudosRace r = k;
-            r.slides = style->slides(), r.slide_points = style->slide_points(), r.penalty_points = style->penalty_points();
+            // (a slide under way counted as it climbs, not only once it ends)
+            r.slides = style->live_slides(), r.slide_points = style->live_slide_points(), r.penalty_points = style->penalty_points();
             const db::KudosParts p = db::event_kudos_parts(rules, m, r);
             const float v = p.style + (r.penalty_points > 0 ? p.penalty : 0);
             return joker ? 2 * v : v;
@@ -1467,7 +1494,7 @@ private:
         std::function<void(const race::CarState&, float)> on_step;
         if (style) on_step = [style](const race::CarState& c, float dt) { style->step(c, dt); };
         if (style && rules) next_kudos_so_far_ = kudos_so_far(*rules, m, *kudos, style, joker_);
-        start_grid(app, grid, [this, id, key, m, kudos, kudos_key, rules, style, joker = joker_, list_at = e.list](const menu::RaceResult& r) {
+        start_grid(app, grid, [this, id, key, m, kudos, kudos_key, rules, style, joker = joker_, list_at = e.list, car = grid.car.label](const menu::RaceResult& r) {
             if (r.watched) return;
             const auto [won, said] = judge(m, r);
             mod_last_[id] = said;
@@ -1493,6 +1520,7 @@ private:
                 char b[32];
                 std::snprintf(b, sizeof b, "%.1f", double(parts.total));
                 app_.config().set(kModEventsSection, kudos_key, b); // (its last race's)
+                judge_special(mod_lists_[size_t(list_at)].file, m, car, parts.total);
                 settle_jokers(mod_lists_[size_t(list_at)], joker); // (saves the config)
                 mod_last_[id] += std::string(", Kudos ") + b + (joker ? " (joker)" : "");
                 LOG_INFO("Quick race: Kudos skill %.1f, style %.1f (%d slides, %d points), penalty %.1f (%d points)", double(parts.skill),
@@ -1642,6 +1670,7 @@ private:
                 char b[32];
                 std::snprintf(b, sizeof b, "%.1f", double(parts.total));
                 app_.config().set(kModEventsSection, list.file + "#kudos:" + m.id, b);
+                judge_special(list.file, m, sr.grid.car.label, parts.total);
                 settle_jokers(list, sr.joker); // (saves the config)
                 mod_last_[id] = sr.said += std::string(", Kudos ") + b + (sr.joker ? " (joker)" : "");
                 LOG_INFO("Quick race: Kudos skill %.1f, style %.1f (%d slides, %d points), penalty %.1f (%d points)", double(parts.skill),
@@ -1894,6 +1923,26 @@ private:
     int aids_ = 0;          // a mod event's or car challenge's driving aids: 0 none, 1 the TCS, 2 the TCS and ASM ([quickrace] aids)
     bool mod_aids_ = false; // start_grid for a mod event (its aids_)
     ModListGo direct_go_ = ModListGo::Page; // an event's page asked for its race (or practice) at once
+    // The loading's words ([home] loading, in its item_font) at the bottom right of the black page, grey.
+    void draw_loading(App& app, Ui& ui) {
+        const int at = series_ ? series_->event : event_;
+        if (at < 0 || size_t(at) >= events_.size() || events_[size_t(at)].list < 0) return;
+        const ModList& l = mod_lists_[size_t(events_[size_t(at)].list)];
+        if (!l.list || !l.list->home || l.list->home->loading.empty()) return;
+        const db::ModEventList::Home& h = *l.list->home;
+        if (!loading_font_tried_) {
+            loading_font_tried_ = true;
+            if (!h.item_font.empty() && app.vfs() && loading_font_.load(app.renderer(), *app.vfs(), h.item_font) && h.item_scale > 0)
+                loading_font_.set_scale(h.item_scale);
+        }
+        if (!loading_font_.ok()) return;
+        const float px = float(Ui::kHeight) / 480.0f, x0 = (ui.width() - 640 * px) / 2;
+        const float x = x0 + float(h.loading_right) * px - loading_font_.width(h.loading, px);
+        loading_font_.draw(app.renderer(), h.loading, x, float(h.loading_y) * px, px, {0.6f, 0.6f, 0.6f, 1});
+    }
+    PictureFont loading_font_;
+    bool loading_font_tried_ = false;
+
     // A race waiting on the black page as the game's loading would (direct_go_'s, a championship's next round).
     static constexpr float kLoading = 1.5f;
     std::function<void()> loading_;

@@ -38,6 +38,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <map>
 
 namespace gt4r {
@@ -117,6 +118,8 @@ protected:
         if (!v) return std::nullopt;
         return std::strtof(v->c_str(), nullptr);
     }
+    // An event's special race won (<list>#special:<id>).
+    bool special_won(const db::ModEvent& e) const { return app_.config().get(kEventsSection, list_ + "#special:" + e.id).has_value(); }
     float chapter_kudos(size_t c) const {
         float sum = 0;
         if (c < data_.chapters.size())
@@ -900,6 +903,172 @@ private:
     std::string shown_;
 };
 
+// An event's special race ([special_page]; its `special`). Before: the page before its event's page, what the special
+// race asks (the car, the hours, the Kudos to win; not valid now: said), Cross on to the event's page, Triangle back.
+// Result: after its race's Kudos (the race's verdict kept as <list>#special_race), the target and the Kudos won, passed
+// or failed; Cross on, to the reward's page when passed (a car: it standing, its challenge open in the showroom), else back
+// to the chapter's page.
+class ModSpecialScreen : public ModChapterBase {
+public:
+    enum class Mode { Before, Result, Reward };
+    ModSpecialScreen(App& app, std::string list, std::string music, size_t chapter, size_t index, Mode mode)
+        : ModChapterBase(app, std::move(list), std::move(music)), chapter_(chapter), event_(index), mode_(mode), cars_(CarCatalog::of(app)), preview_(app) {
+        if (data_.special_page) page_ = *data_.special_page;
+        if (data_.results_page) figure_scale_ = data_.results_page->figure_scale, mark_scale_ = data_.results_page->mark_scale;
+        const db::ModEvent* e = event();
+        if (!e) return;
+        // (a car reward: "car <label>")
+        if (const std::string& w = e->special_reward; w.size() > 4 && (w.compare(0, 4, "car ") == 0 || w.compare(0, 4, "Car ") == 0))
+            reward_car_ = std::string(gt3r::trim(std::string_view(w).substr(4)));
+        if (mode == Mode::Result) {
+            const std::string v = app.config().get(kEventsSection, list_ + "#special_race").value_or("");
+            verdict_ = v.size() > e->id.size() + 1 && v.compare(0, e->id.size() + 1, e->id + ",") == 0 ? v.back() : '-';
+            app.config().set(kEventsSection, list_ + "#special_race", ""); // (said once)
+            app.save_config();
+            gained_ = event_kudos(*e).value_or(0.0f);
+        }
+        if (mode == Mode::Reward && !reward_car_.empty()) preview_.prepare(reward_car_, 0);
+    }
+
+    void update(App& app, double dt) override {
+        step(app, dt);
+        const db::ModEvent* e = event();
+        if (!e) return app.pop();
+        const bool go = app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start);
+        if (mode_ == Mode::Before) {
+            if (app.menu().pressed(PadButton::Triangle)) return beep("ok"), app.pop();
+            if (!go) return;
+            beep("ok");
+            app.pop();
+            if (data_.event_page) app.push(std::make_unique<ModEventScreen>(app, list_, music_, chapter_, event_));
+            else app.push(make_mod_list_screen(app, list_, music_, false, e->id));
+            return;
+        }
+        if (!go && !app.menu().pressed(PadButton::Triangle)) return;
+        beep("ok");
+        if (mode_ == Mode::Result && verdict_ == '1' && !reward_car_.empty()) {
+            app.pop();
+            return app.push(std::make_unique<ModSpecialScreen>(app, list_, music_, chapter_, event_, Mode::Reward));
+        }
+        app.pop_back(); // (back to the chapter's page)
+    }
+
+    void render(App&, Ui& ui) override {
+        float px = 1, x0 = 0, level = 0;
+        backdrop(ui, px, x0, level, mode_ == Mode::Reward ? page_.reward_backdrop : page_.backdrop, home_.dim);
+        SDL_Renderer* r = app_.renderer();
+        mod_menu::draw_tab(ui, r, help_font_, mode_ == Mode::Reward ? page_.reward_title : page_.title, x0, px, level, clock_);
+        const db::ModEvent* e = event();
+        if (!e) return;
+        const auto X = [&](int v) { return x0 + float(v) * px; };
+        const auto Y = [&](int v) { return float(v) * px; };
+        // A line centred on cx, its top at y, its shadow under it.
+        const auto centred = [&](const PictureFont& f, const std::string& t, float cx, float y, SDL_FColor c, float mul = 1) {
+            if (!f.ok() || t.empty()) return;
+            const float x = cx - f.width(t, px) * mul / 2;
+            f.draw(r, t, x + 2 * px, y + 2 * px, px, {0, 0, 0, 0.7f * c.a}, mul);
+            f.draw(r, t, x, y, px, c, mul);
+        };
+        const SDL_FColor grey{0.85f, 0.85f, 0.85f, level}, white{0.95f, 0.95f, 0.95f, level};
+        if (mode_ == Mode::Reward) {
+            if (!reward_car_.empty()) {
+                CarPreview::Pose pose;
+                pose.yaw = page_.car_yaw + clock_ * 12, pose.opacity = level, pose.light_time = clock_;
+                preview_.draw(r, reward_car_, 0, SDL_FRect{X(page_.car_x0), Y(page_.car_y0), float(page_.car_width) * px, float(page_.car_height) * px}, pose);
+            }
+            centred(help_font_, page_.new_car, X(page_.reward_text_x), Y(page_.reward_text_y), white, page_.words_scale);
+            return;
+        }
+        centred(items_font_, page_.heading, X(page_.heading_x), Y(page_.heading_y), grey);
+        if (mode_ == Mode::Before) {
+            centred(help_font_, page_.car, X(page_.car_x), Y(page_.words_y), white, page_.words_scale);
+            centred(help_font_, page_.time, X(page_.time_x), Y(page_.words_y), white, page_.words_scale);
+            std::string car = page_.none, hours = page_.none;
+            if (!e->special_car.empty()) {
+                const CarCatalog::Car* c = cars_ ? cars_->find(e->special_car) : nullptr;
+                car = c ? mod_menu::short_car_name(c->name, c->maker) : e->special_car;
+                for (char& ch : car) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+            }
+            if (e->special_from >= 0) hours = hours_text(e->special_from, e->special_to);
+            centred(items_font_, car, X(page_.car_x), Y(page_.values_y), grey, page_.values_scale);
+            centred(items_font_, hours, X(page_.time_x), Y(page_.values_y), grey, page_.values_scale);
+            target_block(page_.race, page_.target, e->special, X(page_.target_x), Y(page_.target_y), px, level);
+            if (!valid(*e)) centred(items_font_, page_.not_valid, X(page_.verdict_x), Y(page_.verdict_y), {0.85f, 0.12f, 0.1f, level}, page_.values_scale);
+            return;
+        }
+        // The result: the target, the Kudos won, the verdict stamped over them and said under them.
+        target_block(page_.race, page_.target, e->special, X(page_.result_target_x), Y(page_.result_y), px, level);
+        target_block(page_.kudos, page_.gained, gained_, X(page_.result_gained_x), Y(page_.result_y), px, level);
+        const bool passed = verdict_ == '1';
+        centred(help_font_, passed ? page_.achieved : page_.not_achieved, X(page_.verdict_x), Y(page_.verdict_y), white, page_.words_scale);
+        if (items_font_.ok()) {
+            const std::string stamp = passed ? page_.passed : verdict_ == '-' ? page_.not_valid : page_.failed;
+            const float a = level * std::clamp((clock_ - 0.6f) / 0.15f, 0.0f, 1.0f), grow = 1 + 0.6f * (1 - std::clamp((clock_ - 0.6f) / 0.15f, 0.0f, 1.0f));
+            items_font_.draw_turned(r, stamp, X(page_.stamp_x), Y(page_.stamp_y), px, {0.8f, 0.06f, 0.06f, 0.85f * a}, page_.stamp_angle, page_.stamp_scale * grow);
+        }
+    }
+
+private:
+    const db::ModEvent* event() const {
+        if (chapter_ >= data_.chapters.size() || event_ >= data_.chapters[chapter_].events.size()) return nullptr;
+        return &data_.chapters[chapter_].events[event_];
+    }
+    // The special race's car and hours hold now (the car driven, the time there).
+    bool valid(const db::ModEvent& e) const {
+        if (!e.special_car.empty()) {
+            const std::optional<PickedCar> car = driven();
+            if (!car || car->label != e.special_car) return false;
+        }
+        return db::special_hours_hold(e, (long long)std::time(nullptr));
+    }
+    // The hours as the page's words: its two figures hh.mm (a `hours` not of two "%.2f": "hh.mm - hh.mm").
+    std::string hours_text(int from, int to) const {
+        const double a = from / 100 + (from % 100) / 100.0, b = to / 100 + (to % 100) / 100.0;
+        const std::string& f = page_.hours;
+        size_t n = 0, pct = 0;
+        for (size_t at = f.find("%.2f"); at != std::string::npos; at = f.find("%.2f", at + 4)) ++n;
+        for (const char c : f) pct += c == '%';
+        char b2[64];
+        if (n == 2 && pct == 2) std::snprintf(b2, sizeof b2, f.c_str(), a, b);
+        else std::snprintf(b2, sizeof b2, "%.2f - %.2f", a, b);
+        return b2;
+    }
+    // Two words right-aligned one over the other before x, the Kudos mark after them and the figure after it, the
+    // figure's foot on the second word's (y: the first word's top).
+    void target_block(const std::string& w1, const std::string& w2, float value, float x, float y, float px, float level) {
+        SDL_Renderer* r = app_.renderer();
+        const float line = items_font_.ok() ? items_font_.height() * px * 0.85f : 18 * px;
+        const auto word = [&](const std::string& w, float wy) {
+            if (!items_font_.ok() || w.empty()) return;
+            const float wx = x - items_font_.width(w, px) * 0.85f;
+            items_font_.draw(r, w, wx + 2 * px, wy + 2 * px, px, {0, 0, 0, 0.7f * level}, 0.85f);
+            items_font_.draw(r, w, wx, wy, px, {0.9f, 0.9f, 0.9f, level}, 0.85f);
+        };
+        word(w1, y), word(w2, y + line);
+        const float foot = y + 2 * line;
+        SDL_Texture* mark = picture(home_.kudos_mark);
+        float mw = 0, mh = 0;
+        if (mark) SDL_GetTextureSize(mark, &mw, &mh);
+        const float mx = x + 8 * px, my = foot - mh * mark_scale_ * px * 0.72f;
+        if (mark) draw_picture(mark, mx, my, px, {1, 1, 1, level}, mark_scale_);
+        if (kudos_font_.ok()) {
+            char b[32];
+            std::snprintf(b, sizeof b, "%.1f", double(value));
+            const float fs = px * figure_scale_;
+            kudos_font_.draw(r, b, mx + mw * mark_scale_ * 0.92f * px, foot - kudos_font_.height() * fs, fs, {0.85f, 0.85f, 0.85f, level});
+        }
+    }
+
+    size_t chapter_ = 0, event_ = 0;
+    Mode mode_;
+    db::ModEventList::SpecialPage page_;
+    std::shared_ptr<CarCatalog> cars_;
+    CarPreview preview_;
+    std::string reward_car_;
+    char verdict_ = '-'; // (the race's: 1 passed, 0 failed, - not valid)
+    float gained_ = 0, figure_scale_ = 1.5f, mark_scale_ = 0.8f;
+};
+
 class ModChapterScreen : public ModChapterBase {
 public:
     bool back_stop() const override { return true; } // (the results page comes back here)
@@ -918,7 +1087,10 @@ public:
         if (app.menu().pressed(PadButton::Cross) || app.menu().pressed(PadButton::Start)) {
             if (!event_open(chapter_, events[size_t(cursor_)])) return; // (not enough Kudos yet)
             beep("ok");
-            if (data_.event_page) app.push(std::make_unique<ModEventScreen>(app, list_, music_, chapter_, size_t(cursor_)));
+            // (a special race not won yet on it: its page first)
+            if (const db::ModEvent& e = events[size_t(cursor_)]; e.special > 0 && !special_won(e))
+                app.push(std::make_unique<ModSpecialScreen>(app, list_, music_, chapter_, size_t(cursor_), ModSpecialScreen::Mode::Before));
+            else if (data_.event_page) app.push(std::make_unique<ModEventScreen>(app, list_, music_, chapter_, size_t(cursor_)));
             else app.push(make_mod_list_screen(app, list_, music_, false, events[size_t(cursor_)].id));
         }
     }
@@ -1138,6 +1310,7 @@ public:
         const float skill = num(0), style = num(1), penalty = num(2), total = num(3);
         const float previous = f.size() > 4 && f[4] != "-" ? num(4) : 0.0f;
         after_ = chapter_kudos(chapter_), before_ = after_ - total + previous;
+        race_total_ = total, previous_ = previous;
         if (previous != 0) steps_.push_back({page_.previous, -previous});
         if (skill == 0 && style == 0 && penalty == 0) steps_.push_back({page_.lost, total}); // (lost or not finished)
         else steps_.push_back({page_.skill, skill}), steps_.push_back({page_.style, style}), steps_.push_back({page_.penalty, penalty});
@@ -1151,7 +1324,17 @@ public:
             step_ = steps_.size(), shown_ = after_;
             return beep("ok");
         }
-        if (go) return beep("ok"), app.pop_back(); // (back to the chapter's page)
+        if (go) {
+            beep("ok");
+            // (its special race just raced: its result's page)
+            const std::string v = app.config().get(kEventsSection, list_ + "#special_race").value_or("");
+            if (event_ && v.size() > event_->id.size() && v.compare(0, event_->id.size() + 1, event_->id + ",") == 0) {
+                app.pop();
+                return app.push(std::make_unique<ModSpecialScreen>(app, list_, music_, chapter_, size_t(event_ - data_.chapters[chapter_].events.data()),
+                                                                   ModSpecialScreen::Mode::Result));
+            }
+            return app.pop_back(); // (back to the chapter's page)
+        }
         if (in_ < kFadeIn || done()) return;
         // The step under way: its figure counted at `rate` a second (faster for one over `most` seconds), then a pause.
         wait_ = std::max(0.0f, wait_ - float(dt));
@@ -1195,8 +1378,11 @@ public:
                 kudos_font_.draw(app_.renderer(), b, x + mw * k * 0.92f * px, fy, fs, {0.85f, 0.85f, 0.85f, level});
             }
         };
-        if (done()) row(page_.total, shown_, page_.count_x, page_.count_y);
-        else row(steps_[step_].first, before_ + base_ + counted_, page_.count_x, page_.count_y);
+        // (the row: what the race won, part by part, as the count at the top left takes it in; the last Kudos taken off
+        // first on its own)
+        if (done()) row(page_.total, race_total_, page_.count_x, page_.count_y);
+        else if (previous_ != 0 && step_ == 0) row(steps_[step_].first, counted_, page_.count_x, page_.count_y);
+        else row(steps_[step_].first, base_ + previous_ + counted_, page_.count_x, page_.count_y);
         // The chapter's next event not open yet: the Kudos it still wants.
         std::optional<float> next;
         for (const db::ModEvent& e : data_.chapters[chapter_].events)
@@ -1233,6 +1419,7 @@ private:
     const db::ModEvent* event_ = nullptr;
     std::vector<std::pair<std::string, float>> steps_; // (each step's word and figure)
     float before_ = 0, after_ = 0, shown_ = 0, base_ = 0, counted_ = 0, wait_ = 0.6f;
+    float race_total_ = 0, previous_ = 0; // (the race's Kudos; the event's last, taken off first)
     int gained_ = 0; // (the jokers the race brought)
     int chapter_won_ = 0; // (a chapter the race made won: its place from 1)
 };

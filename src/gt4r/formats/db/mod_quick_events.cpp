@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <cstdlib>
 #include <map>
 
@@ -172,6 +173,18 @@ std::optional<long long> parse_lap_time(const std::string& text) {
 
 bool is_series(const ModEvent& e) { return !e.more.empty() || e.goal == ModEvent::Goal::Points; }
 
+bool special_hours_hold(const ModEvent& e, long long now) {
+    if (e.special_from < 0 || e.special_to < 0) return true;
+    std::tm t{};
+    std::time_t at = std::time_t(now);
+    if (e.utc < 90) {
+        at += std::time_t(std::lround(e.utc * 3600));
+        if (const std::tm* g = std::gmtime(&at)) t = *g;
+    } else if (const std::tm* l = std::localtime(&at)) t = *l;
+    const int hhmm = t.tm_hour * 100 + t.tm_min, from = e.special_from % 2400, to = e.special_to;
+    return from < to ? hhmm >= from && hhmm < to : hhmm >= from || hhmm < to;
+}
+
 int series_points(int place) {
     static constexpr int kPoints[] = {10, 6, 4, 3, 2, 1};
     return place >= 0 && place < 6 ? kPoints[place] : 0;
@@ -204,7 +217,7 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
     out.file = file, out.title = stem(file);
 
     // The lines in order: [events], [chapter] and [event] start a block each; keys belong to the last one.
-    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, EventPage, IntroPage, SetupPage, OptionsPage, ResultsPage, OutcomePage, RaceHud, CarCpf, Kudos, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
+    enum class Block { None, List, Garage, GaragePage, Kind, ChaptersPage, ChapterPage, EventPage, IntroPage, SetupPage, OptionsPage, ResultsPage, SpecialPage, OutcomePage, RaceHud, CarCpf, Kudos, Car, Chapter, Event, Home, HomeItem, Other } block = Block::None;
     struct Pending {
         ModEvent e;
         int line = 0;
@@ -299,6 +312,9 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             } else if (name == "results_page") {
                 block = Block::ResultsPage;
                 if (!out.results_page) out.results_page.emplace();
+            } else if (name == "special_page") {
+                block = Block::SpecialPage;
+                if (!out.special_page) out.special_page.emplace();
             } else if (name == "outcome_page") {
                 block = Block::OutcomePage;
                 if (!out.outcome_page) out.outcome_page.emplace();
@@ -415,6 +431,9 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
             else if (key == "kudos_font") h.kudos_font = v;
             else if (key == "kudos_x") whole(h.kudos_x, -640, 1280);
             else if (key == "kudos_y") whole(h.kudos_y, -480, 960);
+            else if (key == "loading") h.loading = v;
+            else if (key == "loading_right") whole(h.loading_right, -640, 1280);
+            else if (key == "loading_y") whole(h.loading_y, -480, 960);
             else if (key == "kudos_scale") fraction(h.kudos_scale, 0.05f, 20);
             else if (key == "dim") fraction(h.dim, 0, 1);
             else if (key == "item_scale") fraction(h.item_scale, 0.1f, 8);
@@ -735,6 +754,20 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 const float k = std::strtof(v.c_str(), &end);
                 if (end == v.c_str() || k < 0) bad("kudos = " + v + ": a number, 0 or more");
                 else e.kudos = k;
+            } else if (key == "special") {
+                char* end = nullptr;
+                const float k = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || !(k > 0)) bad("special = " + v + ": the Kudos to win, above 0");
+                else e.special = k;
+            } else if (key == "special_reward") {
+                e.special_reward = v;
+            } else if (key == "special_car") {
+                e.special_car = to_lower(v);
+            } else if (key == "special_hours") {
+                int a = -1, b = -1;
+                if (std::sscanf(v.c_str(), "%d-%d", &a, &b) != 2 || a < 0 || a > 2400 || b < 0 || b > 2400 || a % 100 > 59 || b % 100 > 59)
+                    bad("special_hours = " + v + ": hhmm-hhmm");
+                else e.special_from = a, e.special_to = b;
             } else if (key == "opponents") {
                 e.opponents.clear();
                 for (std::string_view item : gt3r::split(v, ',')) {
@@ -860,6 +893,36 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
                 char* end = nullptr;
                 const float x = std::strtof(v.c_str(), &end);
                 if (end == v.c_str() || x <= 0 || x > 1000) warn(n, key + " = " + v + ": a number above 0");
+                else g.*(f->second) = x;
+            } else warn(n, key + " is not read");
+            break;
+        }
+        case Block::SpecialPage: {
+            ModEventList::SpecialPage& g = *out.special_page;
+            using P = ModEventList::SpecialPage;
+            static const std::map<std::string, std::string P::*> texts{
+                {"title", &P::title}, {"heading", &P::heading}, {"car", &P::car}, {"time", &P::time}, {"none", &P::none}, {"hours", &P::hours},
+                {"race", &P::race}, {"target", &P::target}, {"kudos", &P::kudos}, {"gained", &P::gained}, {"not_valid", &P::not_valid},
+                {"passed", &P::passed}, {"failed", &P::failed}, {"achieved", &P::achieved}, {"not_achieved", &P::not_achieved},
+                {"reward_title", &P::reward_title}, {"new_car", &P::new_car}, {"backdrop", &P::backdrop}, {"reward_backdrop", &P::reward_backdrop}};
+            static const std::map<std::string, int P::*> numbers{
+                {"heading_x", &P::heading_x}, {"heading_y", &P::heading_y}, {"car_x", &P::car_x}, {"time_x", &P::time_x}, {"words_y", &P::words_y},
+                {"values_y", &P::values_y}, {"target_x", &P::target_x}, {"target_y", &P::target_y}, {"result_target_x", &P::result_target_x},
+                {"result_gained_x", &P::result_gained_x}, {"result_y", &P::result_y}, {"verdict_x", &P::verdict_x}, {"verdict_y", &P::verdict_y},
+                {"stamp_x", &P::stamp_x}, {"stamp_y", &P::stamp_y}, {"reward_text_x", &P::reward_text_x}, {"reward_text_y", &P::reward_text_y},
+                {"car_x0", &P::car_x0}, {"car_y0", &P::car_y0}, {"car_width", &P::car_width}, {"car_height", &P::car_height}};
+            static const std::map<std::string, float P::*> fractions{{"words_scale", &P::words_scale}, {"values_scale", &P::values_scale},
+                                                                     {"stamp_scale", &P::stamp_scale}, {"stamp_angle", &P::stamp_angle},
+                                                                     {"car_yaw", &P::car_yaw}};
+            if (const auto t = texts.find(key); t != texts.end()) g.*(t->second) = v;
+            else if (const auto i = numbers.find(key); i != numbers.end()) {
+                const std::optional<int> k = number(v);
+                if (!k || *k < -1280 || *k > 1280) warn(n, key + " = " + v + ": a number of pixels");
+                else g.*(i->second) = *k;
+            } else if (const auto f = fractions.find(key); f != fractions.end()) {
+                char* end = nullptr;
+                const float x = std::strtof(v.c_str(), &end);
+                if (end == v.c_str() || !std::isfinite(x) || x < -360 || x > 360) warn(n, key + " = " + v + ": a number");
                 else g.*(f->second) = x;
             } else warn(n, key + " is not read");
             break;
@@ -1030,9 +1093,14 @@ std::optional<ModEventList> parse_mod_events(std::string_view text, const std::s
         if (items.size() != before) warn(0, std::to_string(before - items.size()) + " home item(s) without a label or `opens` left out");
         if (items.empty()) out.home.reset();
     }
-    // A car opened by a chapter the list does not hold: open at the start.
-    for (ModCarChallenge& c : out.cars)
-        if (!c.open.empty() && std::none_of(out.chapters.begin(), out.chapters.end(), [&](const ModEventChapter& ch) { return ch.id == c.open; })) c.open.clear();
+    // A car opened by a chapter the list does not hold, or by an event's special race it does not hold: open at the start.
+    for (ModCarChallenge& c : out.cars) {
+        if (c.open.empty() || std::any_of(out.chapters.begin(), out.chapters.end(), [&](const ModEventChapter& ch) { return ch.id == c.open; })) continue;
+        bool special = false;
+        for (const ModEventChapter& ch : out.chapters)
+            for (const ModEvent& e : ch.events) special = special || (e.id == c.open && e.special > 0);
+        if (!special) c.open.clear();
+    }
     if (out.chapters.empty() && out.cars.empty()) {
         warn(0, "no event the game can run");
         return std::nullopt;

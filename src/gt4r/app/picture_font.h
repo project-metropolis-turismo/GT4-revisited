@@ -11,6 +11,7 @@
 #include <SDL3/SDL_render.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -118,6 +119,25 @@ public:
             const SDL_FRect& src = it->second;
             const SDL_FRect dst{x, y, src.w * k, src.h * ky};
             if (ch != ' ') SDL_RenderTexture(r, picture_, &src, &dst);
+            x += (src.w + gap_) * k;
+        }
+    }
+
+    // A line turned `degrees` (clockwise) about its centre (cx, cy) on the screen, `mul` a size on top of the font's.
+    void draw_turned(SDL_Renderer* r, const std::string& s, float cx, float cy, float px, SDL_FColor color, float degrees, float mul = 1) const {
+        if (!picture_) return;
+        const float k = px * scale_ * mul, w = width(s, px) * mul, h = height_ * k;
+        const float a = degrees * 3.14159265f / 180, c = std::cos(a), sn = std::sin(a);
+        SDL_SetTextureColorModFloat(picture_, color.r, color.g, color.b);
+        SDL_SetTextureAlphaModFloat(picture_, color.a);
+        float x = -w / 2;
+        for (const unsigned char ch : s) {
+            const auto it = glyphs_.find(ch);
+            if (it == glyphs_.end()) continue;
+            const SDL_FRect& src = it->second;
+            const float gw = src.w * k, gx = x + gw / 2; // (the glyph's centre from the line's, before the turn)
+            const SDL_FRect dst{cx + gx * c - gw / 2, cy + gx * sn - h / 2, gw, h};
+            if (ch != ' ') SDL_RenderTextureRotated(r, picture_, &src, &dst, degrees, nullptr, SDL_FLIP_NONE);
             x += (src.w + gap_) * k;
         }
     }

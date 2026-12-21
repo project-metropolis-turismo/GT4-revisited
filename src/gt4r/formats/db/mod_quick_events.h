@@ -38,6 +38,8 @@
 //   help_delay = 0.5, help_fade = 0.5 ; optional: a new help text (the cursor moved) shown after that many seconds, then
 //                                   ; brightened in over that many (default 0, 0: at once)
 //   help_shadow = 2, 2, 0.5         ; optional: a black copy of the help text that many pixels right and down, that opaque
+//   loading = NOW LOADING...        ; optional: the words on the black page before an event's race, in item_font, grey,
+//   loading_right = 603, loading_y = 410 ; (each its own line) their right end and top (default: none)
 //   item_color = 192, 192, 192      ; optional: the items' colour, 0 .. 255 (default: white under the cursor, grey else)
 //   item_shadow = 2, 2, 0.85        ; optional: a black copy of each item that many pixels right and down, that opaque
 //   cursor_rate = 30                ; optional: the item under the cursor drawn anew that many times a second (default 30)
@@ -177,6 +179,9 @@
 //                                   ; the race made won, and the next or last one opened) (words); count_x, count_y,
 //                                   ; next_x, next_y, word_gap (pixels); rate, most, figure_scale, mark_scale (each its own line)
 //
+//   [special_page]                  ; optional: an event's special race (its `special`): the page before its event's page
+//                                   ; and the pages after its Kudos (see ModEventList::SpecialPage)
+//
 //   [outcome_page]                  ; optional: before it, for an event with a time goal, its race's outcome (see
 //                                   ; ModEventList::OutcomePage): title, car, lap, time, target, won, failed, abandoned
 //                                   ; (words); its places and sizes (pixels; scales)
@@ -211,7 +216,8 @@
 //   car = <car>                     ; the car's label
 //   course = msr_fishermans_03
 //   time = 0:25.00                  ; the lap to beat: m:ss.xx, or seconds
-//   open = start                    ; when the challenge opens: start, or the id of the chapter whose events must all be won
+//   open = start                    ; when the challenge opens: start, the id of the chapter whose events must all be won,
+//                                   ; or the id of the event whose special race must be won
 //
 //   [chapter]
 //   id = ch01                       ; optional (default: its place, 1 ..), what a car's open names
@@ -248,6 +254,12 @@
 //   place = last                    ; optional: the player's start place, pole, last or 1 .. (default last)
 //   traffic = 65                    ; optional: the opponents are slower traffic, never faster than this (km/h), their
 //                                   ; bends taken at traffic_corner (default 0.85) of their speed
+//   special = 75                    ; optional: a special race on it: the Kudos its race must win (once), shown before
+//                                   ; its page and judged after its Kudos
+//   special_reward = car <car>      ; optional: what the special race gives: a car to the showroom (its car challenge,
+//                                   ; whose `open` names this event, opens)
+//   special_car = <car>             ; optional: the car the special race must be raced in
+//   special_hours = 2000-2400       ; optional: the time there (utc, else the player's clock) it must be raced in: hhmm-hhmm
 //
 // [car], [chapter] and [event] repeat; an [event] before any [chapter] goes into a chapter named after the list. A car whose
 // opening chapter is not in the list (a list of a few routes) opens at the start. Keys and the goal are read in any case; a
@@ -296,13 +308,18 @@ struct ModEvent {
     long long base_ms = 0;      // the time its par is worked out from (0: none)
     int step = 0;               // its chapter's step ([chapter] step, else the chapter's place from 0)
     float kudos = 0;            // the Kudos won in its chapter it needs
+    // A special race on it (special_*): the Kudos its race must win (0: none), its reward, the car and the hours (hhmm, the
+    // time there; -1: any) it must be raced in.
+    float special = 0;
+    std::string special_reward, special_car;
+    int special_from = -1, special_to = -1;
 };
 
 struct ModCarChallenge {
     std::string label, course;
     int paint = 0;
     long long target_ms = 0; // the lap to beat
-    std::string open;        // the chapter id whose events open it ("": at the start)
+    std::string open;        // the chapter id whose events open it, or the event id whose special race does ("": at the start)
 };
 
 struct ModEventChapter {
@@ -414,6 +431,8 @@ struct ModEventList {
         std::string picture, title, item_font, help_font, car_badges, kudos_mark, kudos_font;
         int kudos_x = 31, kudos_y = 47;
         float kudos_scale = 0;
+        std::string loading; // the words on the black page before an event's race ("": none), right-aligned
+        int loading_right = 603, loading_y = 410;
         float dim = 0, item_scale = 0; // (item_scale 0: the font's own)
         std::optional<HomeLayer> item_color; // (none: white under the cursor, grey else)
         float shadow_x = 0, shadow_y = 0, shadow_a = 0, cursor_rate = 30;
@@ -549,6 +568,23 @@ struct ModEventList {
         float rate = 8, most = 4, figure_scale = 1.5f, mark_scale = 0.8f;
     };
     std::optional<ResultsPage> results_page;
+    // An event's special race ([special_page]). Before its event's page: the tab (`title`), `heading` centred, the car and
+    // the time it must be raced in under their words (`none` without; the hours as `hours`, their figures hh.mm), the
+    // Kudos to win (`race` over `target`, right-aligned before the mark, the figure after it), `not_valid` under them when
+    // the car driven or the time there is not the special's. After the race's Kudos: the target on the left, the race's
+    // Kudos on the right (`kudos` over `gained`), `passed` or `failed` stamped over them, `achieved` or `not_achieved` under
+    // them; then, passed, `reward_title`'s page: the car won standing and `new_car`. Places in the 640 x 480 page.
+    struct SpecialPage {
+        std::string title = "Special Race!", heading = "SPECIAL RACE!", car = "Car Restriction", time = "Time Restriction", none = "NONE",
+                    hours = "%.2f - %.2f", race = "RACE", target = "TARGET", kudos = "KUDOS", gained = "GAINED", not_valid = "NOT VALID",
+                    passed = "PASSED!", failed = "FAILED", achieved = "Target Achieved!", not_achieved = "Target Not Achieved!",
+                    reward_title = "Special Race Reward!", new_car = "There is a new car in the showroom!", backdrop, reward_backdrop;
+        int heading_x = 329, heading_y = 150, car_x = 196, time_x = 461, words_y = 194, values_y = 228, target_x = 323, target_y = 322,
+            result_target_x = 170, result_gained_x = 466, result_y = 258, verdict_x = 329, verdict_y = 360, stamp_x = 477, stamp_y = 262,
+            reward_text_x = 435, reward_text_y = 180, car_x0 = 20, car_y0 = 200, car_width = 360, car_height = 200;
+        float words_scale = 1.15f, values_scale = 0.8f, stamp_scale = 2.4f, stamp_angle = -38, car_yaw = -35;
+    };
+    std::optional<SpecialPage> special_page;
     // The page before it for an event with a time goal ([outcome_page]): the kind's logo and the title (the setup page's
     // places), the car's badge and the time made in boxes under their labels (`lap` for a lap's goal, `time` else), the
     // target and the verdict under them; Cross goes on to the Kudos.
@@ -638,6 +674,9 @@ struct ModEventList {
 // A series (an event of several races, or of the points goal): run race after race, won or lost once the rest cannot change it.
 inline int series_races(const ModEvent& e) { return 1 + int(e.more.size()); }
 bool is_series(const ModEvent& e);
+// A special race's hours (special_hours) hold at `now` (seconds since 1970): the time at the event's place (its utc, else
+// the player's own clock) in them; true without hours.
+bool special_hours_hold(const ModEvent& e, long long now);
 // The points of a race's place (0 the first): 10, 6, 4, 3, 2, 1, then none.
 int series_points(int place);
 // Where a series of the Win or Points goal stands: `points` by entry (0 the player), `left` races to go, `cars` in each race.

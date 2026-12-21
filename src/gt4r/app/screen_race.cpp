@@ -854,6 +854,13 @@ public:
                 e.start_speed = setup.start_speed, e.start_kind = setup.start_kind;
                 e.start_distance = float(sim::rules::rolling_start_distance(-int(std::lround(setup.start_back)), int(std::lround(setup.start_spacing)), setup.cars, e.grid_place));
             }
+            // (ours: a mod event's traffic, standing spread out along the road ahead of the line, the front place the
+            // furthest: kTrafficFirst metres past it, kTrafficSpacing between cars)
+            if (setup.traffic_kmh > 0 && i > 0 && setup.start != race::StartType::Rolling) {
+                constexpr float kTrafficFirst = 40, kTrafficSpacing = 60;
+                e.start_kind = 1, e.start_speed = 0;
+                e.start_distance = kTrafficFirst + kTrafficSpacing * float(std::max(0, setup.cars - 2 - e.grid_place));
+            }
             if (size_t(i) < setup.test_starts.size()) e.start_speed = setup.test_starts[size_t(i)][0] / 3.6f, e.start_distance = setup.test_starts[size_t(i)][1];
             if (i == 0 && setup.row_start_kmh > 0) e.start_speed = float(setup.row_start_kmh) / 3.6f, e.start_distance = float(setup.row_start_m);
             // (A free practice, 0x3F4F10: the player's car a pit start (kind 6) in its box; the others rolling at 120 km/h from
@@ -5124,6 +5131,7 @@ public:
                     HudState game = hud_state_;
                     game.show_time = game.show_lap = game.show_position = game.show_meter = game.show_car_name = game.show_map = false;
                     game.message.clear(), game.event.clear(), game.status.clear();
+                    game.points_opacity = 0, game.event_gap.clear(), game.event_gap_opacity = 0; // (no A-spec points, no gap's line)
                     hud_->draw(ui, game);
                     // Its count: 3, 2, 1 (the game's 5 and 4 left out), then GO held 3 s, its last quarter fading.
                     HudState own = hud_state_;
@@ -5156,7 +5164,9 @@ public:
                 // picture from the front at an angle (the maker's kind 0, its left 96 x 64 texels in 64 x 32 units), its left 89 units left of the event line and its middle 22 below it, for 2.85 s with fades of
                 // 0.15 s (here with the gap's own fades). Like the line's words, not under the display's fade (✔ the original's
                 // chase race: the leader's picture by the gap over FINISH, the map gone).
-                if (float ex = 0, ey = 0; hud_state_.event_gap_car >= 0 && hud_state_.event_gap_opacity > 0 && hud_->event_line_at(hud_state_, ex, ey)) {
+                // (not under a list's own display, which shows its own gaps)
+                if (float ex = 0, ey = 0; !(own_hud_draw_ && !race_->viewing()) && hud_state_.event_gap_car >= 0 && hud_state_.event_gap_opacity > 0 &&
+                                          hud_->event_line_at(hud_state_, ex, ey)) {
                     RaceWorld::Icon icon{size_t(hud_state_.event_gap_car), ex - 89 + 32, ey + 22, hud_state_.event_gap_opacity};
                     icon.gap = true;
                     race_->draw_icons(ui, RaceHud::canvas(), std::span<const RaceWorld::Icon>(&icon, 1));
