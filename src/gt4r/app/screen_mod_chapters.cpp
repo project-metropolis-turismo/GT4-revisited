@@ -218,12 +218,14 @@ protected:
     // The page's picture: `own` (an event's backdrop, darkened by own_dim) when it is read, else [home]'s.
     void backdrop(Ui& ui, float& px, float& x0, float& level, const std::string& own = {}, float own_dim = 0) {
         px = float(Ui::kHeight) / 480.0f, x0 = (ui.width() - 640 * px) / 2, level = std::clamp(in_ / kFadeIn, 0.0f, 1.0f);
+        const float back = mod_menu::backdrop_level(level); // (after a page change: its items first, on black)
+        level = mod_menu::content_level(level);
         ui.fill(0, 0, ui.width(), Ui::kHeight, {0, 0, 0});
         SDL_Texture* t = own.empty() ? nullptr : picture(own);
         const float dim = t ? own_dim : home_.dim;
         if (!t) t = picture_;
         if (t) {
-            const float c = level * (1 - dim);
+            const float c = back * (1 - dim);
             SDL_SetTextureColorModFloat(t, c, c, c), SDL_SetTextureAlphaModFloat(t, 1);
             const SDL_FRect dst{x0, 0, 640 * px, 480 * px};
             SDL_RenderTexture(app_.renderer(), t, nullptr, &dst);

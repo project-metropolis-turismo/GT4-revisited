@@ -541,7 +541,7 @@ void App::apply_screen_changes() {
     for (auto& s : pending_) screens_.push_back(std::move(s));
     pending_.clear();
     if (screens_.empty() || screens_.back().get() == was || !page) return;
-    if (to_page) wipe_on_ = true, page_age_ = -wipe_black_seconds(); // (the black, then the wipe in)
+    if (to_page) wipe_on_ = true, wipe_in_ = false, page_age_ = -wipe_black_seconds(); // (the black, then the page builds in)
 }
 
 // --keys: each name is a pad button held for two frames and let go for six ("select+start": both

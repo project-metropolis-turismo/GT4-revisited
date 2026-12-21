@@ -249,7 +249,7 @@ public:
     // waits, black a while, then the new page wiped in from the left (its items arriving one after another:
     // app/mod_menu_arrival.h). start_wipe: the wipe in alone, from now (a race coming up as from a loading). Timings:
     // app_settings.cpp (draw_wipe).
-    void start_wipe() { wipe_on_ = true, wipe_hold_ = false, page_age_ = 0; }
+    void start_wipe() { wipe_on_ = wipe_in_ = true, wipe_hold_ = false, page_age_ = 0; }
     // Seconds since the page on top came up from the black (below 0: still covered).
     float page_age() const { return page_age_; }
     void pop() { ++pops_; }
@@ -421,7 +421,8 @@ private:
     std::string data_dir_, config_path_;
     MenuInput menu_;
     std::vector<std::unique_ptr<Screen>> screens_, pending_;
-    bool wipe_on_ = false;   // (the black, then the wipe in: page_age_ from below 0)
+    bool wipe_on_ = false;   // (the black, then the page: page_age_ from below 0)
+    bool wipe_in_ = false;   // (start_wipe: black wiped off the picture from its left)
     float page_age_ = 1e9f;  // page_age
     // (a change to or from a page that wipes in waits while the page on top is wiped out: wipe_out_ its seconds so far)
     bool wipe_hold_ = false;

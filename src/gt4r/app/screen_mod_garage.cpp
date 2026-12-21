@@ -110,10 +110,12 @@ public:
     void render(App&, Ui& ui) override {
         SDL_Renderer* r = app_.renderer();
         const float px = float(Ui::kHeight) / 480.0f, x0 = (ui.width() - 640 * px) / 2;
-        const float level = std::clamp(in_ / kFadeIn, 0.0f, 1.0f);
+        const float fade = std::clamp(in_ / kFadeIn, 0.0f, 1.0f);
+        // (after a page change: its items first, on black)
+        const float level = mod_menu::content_level(fade), back = mod_menu::backdrop_level(fade);
         ui.fill(0, 0, ui.width(), Ui::kHeight, {0, 0, 0});
         if (picture_) {
-            const float c = level * (1 - home_.dim);
+            const float c = back * (1 - home_.dim);
             SDL_SetTextureColorModFloat(picture_, c, c, c);
             const SDL_FRect dst{x0, 0, 640 * px, 480 * px};
             SDL_RenderTexture(r, picture_, nullptr, &dst);

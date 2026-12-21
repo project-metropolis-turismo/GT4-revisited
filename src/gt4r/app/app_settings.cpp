@@ -323,13 +323,14 @@ void App::draw_fps(bool own_page) {
     SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
 }
 
-// A mod's page change, as measured from the game's: the page on top wiped out to black by an edge crossing the page from
-// its left in kOut (black left of it, over a soft band a seventh of the page wide) while the change waits
-// (apply_screen_changes); black for kBlack; then the new page wiped in from the left in kIn (black right of the edge).
-// Drawn with the UI's own fills over the page, in its units. A frame's time counts kMostStep at most (a page's first
-// frame reading its pictures does not skip the wipe).
+// A mod's page change, as measured from the game's: the page on top wiped out to black by a straight edge crossing the
+// page from its left in kOut (black left of it, over a soft band 150 of the page's 640 pixels wide) while the change
+// waits (apply_screen_changes); black for kBlack; then the new page builds itself in (its items arriving on black, its
+// backdrop brightening in after them: app/mod_menu_arrival.h). start_wipe: black wiped off the picture from its left in
+// kIn. Drawn with the UI's own fills, in its units. A frame's time counts kMostStep at most (a page's first frame
+// reading its pictures does not skip it).
 namespace {
-constexpr float kOut = 0.27f, kBlack = 0.5f, kIn = 0.2f, kMostStep = 0.05f;
+constexpr float kOut = 0.25f, kBlack = 0.6f, kIn = 0.2f, kMostStep = 0.05f;
 }
 
 bool App::wipe_out_done() const { return wipe_out_ >= kOut; }
@@ -337,7 +338,7 @@ float App::wipe_black_seconds() { return kBlack; }
 
 void App::draw_wipe() {
     const float dt = std::min(float(double(frame_time_ns()) / 1e9), kMostStep);
-    const float w = ui_->width(), h = float(Ui::kHeight), band = 640.0f * h / 480.0f / 7;
+    const float w = ui_->width(), h = float(Ui::kHeight), band = 150.0f * h / 480.0f;
     constexpr int kStrips = 24;
     const auto black = [&](float x0, float x1, float a) {
         x0 = std::max(0.0f, x0), x1 = std::min(w, x1);
@@ -361,6 +362,10 @@ void App::draw_wipe() {
     const float t = page_age_;
     page_age_ += dt;
     if (t < 0) return black(0, w, 1); // (the black, the new page under it)
+    if (!wipe_in_) { // (a page: it builds itself in from black, app/mod_menu_arrival.h)
+        wipe_on_ = false;
+        return;
+    }
     // The wipe in: black right of the edge, the page fading into it over the band before the edge.
     const float edge = (w + band) * std::clamp(t / kIn, 0.0f, 1.0f);
     black(edge, w, 1);

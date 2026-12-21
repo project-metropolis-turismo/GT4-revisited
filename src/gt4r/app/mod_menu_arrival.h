@@ -18,4 +18,17 @@ inline Arrival& arrival() {
     return a;
 }
 
+// A page come up from a page change's black: its words and pictures brighten in over kContentIn from the first, its
+// backdrop only from kBackdropAfter, over kBackdropIn (its items arrive on black first). `fade`: the page's own fade,
+// for one not under a page change.
+constexpr float kContentIn = 0.25f, kBackdropAfter = 0.27f, kBackdropIn = 0.3f;
+inline float content_level(float fade) {
+    const float age = arrival().age;
+    return age >= kArrived ? fade : age <= 0 ? 0.0f : age >= kContentIn ? 1.0f : age / kContentIn;
+}
+inline float backdrop_level(float fade) {
+    const float t = (arrival().age - kBackdropAfter) / kBackdropIn;
+    return arrival().age >= kArrived ? fade : t <= 0 ? 0.0f : t >= 1 ? 1.0f : t;
+}
+
 } // namespace gt4r::mod_menu
