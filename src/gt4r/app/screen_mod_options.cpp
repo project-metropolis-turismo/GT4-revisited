@@ -69,6 +69,7 @@ public:
     }
 
     bool follows_aspect() const override { return true; }
+    gt3r::TouchLayout touch_layout() const override { return gt3r::TouchLayout::Menu; } // (read by the pad, as the game's menus)
 
     void update(App& app, double dt) override {
         if (!music_.empty() && !app.audio().music_playing() && !app.audio().play_music_file(music_, true, audio::stream_request(kMusicLevel)))

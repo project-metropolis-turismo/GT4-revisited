@@ -63,6 +63,7 @@ public:
     }
 
     bool follows_aspect() const override { return true; }
+    gt3r::TouchLayout touch_layout() const override { return gt3r::TouchLayout::Menu; } // (read by the pad, as the game's menus)
 
     void update(App& app, double dt) override {
         // Back from the list: the front page's music again (the list's own was playing, or a race took it).

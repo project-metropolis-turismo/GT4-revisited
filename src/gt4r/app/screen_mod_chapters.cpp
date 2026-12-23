@@ -81,6 +81,7 @@ public:
             if (t) SDL_DestroyTexture(t);
     }
     bool follows_aspect() const override { return true; }
+    gt3r::TouchLayout touch_layout() const override { return gt3r::TouchLayout::Menu; } // (read by the pad, as the game's menus)
 
 protected:
     // A picture of the mod's files, loaded once ("": none).
