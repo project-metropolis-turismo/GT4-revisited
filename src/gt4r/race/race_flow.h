@@ -9,6 +9,7 @@
 #include "gt4r/race/simulation.h"
 
 #include <algorithm>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -74,9 +75,10 @@ struct FlowSetup {
 // entries with a strictly better time (ms; -1 none, as the program's 0x157529FF, behind every time), ties to the earlier
 // entry first, each entry taking the first place not taken from its count on. Entry 0 the player's.
 std::vector<int> qualify_places(std::span<const s64> best_ms);
-// The free practice's starts (DynamicsConductorFreePractice::vf30 0x3F4F10): the player's car kind 6 (❓ the pit's), every other
-// car a rolling start of kind 5 at 120 km/h, (300 + 24 x its number) metres behind the line. Metres (below 0 behind).
-constexpr float qualify_start_distance(size_t car) { return -float(300 + 24 * int(car)); }
+// The free practice's starts (DynamicsConductorFreePractice::vf30 0x3F4F10): the player's car kind 6 (a pit start: in its box,
+// race_start.h), every other car a rolling start of kind 5 at 120 km/h, (300 + 200 x its number) metres behind the line.
+// Metres (below 0 behind).
+constexpr float qualify_start_distance(size_t car) { return -float(300 + 200 * int(car)); }
 constexpr float kQualifyStartKmh = 120;
 
 // The time limit an event's RACE row gives (its u16 +0x18, minutes; 0x35E108 copies it to the rule block's +0x38): ms, 0 none.
@@ -114,6 +116,7 @@ public:
         s64 seen_units = -1;    // the race clock when it was seen to finish here (an online race's car finishes by its owner's)
         s64 base_ms = 0;        // F + 0x614: the moment its times count from (ms)
         s64 start_ms = 0;       // (FlowSetup::player_clock: its crossing of the line, the whole run's)
+        s64 line_ms = -1;       // the race clock at its last lap's crossing of the line (ms; -1 none): a test's too, whose base stays
         u8 mark = 0;            // F + 0x65B: 1 before the section's start, 2 past it
         u8 back = 0;            // F + 0x4B0: backward crossings of the line not yet taken back
         s64 last_lap_ms = -1, best_lap_ms = -1;
@@ -191,6 +194,8 @@ public:
     int steps_since_start() const { return started_steps_; }
     std::vector<ResultRow> results() const;
     const FlowSetup& setup() const { return setup_; }
+    // Ours: a car's distance along the race (its crossings' laps and its place on the lap; behind the line before the first).
+    float race_distance(size_t i, const CarState& c) const { return progress(i, c); }
 
 private:
     float progress(size_t i, const CarState& c) const;
@@ -213,22 +218,31 @@ private:
     int player_finish_steps_ = -1, started_steps_ = -1;
 };
 
+// The race's words the results' rows are written with (the race text's keys).
+struct ResultWords {
+    std::string lap = "Lap", laps = "Laps"; // WordOfLap, WordOfLaps: one lap short and several
+    std::string running;                    // Running: every row's time until its car finishes (0x3E0530, from ResultArcade::vf2)
+};
+
 // The results page's rows as the program keeps them (ResultArcade, docs/formats/race_flow.md "The
 // results"): a row per place; a car's row is written for good when it finishes (its time: the
 // winner's total, the others' gap to it, or the laps short of it), and while the page is up and
-// cars still run, the rows of the running cars follow the race's order (their names, no time).
+// cars still run, the rows of the running cars follow the race's order (their names, and the race's
+// word for a car still running, "Running...", in the time's place).
 // Each row has a "changed" mark the page takes once (CB_STABLE).
 class ResultBoard {
 public:
     struct Row {
         int car = -1;     // the car shown (-1 none yet)
-        std::string time; // " 1'23.456", "+0'01.234", "+1Lap"; empty while the car runs
+        std::string time; // " 1'23.456", "+0'01.234", "+1Lap"; the running word while the car runs
         bool changed = false;
         bool fixed = false; // the car has finished
     };
-    // `lap_word` / `laps_word`: the race's words for one lap and several (WordOfLap, WordOfLaps). `time_limit`: a race with a
-    // time limit (ResultArcade +0x50 = 1, 0x3DF0A4): its rows by laps.
-    void begin(size_t cars, size_t player, std::string lap_word = "Lap", std::string laps_word = "Laps", bool time_limit = false);
+    using Words = ResultWords;
+    // `time_limit`: a race with a time limit (ResultArcade +0x50 = 1, 0x3DF0A4): its rows by laps.
+    void begin(size_t cars, size_t player, Words words = {}, bool time_limit = false);
+    // The race's words, also once the rows are made: the running cars' rows take the new running word.
+    void set_words(Words words);
     // The cars that finished in a step, in that order (RaceFlow::Events::finished).
     void finished(const RaceFlow& flow, std::span<const size_t> cars);
     // While the page is up: the running cars' rows from the race's order now.
@@ -253,7 +267,62 @@ private:
     s64 leader_ms_ = 0;
     int leader_laps_ = 0;
     bool time_limit_ = false;
-    std::string lap_word_, laps_word_;
+    Words words_;
+};
+
+// The visit's best lap or test run (RaceOrganization +0x928 .. +0x968: up to 16 section times and
+// the run's total time, updated by 0x35E550 -> 0x3C0CC8 -> 0x3BB8C8 independently of the ghost
+// recorder so pace-car training tests and runs with the ghost switched off still post sector and
+// finish diffs via 0x35E6B0 and 0x35E740).
+struct BestRunRecord {
+    static constexpr size_t kMaxSections = 16;
+
+    s64 total_ms = -1;                 // best run's total or lap time (-1 none yet)
+    std::vector<s64> sections;         // best run's cumulative time at each section (-1 not passed)
+    std::vector<s64> current_sections; // current lap or run's section times so far
+
+    void clear_all() {
+        total_ms = -1;
+        sections.clear();
+        current_sections.clear();
+    }
+    void begin_run() { current_sections.clear(); }
+
+    // Compare a section crossing against the best run's time at `section` (0x35E6B0).
+    std::optional<s64> section_diff(size_t section, s64 ms) const {
+        if (section >= kMaxSections || ms < 0 || section >= sections.size() || sections[section] < 0) return std::nullopt;
+        return ms - sections[section];
+    }
+
+    // Record the current run's time at `section` (0x35E428 -> 0x3C0C60 -> 0x3B6A00).
+    void record_section(size_t section, s64 ms) {
+        if (section >= kMaxSections || ms < 0) return;
+        if (current_sections.size() <= section) current_sections.resize(section + 1, -1);
+        current_sections[section] = ms;
+    }
+
+    // Compare a finished run or lap against the best run's total time (0x35E740).
+    std::optional<s64> finish_diff(s64 ms) const {
+        if (ms <= 0 || total_ms <= 0) return std::nullopt;
+        return ms - total_ms;
+    }
+
+    // Commit a completed lap or passed test run (0x35E550 -> 0x3C0CC8 -> 0x3BB8C8).
+    bool finish(s64 ms) {
+        if (ms <= 0) return false;
+        if (total_ms <= 0 || ms < total_ms) {
+            total_ms = ms;
+            sections = current_sections;
+            return true;
+        }
+        return false;
+    }
+
+    // Replace the best run from a loaded ghost or logger lap.
+    void load(s64 ms, std::vector<s64> secs = {}) {
+        total_ms = ms;
+        sections = std::move(secs);
+    }
 };
 
 // The results page's time for a row: " M'SS.mmm" for the winner (`plus` false), "+M'SS.mmm" for a gap.

@@ -69,13 +69,6 @@ struct Setup {
     std::shared_ptr<audio::RacePlaylist> playlist;
 };
 
-int view_of(const std::string& option) { // (0x388D40)
-    return option == "OVERLOOK" ? race::DriveCamera::kChase : option == "BONNET" ? race::DriveCamera::kRoof : race::DriveCamera::kInCar;
-}
-std::string option_of(int view) { // (0x388D80)
-    return view == race::DriveCamera::kChase ? "OVERLOOK" : view == race::DriveCamera::kRoof ? "BONNET" : "SUBJECTIVE";
-}
-
 Setup setup_from_env() {
     Setup s;
     s.scripted = true;
@@ -125,9 +118,12 @@ void fit_tires(App& app, sim::Equipment& eq, int kind) {
 class SplitRace {
 public:
     SplitRace(App& app, const Setup& setup) : setup_(setup) {
+        customs_ = gt3r::race::load_custom_cameras(app.config()); // (the players' own cameras that are enabled, after the game's views)
+        std::erase_if(customs_, [](const gt3r::race::CustomCamera& c) { return !c.enabled; });
         WorldSetup ws;
         ws.course = setup.course;
         ws.players = int(kPlayers);
+        ws.split_screen = true;
         // (a car the computer drives: its driver, the computer drivers' own, takes it for the whole run)
         for (size_t i = 0; i < kPlayers; ++i)
             if (setup.auto_drive[i]) ws.computer_cars = u8(ws.computer_cars | 1u << i);
@@ -221,8 +217,9 @@ public:
             for (size_t i = 0; i < kPlayers; ++i) fs.crossings.push_back(world_->start_crossings(i));
         } else fs.sectors = splits_;
         flow_.begin(fs, world_->cars());
+        world_->begin_animations(float(flow_.hold_total()) / 60);
         for (size_t i = 0; i < kPlayers; ++i) world_->set_crossings(i, flow_.car(i).counter), world_->set_back_crossings(i, flow_.car(i).back), world_->set_rank(i, flow_.place(i));
-        board_.begin(kPlayers, 0, lap_words_[0], lap_words_[1]);
+        board_.begin(kPlayers, 0, result_words_);
         arrivals_.reset(splits_.size() + 1);
         history_.clear(), prev_cars_.clear();
         replaying_ = false, replay_done_ = false, steps_ = 0;
@@ -251,6 +248,7 @@ public:
                 return;
             }
             ++replay_at_;
+            world_->animate_on(1, history_[replay_at_]);
             for (size_t i = 0; i < kPlayers; ++i) step_half(i, history_[replay_at_][i]);
             if (audio::RaceSound* sound = world_->sound()) sound->set_replay_shot(half_[0].tv_valid && !half_[0].start_camera.active());
             hear(history_[replay_at_], false);
@@ -318,11 +316,13 @@ public:
     void start_replay() {
         if (history_.empty() || replaying_) return;
         replaying_ = true, replay_done_ = false, replay_at_ = 0;
+        world_->begin_animations(float(flow_.hold_total()) / 60), world_->animate_on(1, history_[0]); // (the replay's first picture: the run's first step)
         prev_cars_.clear();
         if (audio::RaceSound* sound = world_->sound()) sound->replay();
         world_->clear_effects();
         for (size_t i = 0; i < kPlayers; ++i) {
             half_[i].camera.reset(history_[0][i]);
+            half_[i].heard_vel.reset();
             half_[i].replay_camera.reset(), half_[i].tv_valid = false;
             begin_start_camera(i, true);
         }
@@ -336,10 +336,16 @@ public:
     bool halves() const { return !replaying_ || setup_.replay_split; }
 
     void next_view(size_t i) {
+        std::vector<int> views(std::begin(race::DriveCamera::kViews), std::end(race::DriveCamera::kViews));
+        for (const gt3r::race::CustomCamera& c : customs_) views.push_back(race::DriveCamera::kCustom + c.id);
         size_t at = 0;
-        for (size_t k = 0; k < std::size(race::DriveCamera::kViews); ++k)
-            if (race::DriveCamera::kViews[k] == half_[i].mount) at = k;
-        half_[i].mount = race::DriveCamera::kViews[(at + 1) % std::size(race::DriveCamera::kViews)];
+        for (size_t k = 0; k < views.size(); ++k)
+            if (views[k] == half_[i].mount) at = k;
+        half_[i].mount = views[(at + 1) % views.size()];
+    }
+    // The half's own camera in view (engine race/custom_cameras.h), or null.
+    const gt3r::race::CustomCamera* custom(size_t i) const {
+        return race::DriveCamera::custom(half_[i].mount) ? gt3r::race::find_custom_camera(customs_, half_[i].mount - race::DriveCamera::kCustom) : nullptr;
     }
     int mount(size_t i) const { return half_[i].mount; }
     void set_look_back(size_t i, bool on) { half_[i].look_back = on; }
@@ -374,10 +380,14 @@ public:
             seen.fov = 2 * std::atan(std::tan(pose.fov * 0.5f) / view.lens);
             world_->render(ui, rect, cars, seen, i, pose.body_hidden ? int(i) : -1, int(i));
             // The rear-view mirror of the in-car view, while the race is driven.
-            if (!replaying_ && half_[i].mount == race::DriveCamera::kInCar && pose.body_hidden && !half_[i].look_back && !half_[i].start_camera.active()) {
+            // (one of the player's own cameras with its mirror on: the in-car view's, looking back, at the same place)
+            const gt3r::race::CustomCamera* own = custom(i);
+            const bool mirror = half_[i].mount == race::DriveCamera::kInCar ? pose.body_hidden : own && own->mirror;
+            if (!replaying_ && mirror && !half_[i].look_back && !half_[i].start_camera.active()) {
                 const float kx = side_by_side() ? rect.w / view.picture[0] : std::min(whole.h * 4 / 3, whole.w) / view.picture[0], ky = rect.h / view.picture[1];
                 const float x = side_by_side() ? rect.x + view.mirror[0] * kx : rect.x + rect.w / 2 + (view.mirror[0] - view.picture[0] / 2) * kx;
-                world_->render_mirror(ui, {x, rect.y + view.mirror[1] * ky, view.mirror[2] * kx, view.mirror[3] * ky}, cars, pose, int(i), int(i), view.mirror_zoom, view.mirror[3]);
+                const race::ViewPose from = own ? half_[i].camera.pose(cars[i], world_->visual(i).body_matrix(cars[i]), world_->visual(i).mounts(), race::DriveCamera::kInCar, false) : pose;
+                world_->render_mirror(ui, {x, rect.y + view.mirror[1] * ky, view.mirror[2] * kx, view.mirror[3] * ky}, cars, from, int(i), int(i), view.mirror_zoom, view.mirror[3]);
             }
         }
         const float line = whole.h * 2 / 448;
@@ -401,6 +411,8 @@ public:
         h.tires_on = !replaying_ && world_->wears_tires();
         for (int w = 0; w < 4; ++w) h.tire_rgb[w] = h.tires_on ? race::tire_color(world_->tire_level(i, w)) : 0;
         h.suggested_gear = replaying_ || finished(i) ? -1 : world_->suggested_gear(i);
+        h.suggested_blink = h.suggested_gear > 0 && world_->suggested_gear_blinks(i);
+        h.shift_lamp = world_->shift_lamp(i);
         h.lateral_g = replaying_ ? 0 : me.lateral_g;
         h.red_line = spec.red_line, h.rev_limit = spec.rev_limit;
         h.cars.clear();
@@ -445,14 +457,14 @@ public:
             h.event_opacity = std::min(1.0f, float(me.event_steps) / 9.0f) * window(me.event_steps, 3.0f, 0.15f);
         }
         if (me.gap_steps >= 0 && me.gap_steps < 200) {
-            if (me.gap_laps > 0) h.event_gap = "+" + std::to_string(me.gap_laps) + lap_words_[me.gap_laps > 1 ? 1 : 0];
+            if (me.gap_laps > 0) h.event_gap = "+" + std::to_string(me.gap_laps) + (me.gap_laps > 1 ? result_words_.laps : result_words_.lap);
             else h.event_gap = (me.gap_ms < 0 ? "-" : "+") + race::format_lap_time(std::abs(me.gap_ms));
             h.event_gap_lead = me.gap_laps == 0 && me.gap_ms < 0;
             h.event_gap_opacity = window(me.gap_steps, 3.0f, 0.15f);
         }
     }
 
-    void set_lap_words(std::string one, std::string several) { lap_words_[0] = std::move(one), lap_words_[1] = std::move(several); }
+    void set_result_words(race::ResultBoard::Words w) { result_words_ = w, board_.set_words(std::move(w)); }
     void set_choice(size_t i, const RaceWorld::PlayerChoice& c) { world_->set_player(c, i); }
     RaceWorld& world() { return *world_; }
     const race::RaceFlow& flow() const { return flow_; }
@@ -461,6 +473,7 @@ public:
 
 private:
     // What a player's half keeps.
+    std::vector<gt3r::race::CustomCamera> customs_;
     struct Half {
         int mount = race::DriveCamera::kInCar;
         bool look_back = false;
@@ -469,6 +482,7 @@ private:
         race::ReplayCamera replay_camera;
         race::ViewPose tv, tv_prev;
         bool tv_valid = false, tv_prev_valid = false, cut = false;
+        audio::CameraVelocity heard_vel;
         int gear_shown = 1;
         float gear_flash = 0, lateral_g = 0, distance = 0;
         course::Vec3 last_v;
@@ -540,7 +554,13 @@ private:
             pose.fov = race::shown_angle(pose.fov);
             return pose;
         }
-        const int mount = replaying_ ? race::DriveCamera::kChase : h.mount;
+        if (const gt3r::race::CustomCamera* own = replaying_ ? nullptr : custom(i)) {
+            const race::CarVisual& v = world_->visual(i);
+            race::DriveCamera::BodyShape shape;
+            shape.hood = &v.hood_profile(), shape.lo = v.bounds_min(), shape.hi = v.bounds_max(), shape.wheelbase = v.spec().wheelbase;
+            return h.camera.custom_pose(c, body, v.mounts(), *own, shape, h.look_back);
+        }
+        const int mount = replaying_ || race::DriveCamera::custom(h.mount) ? race::DriveCamera::kChase : h.mount;
         pose = h.camera.pose(c, body, world_->visual(i).mounts(), mount, h.look_back);
         if (mount == race::DriveCamera::kRoof) pose.fov = race::shown_angle(pose.fov);
         return pose;
@@ -564,9 +584,14 @@ private:
             audio::SoundListener l;
             l.position = {pose.eye.x, pose.eye.y, pose.eye.z};
             l.right = {m[0], m[4], m[8]}, l.up = {m[1], m[5], m[9]}, l.forward = {-m[2], -m[6], -m[10]};
-            l.velocity = cars[i].velocity;
             const bool own = !half_[i].start_camera.active() && !replaying_;
-            l.kind = pose.body_hidden ? audio::SoundListener::Kind::InCar : own && half_[i].mount == race::DriveCamera::kChase ? audio::SoundListener::Kind::Chase : audio::SoundListener::Kind::Other;
+            const bool chase = half_[i].mount == race::DriveCamera::kChase || (custom(i) && custom(i)->mount == gt3r::race::CustomCamera::Mount::Follow);
+            // (the camera's own velocity; at a cut the car's it rides on, none beside the course)
+            Half& h = half_[i];
+            const bool opening = h.start_camera.active(), course = replaying_ && h.tv_valid;
+            const std::optional<race::Vec3> velocity = h.heard_vel.step(l.position, {opening, course, h.mount, h.look_back}, h.cut);
+            l.velocity = velocity ? *velocity : opening || course ? race::Vec3{} : cars[i].velocity;
+            l.kind = pose.heard_in_car ? audio::SoundListener::Kind::InCar : own && chase ? audio::SoundListener::Kind::Chase : audio::SoundListener::Kind::Other;
             at.push_back(l);
         }
         world_->present(cars, at, live);
@@ -585,7 +610,7 @@ private:
     std::vector<race::CarState> prev_cars_, blended_;
     std::vector<std::vector<race::CarState>> history_;
     std::vector<float> splits_;
-    std::string lap_words_[2] = {"Lap", "Laps"};
+    race::ResultBoard::Words result_words_;
     race::StartType start_type_ = race::StartType::Ten;
     int start_seconds_ = 0, steps_ = 0;
     float blend_ = 1;
@@ -617,7 +642,7 @@ public:
                 const std::string* v = it == setup_.options.end() ? nullptr : std::get_if<std::string>(&it->second);
                 return v ? *v : std::string();
             };
-            setup_.view = {view_of(text("view_type")), view_of(text("view_type_2p"))};
+            setup_.view = {race::DriveCamera::of_option(text("view_type")), race::DriveCamera::of_option(text("view_type_2p"))};
             const auto flag = [&](const char* name, bool otherwise) {
                 const auto it = setup_.options.find(name);
                 const s32* v = it == setup_.options.end() ? nullptr : std::get_if<s32>(&it->second);
@@ -631,7 +656,7 @@ public:
         }
         settings_ = menu::settings_from(setup_.options);
         if (menus_) {
-            setup_.side_by_side = settings_.wide;
+            setup_.side_by_side = app.video().split_side_by_side; // (Settings > Display > Two-player split)
             for (size_t i = 0; i < kPlayers; ++i) setup_.choice[i] = player_choice(i);
         }
         if (!app.vfs()->exists("crs/" + setup_.course) && setup_.course.rfind("r_", 0) == 0) {
@@ -643,8 +668,7 @@ public:
         else try {
                 race_ = std::make_unique<SplitRace>(app, setup_);
                 hud_ = std::make_unique<RaceHud>(app, race_->world().course().section(course::kSlotMiniMap));
-                race_->set_lap_words(hud_->word("WordOfLap"), hud_->word("WordOfLaps"));
-                race_->board().begin(kPlayers, 0, hud_->word("WordOfLap"), hud_->word("WordOfLaps"));
+                race_->set_result_words({hud_->word("WordOfLap"), hud_->word("WordOfLaps"), hud_->word("Running")});
                 if (!setup_.options.empty()) hud_->set_mph(std::string(settings_.velocity.name).find("mph") != std::string::npos);
             } catch (const std::exception& e) {
                 error_ = e.what();
@@ -813,7 +837,7 @@ private:
     std::array<std::pair<u32, u32>, kPlayers> read_controls(App& app) {
         std::array<std::pair<u32, u32>, kPlayers> down{};
         for (size_t i = 0; i < kPlayers; ++i) {
-            inputs_[i] = input::read_player(app.input(), int(i), controllers_.port[i], wheel_, race_->replaying() ? input::Mode::Watch : input::Mode::Drive);
+            inputs_[i] = input::read_player(app.input(), int(i), wheel_, race_->replaying() ? input::Mode::Watch : input::Mode::Drive);
             down[i] = {inputs_[i].views & ~last_views_[i], inputs_[i].menu & ~last_menu_[i]};
             last_views_[i] = inputs_[i].views, last_menu_[i] = inputs_[i].menu;
         }
@@ -904,7 +928,7 @@ private:
             menu::GameState& g = menus_->game();
             if (setup_.playlist) playlist_to(*setup_.playlist, g.bgm_playlist);
             pictures_to_options(g.options);
-            if (race_) g.options["view_type"] = option_of(race_->mount(0)), g.options["view_type_2p"] = option_of(race_->mount(1)); // (0x32F838)
+            if (race_) g.options["view_type"] = std::string(race::DriveCamera::option(race_->mount(0))), g.options["view_type_2p"] = std::string(race::DriveCamera::option(race_->mount(1))); // (0x32F838)
             g.during_quick_menu = false;
             g.next_sequence.clear();
             g.last_sequence = "split_battle";
@@ -939,6 +963,7 @@ private:
             return V::number(0);
         };
         result_ = std::make_unique<race::StrobePlayer>(result_movie_, host); // (at its frame 0: the movie plays itself on)
+        result_->smooth(true); // (its 12 frames a second drawn between)
     }
 
     static std::string upper(std::string s) {

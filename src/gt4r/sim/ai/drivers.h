@@ -13,6 +13,7 @@
 // they drive.
 
 #include "gt4r/formats/course/ai_line.h"
+#include "vfs/vfs.h"
 #include "gt4r/race/simulation.h"
 #include "gt4r/sim/ai/course_lines.h"
 #include "gt4r/sim/ai/tables.h"
@@ -137,6 +138,8 @@ public:
     virtual bool wear_on() const { return false; }
     // SCPS-17001 v1.05's program: its own rules where they differ from v1.01's.
     virtual bool japan() const { return false; }
+    // SCCS-60002 v1.00's program.
+    virtual bool simplified_chinese() const { return false; }
     // The wear phase's and the pits' marks of a car (false: not known, the field keeps what the pit stops give it): on the pit
     // lane (F +0x4B1 bit 4) and a tire not scrubbed in, worn out or gone (F +0x5C2, 0x353218).
     virtual bool marks(size_t, bool& lane, bool& tire_out) const {
@@ -167,6 +170,7 @@ public:
     }
     bool wear_on() const override { return s_->wear_rules().tread_on != 0 || s_->wear_rules().second_on != 0; }
     bool japan() const override { return s_->japan(); }
+    bool simplified_chinese() const override { return s_->simplified_chinese(); }
     bool finished(size_t i) const override { return s_->gt4_record(i).phases.finished != 0; }
     // The collision step's front and rear flags of the car's body (+0x434 / +0x438) as the last step left them.
     bool hits(size_t i, bool& front, bool& rear) const override {
@@ -188,11 +192,13 @@ public:
     // The same over any cars (kept by the caller while the field lives).
     Field(const Cars& cars, const course::AiData& data, const Program& program, std::span<const size_t> computer, const Pace& pace = {});
     ~Field();
-    // With the course's driver file read from the disc (crs/<course>.ad). Throws std::runtime_error without one.
+    // With the course's driver file read from the disc (crs/<course>.ad), a mod's first when `vfs` is given. Throws
+    // std::runtime_error without one.
     static std::unique_ptr<Field> open(Disc& disc, const std::string& course, const Session& session, std::span<const size_t> computer,
-                                       const Pace& pace = {});
-    // The file of a course (crs/<course>.ad), nullopt when the disc has none.
-    static std::optional<course::AiData> read(Disc& disc, const std::string& course);
+                                       const Pace& pace = {}, const gt3r::Vfs* vfs = nullptr);
+    // The file of a course (crs/<course>.ad): through `vfs` when given (a mod's replacing the disc's, as the course file
+    // itself is read), else the disc's; nullopt when there is none.
+    static std::optional<course::AiData> read(Disc& disc, const std::string& course, const gt3r::Vfs* vfs = nullptr);
 
     // The inputs during a start's countdown: the engines held around their shift speed.
     void hold(std::span<race::CarInput> inputs);
@@ -234,6 +240,10 @@ public:
     // The B-spec driver's skill (0x468C50, bspec_skill.h): its arcs', braking and alongside multipliers (D +0xB8 / +0xBC /
     // +0xC0), set at the race's start after set_bspec.
     void set_bspec_skill(size_t car, gt3r::ee::F corner, gt3r::ee::F brake, gt3r::ee::F alongside);
+    // Ours: a computer car driven as traffic: never faster than `cap` (m/s), its arcs taken at `corner` times their speed, left
+    // out of the rubber band (a mod event's slower cars).
+    void set_traffic(size_t car, gt3r::ee::F cap, gt3r::ee::F corner);
+    bool traffic_car(size_t car) const;
     // The B-spec driver's record of the race (car +0x8C, 0x40 bytes: bspec_skill.h's BSpecRecord) as the race starts with it
     // and the car's class (bspec_class of the parameter block's +0xFE0); during the race it gains experience (0x4684A8):
     // at each new segment of an arc taken within 30 km/h of its speed, in the speed bins of table a; at each braking point,
@@ -384,6 +394,12 @@ public:
     // For checks of a steering mode this program does not use: T[2] set (the PD steering at 2 or more).
     void set_steer_mode(u8 mode) { tables_.tuning.steer_mode = mode; }
     Probe probe_get(size_t car) const;
+    // The car's driver in its record as the program lays it out (the driver object at car +0x14: a best lap's recorder keeps it
+    // with the car, 0x35AB08). store_plan writes the plan's bytes over `record` (0x10A0 bytes). load_plan takes them (0x35ABA8)
+    // once the car stands at the record's place (Session::load_moment); a record without a plan (its next speed 0) has the
+    // driver plan from that place on line 7.
+    void store_plan(size_t car, std::span<u8> record) const;
+    void load_plan(size_t car, std::span<const u8> record);
     // 0x4674F0: the speed of line point i of the car's line.
     gt3r::ee::F probe_corner_speed(size_t car, int i);
     // 0x463EA8: the point bookkeeping and the braking; the throttle multiplier (the state changes as the routine's).
@@ -404,6 +420,7 @@ private:
     void bookkeeping_shift(Driver& d);
     void replan(Driver& d);
     gt3r::ee::F corner_speed(const Driver& d, int i);
+    gt3r::ee::F traffic_speed(const Driver& d, gt3r::ee::F v, bool arc) const;
     gt3r::ee::F ai_grip(const Driver& d, int surface) const;
     void speed_control(Driver& d, gt3r::ee::F target, gt3r::ee::F gain);
     void steer_to(Driver& d, gt3r::ee::F target);

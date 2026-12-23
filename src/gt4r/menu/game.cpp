@@ -58,19 +58,26 @@ const Default kDefaults[] = {
 
 } // namespace
 
+std::string game_zone_of(const std::string& region) {
+    return region == "us" ? "US" : region == "uk" ? "EU" : region == "kr" ? "KR" : region == "cn" ? "CN" : "JP";
+}
+
 void GameState::option_defaults(const std::string& region) {
     options.clear();
     for (const Default& d : kDefaults) options[d.name] = d.value;
     // MOption::setGameZoneDefault (0x435D48): the zone by the program's region, by its name
-    // (0 UNDEF, 1 JP, 2 US, 3 UK, 4 EU, 5 KR; table 0x622DA8).
-    options["game_zone"] = std::string(region == "us" ? "US" : region == "uk" ? "EU" : region == "kr" ? "KR" : "JP");
+    // (0 UNDEF, 1 JP, 2 US, 3 UK, 4 EU, 5 KR; table 0x622DA8; the Simplified Chinese program
+    // adds 6 CN, 0x625A08 in SCCS-60002).
+    options["game_zone"] = game_zone_of(region);
     // Miles and horsepower where the game is sold with them (the option pages' own names).
     const bool imperial = region == "us" || region == "uk";
     options["unit_velocity"] = std::string(imperial ? "MPH" : "KMPH");
     options["unit_power"] = std::string(region == "us" ? "HP" : region == "uk" ? "BHP" : "PS");
     options["unit_torque"] = std::string(region == "us" || region == "uk" ? "FTLB" : "KGFM");
-    // Japan's reset (0x42EEC0): language_for_unit the console's language, the units by it.
-    if (!unit_language.empty()) options["language_for_unit"] = unit_language, units_by_language(unit_language);
+    // Japan's reset (0x42EEC0): the language (+0x0C) and language_for_unit (+0x10) both the console's language (the
+    // program's language 0x61BEC8), the units by it. The language picks the race display's pictures and words
+    // (race_display/gt4/<language>/display.gpb): on Japan's disc only JP's pack has every dial face.
+    if (!unit_language.empty()) options["language"] = options["language_for_unit"] = unit_language, units_by_language(unit_language);
 }
 
 namespace {
@@ -317,6 +324,7 @@ void GameState::new_game() {
     today = kFirstDay, diary.clear();
     garage.clear(), riding_car = -1, garage_key = 0, garage_serial = 0, garage_kept = {};
     race_units.fill(0x0000FFF0u); // type none, the three results none, score 0
+    mod_race_units.clear();
     license_record.assign(kLicenseUnit * kLicenseUnits, 0);
     for (size_t u = 0; u < kLicenseUnits; ++u) fresh_license_unit(license_record, u * kLicenseUnit);
     course_record.assign(kCourseUnit * kCourseUnits, 0);
@@ -358,6 +366,10 @@ int GameState::add_car(GarageEntry e) {
 }
 
 void GameState::suspend_series(bool keep) {
+    // The record is written whatever the races run (0x119BD8: its label, races run, race count and six entrants, also with
+    // none run), the series' label being set at the sequence's start (start_quick_work, 0x3EF0E8). Only a series with no
+    // label (none started) has nothing to take up again: it is closed, and the home page shows no championship under way.
+    if (series.label.empty()) keep = false;
     suspended = keep;
     if (!keep) return void(series = {}); // (closed: retired or run to its end; entered again it starts anew)
     suspended_racecode = series.label;

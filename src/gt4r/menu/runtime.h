@@ -20,10 +20,6 @@
 #include <utility>
 #include <vector>
 
-namespace gt4r::net {
-class Lobby;
-}
-
 namespace gt4r::menu {
 
 class Runtime;
@@ -60,9 +56,12 @@ struct LiveWidget : script::Module {
     std::shared_ptr<LiveWidget> list_template;
     int list_first = 0, list_last = -1, list_was_first = 0, list_was_last = -1; // the rows in range, now and the picture before
     int list_told = -1;                                                       // the focus focus_callback last heard
+    int list_drag = -1;                                                       // the row being dragged (enterDragMode), -1 none
     bool list_redraw = false;                                                 // postRedraw: every row in range enters again
     float scroll = 0, scroll_target = 0; // of a scroll window or list: how far its content is moved
     float item_w = 16, item_h = 16;      // a select box's: the size of its rows (its first row's)
+    std::vector<bool> disabled_rows;     // a select box's: the rows its keys pass over (makeDisableList), by their number
+    bool row_disabled(int row) const { return row >= 0 && size_t(row) < disabled_rows.size() && disabled_rows[size_t(row)]; }
     // A model face's turning (menu/faces_model.h): the rotation drawn, the model set it started
     // from, and whether stopRotate() asks it to stop at home.
     struct ModelTurn {
@@ -185,14 +184,17 @@ public:
     void update();
     // A press of a pad button: queued for the event thread.
     unsigned directions_held = 0; // what the app's directions were last frame (bits: up, down, left, right): a press of one still held is a repeat
-    // `repeat`: the key is held since an earlier press of it.
-    void key(Key k, bool repeat = false);
+    // `repeat`: the key is held since an earlier press of it. False when the scripts take no keys now: it is dropped.
+    bool key(Key k, bool repeat = false);
+    // A press of `k` queued and not yet dealt with taken back: whether there was one.
+    bool take_key(Key k);
     bool key_repeated() const { return key_repeated_; } // of the key being dealt with
     // The pad as it is held now (the program's mask) and its sticks (-1 .. 1: right x, right y, left x, left y): once a
     // picture. What the scripts ask of it (getPadButtonState, getPadAnalogChannel); a button let go queues its key release.
+    // The bits are the menu port's ("GameMenuPortGT4PS2-1", its table at 0x64D2A0 read by 0x55FCB0; docs/formats/menu.md).
     struct Pad {
-        static constexpr u32 kUp = 1, kDown = 2, kLeft = 4, kRight = 8, kTriangle = 0x10, kCircle = 0x20, kSquare = 0x40, kCross = 0x80, kL1 = 0x100,
-                             kL2 = 0x200, kR1 = 0x800, kR2 = 0x1000, kStart = 0x4000;
+        static constexpr u32 kUp = 1, kDown = 2, kLeft = 4, kRight = 8, kTriangle = 0x10, kCross = 0x20, kSquare = 0x40, kCircle = 0x80, kL1 = 0x100,
+                             kL2 = 0x200, kL3 = 0x400, kR1 = 0x800, kR2 = 0x1000, kR3 = 0x2000, kStart = 0x4000, kSelect = 0x8000;
         u32 buttons = 0;
         float sticks[4] = {};
     };
@@ -209,6 +211,8 @@ public:
 
     // After the scripts ended the project (`context.finish()`):
     bool finished() const { return finished_; }
+    // the sequence of menus running ("boot", "menu", "load_replay": the Replay Theater, ...),
+    const std::string& sequence() const { return sequence_; }
     // the project asked for next ("" : none),
     std::string wanted_project() const;
     // or the race they asked for (`main::game.next_sequence` set to a race's).
@@ -225,6 +229,9 @@ public:
     Project* common_project() { return common_.get(); }
     // The project a page belongs to (its pictures and text).
     Project* project_of(const LiveWidget& page);
+    // A page of another project as its layout has it, to draw parts of it (the app's buttons drawn as the game's): no script
+    // of it runs. `files`: the project's pictures and text. Read once; nullptr when the disc has no such page.
+    std::shared_ptr<LiveWidget> borrowed_page(const std::string& project, const std::string& page, Project*& files);
     LiveWidget* current_page() { return pages_.empty() ? nullptr : pages_.back().get(); }
     LiveWidget* focused();
     // A championship's points for a place (0 first; the program's table 0x6A6EF0), for the race's points pages.
@@ -233,6 +240,9 @@ public:
     LiveWidget* cursor_widget();
     // Gran Turismo 4 Prologue's disc (its configuration script config-prologue).
     bool is_prologue();
+    // The Replay Theater asked for as the menus' next project: labomode at ReplayTheaterRoot (0x10CA50); Prologue's the project
+    // memcard with MODE_LOAD_REPLAY (its 0x10A388).
+    void ask_replay_theater();
     // The pages shown, the lowest first.
     const std::vector<std::shared_ptr<LiveWidget>>& open_pages() const { return pages_; }
     // The page of the common project that draws the cursor, when the scripts show it.
@@ -240,6 +250,10 @@ public:
     script::Vm& vm() { return *vm_; }
     GameState& game() { return *game_; }
     u64 frame() const { return frame_; }
+    // The pictures the car faces' model motions (their camera motion and model sets) are stepped by: frame() less those
+    // while a cross transition runs, so what a page plays starts once the page is in (as in a recording of the original's
+    // GT Auto: its camera's move and the mechanic's walk). ❓ The program's mechanism is not read.
+    u64 motion_frame() const { return motion_frame_; }
     // What happened, newest last: pages opened, sounds asked for, script errors.
     const std::deque<std::string>& log() const { return log_; }
     // Every sound call, in order (also noted in the log). `on_sound` is called with each.
@@ -248,6 +262,9 @@ public:
     // Whether the music stream the scripts started still plays (MSound.isPlayingStream 0x23EA18, sound.stream.isPlaying
     // 0x2C3700: the stream's state through 0x2C3DF0); none: never.
     std::function<bool()> stream_playing;
+    // The fields of a row of the play lists' play_data (game_natives.cpp): 4 on the US and European discs, [place,
+    // played, enabled, the place's copy]; 3 on the Japanese disc, [played, enabled, place]. The configuration's rows say which.
+    int play_row_fields = 4;
     // The options as the rest of the game reads them (game_settings.h), given each time they may
     // have changed: at the end of the start, when a game is loaded, and when the scripts apply,
     // save or reset them. The app sets the menus' sound volumes from it.
@@ -255,17 +272,21 @@ public:
     // MMovieFace::expandAlpha(on): the movies' pictures carry their alpha beside their colors.
     bool movie_expand_alpha = false;
     void options_changed();
-    // The online lobby the network's natives and the LAN Battle's pages use (game_network.h); null: no network.
-    net::Lobby* network = nullptr;
     // Notes every call the event thread makes and every key it handles in the log.
     bool trace_calls = false;
+    // The app has online races for this disc (app/online.h): the network's natives answer as a console with the Network
+    // Adaptor whose session library is not started, so Arcade's Multi-LAN Race asks for the `network` project, which the
+    // app's lobby answers (game_network.h).
+    bool network_adaptor = false;
     // The colour and how much of it covers the page: the transition the scripts started.
     float fade_cover() const;
 
     // For the program's functions the scripts call (the natives):
     void sound(const std::string& object, const std::string& method, script::Args args);
     void note(std::string line);
-    void open_page(const std::shared_ptr<LiveWidget>& page, bool replace);
+    // then: called once the page's onInitialize has returned (a page opened after it runs its own then).
+    void open_page(const std::shared_ptr<LiveWidget>& page, bool replace, std::function<void()> then = {});
+    void open_pages(std::vector<std::weak_ptr<LiveWidget>> pages, size_t at, bool replace);
     void close_page(const std::shared_ptr<LiveWidget>& page);
     void set_focus(LiveWidget& page, const std::shared_ptr<LiveWidget>& w);
     void finish();
@@ -299,6 +320,13 @@ public:
     std::string translate(const script::Value& module, const std::string& page, const std::string& key);
     // A text of ours for a key of a page of the text (a mod maker's name under "TunerName"), over every project's.
     void add_text(const std::string& page, const std::string& key, const std::string& text) { added_text_[page][key] = text; }
+    // add_text's for the page, else for any page ("*": a key that is a mod's own label, as a mod course's).
+    const std::string* added_text(const std::string& page, const std::string& key) const {
+        for (const std::string& p : {page, std::string("*")})
+            if (const auto it = added_text_.find(p); it != added_text_.end())
+                if (const auto t = it->second.find(key); t != it->second.end()) return &t->second;
+        return nullptr;
+    }
     std::shared_ptr<LiveWidget> common_page(const std::string& name);
     // Calls a widget's script function now, to its end (a wait in it is passed over).
     script::Value call_now(LiveWidget& w, const std::string& name, std::vector<script::Value> args);
@@ -345,6 +373,9 @@ private:
     void dispatch_key(Key pressed, const std::shared_ptr<LiveWidget>& to = nullptr);
     void dispatch_release(Key k, const std::shared_ptr<LiveWidget>& to = nullptr);
     bool keys_taken();
+    bool page_hidden();
+    void step_page_music();
+    bool held() const;
     Pad pad_, pad_last_;
     void navigate(Key k);
     void unload_project();
@@ -355,12 +386,19 @@ private:
     FileReader read_;
     Config config_;
     bool saves_asked_ = false, autosave_due_ = false;
+    bool warmed_ = false; // warm_while_idle has nothing more to do
     std::unique_ptr<GameState> game_;
     std::unique_ptr<script::Vm> vm_;
     bool booted_ = false;
     std::shared_ptr<Project> project_, common_;
     std::map<std::string, std::map<std::string, std::string>> added_text_; // add_text's
     std::shared_ptr<LiveWidget> root_widget_, common_widget_; // the projects'
+    struct Borrowed {
+        bool tried = false;
+        std::shared_ptr<Project> files;
+        std::shared_ptr<LiveWidget> root;
+    };
+    std::map<std::string, Borrowed> borrowed_; // borrowed_page's, by project
     std::string project_name_;
     std::vector<std::shared_ptr<LiveWidget>> pages_;
     script::Value render_context_, update_context_;
@@ -369,16 +407,30 @@ private:
     std::vector<std::weak_ptr<script::Heap>> actors_;
     std::vector<std::shared_ptr<Object>> watchers_;
     std::deque<std::shared_ptr<Object>> due_watchers_;
+    std::vector<std::string> page_music_; // the opened pages' music, not asked for yet (step_page_music)
     u64 watchers_turn_ = ~u64(0); // the frame whose loop turn has stepped the watchers
     std::deque<std::string> log_;
     std::vector<SoundCall> sounds_;
-    u64 frame_ = 0, last_input_frame_ = 0;
+    u64 frame_ = 0, last_input_frame_ = 0, motion_frame_ = 0;
     bool key_repeated_ = false;
     std::weak_ptr<LiveWidget> entered_; // the widget the cursor last went into (its onEnter)
     bool finished_ = false;
-    std::string sequence_ = "boot"; // the part of the game running: "boot", then "menu"
+    std::string sequence_ = "boot"; // the part of the game running: "boot", then "menu" (sequence())
     int pumping_ = 0;
     std::vector<std::shared_ptr<void>> kept_;
+
+public:
+    // Whether a transition that has covered the page (panOutIn's wait) may start coming in; none: at once. The
+    // menus' screen holds it until the next page has been drawn once out of sight (its models, pictures and movies
+    // read), as the program comes in only once the page is built.
+    std::function<bool()> transition_ready;
+    // Whether the pages have been drawn since a transition started going out; none: at once. A cross or block transition
+    // holds the picture of the page it leaves, so the next page (startPage waits for the out half) opens only after it.
+    std::function<bool()> transition_shown;
 };
+
+// Ours: `to` (a copy of `from`, LiveWidget::copy) given actors like `from`'s and its children's (fade and move actors so far): the
+// copy's script then finds `widget.actor` as on the original (app/title_entry.h).
+void copy_actors(const LiveWidget& from, LiveWidget& to);
 
 } // namespace gt4r::menu

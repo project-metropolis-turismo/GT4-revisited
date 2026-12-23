@@ -1,4 +1,5 @@
 #include "gt4r/race/recorded_race.h"
+#include "gt4r/formats/course/course_city.h"
 
 #include "gt4r/disc/disc.h"
 #include "gt4r/formats/course/course_file.h"
@@ -55,7 +56,7 @@ RecordedRace::RecordedRace(Disc& disc, db::SpecDb& sdb, sim::ai::DemoRun run) : 
     if (!ev) throw std::runtime_error("the recording's event is not in the database");
     for (const db::CourseEntry& c : sdb.courses())
         if (c.id == u32(d.code_b8)) course_ = c.label;
-    const std::optional<Bytes> data = read("crs/" + course_);
+    const std::optional<Bytes> data = course::read_course(read, course_);
     if (!data) throw std::runtime_error("no course " + course_);
     const course::CourseFile file = course::CourseFile::parse(*data);
     const std::optional<course::Runway> road = course::course_road(file, *data);
@@ -178,6 +179,7 @@ RecordedRace::RecordedRace(Disc& disc, db::SpecDb& sdb, sim::ai::DemoRun run) : 
         sim::load_car_record(r, st->car);
         if (p.field) p.field->release_rolling(0);
         session.load_moment(0, r.car, r.x);
+        if (p.field) p.field->load_plan(0, st->car);
         flow_.resume(0, 2, (100 - s64(st->units) + s64(st->remainder) - 1) / 3, 100, session.cars()[0].course_v);
         session.set_crossings(0, flow_.car(0).counter), session.set_back_crossings(0, flow_.car(0).back);
     }
@@ -214,6 +216,15 @@ void RecordedRace::step() {
         for (const size_t i : e.finished) p.field->finish_run(session, i);
     if (e.lap_done(0)) laps_.push_back(flow_.car(0).last_lap_ms), laps_in_run_ = run_.over(at_) ? laps_in_run_ : laps_.size();
     ++at_;
+}
+
+std::unique_ptr<sim::Session> recorded_lap_car(Disc& disc, db::SpecDb& db, const replay::Demonstration& lap) {
+    sim::ai::DemoRun run;
+    run.demo = lap;
+    if (!lap.streams.empty())
+        for (const replay::PadRecord& f : lap.streams[0].frames) run.pads.push_back({f.bytes});
+    RecordedRace race(disc, db, std::move(run));
+    return race.session().solo(0);
 }
 
 bool RecordedRace::exact() const {

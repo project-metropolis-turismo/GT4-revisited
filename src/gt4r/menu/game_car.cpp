@@ -682,7 +682,9 @@ Value make_car_value(GameNatives& n, std::shared_ptr<CarHandle> c) {
         return Value{};
     });
     car->property("slot", [rec] { return number(rec().active_sheet()); }, [rec](const Value& v) { rec().set_active_sheet(v.kind == Kind::Int ? v.i : s32(v.as_float())); });
-    // canTune(dealer): the dealer is the car's tuner or one of its TUNER_LIST row's (0x140D68).
+    // canTune(names...): one of the names is the car's tuner or one of its TUNER_LIST row's (0x140D68, every argument). The
+    // tune shop asks with its dealer and the dealer's sub-tuner (canTune(dealer, DealerData.getSubTuner(dealer))), so
+    // Nissan's shop tunes the NISMO cars and Toyota's the TRD ones.
     auto tuners = [c, db]() {
         std::vector<int> out;
         const ByteSpan row = db().car_row(c->label);
@@ -695,10 +697,13 @@ Value make_car_value(GameNatives& n, std::shared_ptr<CarHandle> c) {
         return out;
     };
     car->method("canTune", [tuners, db](Vm&, const Value&, Args a) {
-        const std::string dealer = arg_text(a, 0);
-        for (int t : tuners()) {
-            const auto it = db().names.tuners.find(t);
-            if (it != db().names.tuners.end() && it->second == dealer) return number(1);
+        const std::vector<int> list = tuners();
+        for (size_t i = 0; i < a.size(); ++i) {
+            const std::string name = arg_text(a, i);
+            for (int t : list) {
+                const auto it = db().names.tuners.find(t);
+                if (it != db().names.tuners.end() && it->second == name) return number(1);
+            }
         }
         return number(0);
     });
@@ -1220,7 +1225,9 @@ void install_car_class(GameNatives& n, script::Module& menu) {
         });
 }
 
-s64 car_face_wing(const LiveWidget& face) {
+namespace {
+// A part on the active sheet of the face's garage car (its `car_data`); -1: none, or no garage car given.
+s64 car_face_part(const LiveWidget& face, u32 at) {
     const std::string code = face.data.text("car_code");
     if (code.empty()) return -1;
     const auto it = face.extras.find("car_data of " + code);
@@ -1228,8 +1235,12 @@ s64 car_face_wing(const LiveWidget& face) {
     const auto cell = std::dynamic_pointer_cast<script::Variable>(it->second);
     const CarHandle* car = cell ? car_handle(cell->value) : nullptr;
     if (!car || car->label != code) return -1;
-    const u64 wing = r64(car->record().active() + 0x100);
-    return wing == kNoCode ? -1 : s64(wing);
+    const u64 part = r64(car->record().active() + at);
+    return part == kNoCode ? -1 : s64(part);
 }
+} // namespace
+
+s64 car_face_wing(const LiveWidget& face) { return car_face_part(face, 0x100); }
+s64 car_face_wheel(const LiveWidget& face) { return car_face_part(face, 0xF0); }
 
 } // namespace gt4r::menu

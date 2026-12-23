@@ -1,7 +1,9 @@
 // The home screen with a disc open, and its Developer tools: the cars and courses by name, the menu
 // pages, the asset browser.
 
+#include "gt4r/formats/course/course_city.h"
 #include "gt4r/app/app.h"
+#include "gt4r/settings/wheel_choice.h"
 #include "gt4r/app/screen_saves.h"
 #include "gt4r/app/page.h"
 
@@ -52,7 +54,7 @@ std::unique_ptr<Screen> make_courses_screen(App& app) {
     std::vector<std::string> items;
     for (const db::CourseEntry& c : courses) items.push_back(c.name.empty() || c.name == c.label ? c.label : c.name + "  (" + c.label + ")");
     return make_model_viewer("Courses", std::move(items), [courses](App& a, size_t i) {
-        const std::optional<Bytes> data = a.vfs()->read("crs/" + courses[i].label);
+        const std::optional<Bytes> data = course::read_course([&](const std::string& f) { return a.vfs()->read(f); }, courses[i].label);
         if (!data) throw FormatError("Could not read crs/" + courses[i].label);
         course::ModelOptions o;
         o.sky = true;
@@ -83,11 +85,19 @@ public:
                 case 0: app.push(make_cars_screen(app)); break;
                 case 1: app.push(make_courses_screen(app)); break;
                 case 2: app.push(make_browser_screen()); break;
+                case 29: app.push(make_wheel_choice_screen()); break;
+                case 31: { // Resolution beside the frame rate: on / off
+                    settings::Video v = app.video();
+                    v.fps_resolution = !v.fps_resolution;
+                    app.set_video(v);
+                    break;
+                }
                 case 3: app.show_open_dialog(); break;
                 case 5: app.push(make_menu_viewer(app)); break;
                 case 6: app.push(make_race_screen(app)); break;
                 case 7: app.push(make_game_screen(app)); break;
                 case 26: app.push(make_quick_race_screen(app)); break;
+                case 30: app.push(make_event_creator_screen(app)); break;
                 case 28: app.push(make_online_game_screen(app)); break;
                 case 8: app.push(make_controls_screen(app)); break;
                 case 9: app.push(make_saves_screen(app)); break;
@@ -134,7 +144,7 @@ public:
                                                         ? (app.touch_ui() ? "In the game, tap GT4R menu beside the title to come back here."
                                                                           : "In the game, press {Select} on the title, or click GT4R menu beside it, to come back here.")
                                                         : (app.touch_ui() ? "In the game, tap GT4R menu beside the title or Gran Turismo mode's map to come back here."
-                                                                          : "In the game, press {Select} on the title, or click GT4R menu beside it or beside Gran Turismo mode's map, to come back here."),
+                                                                          : "In the game, press {Select} on the title or Gran Turismo mode's map, or click GT4R menu beside them, to come back here."),
                                                     280))
                 ui.text(340, y, line, colors::kDim), y += 12;
         y += 8;
@@ -159,6 +169,7 @@ private:
             items_.push_back({"Play", "", prologue ? "Gran Turismo 4 Prologue from the start: the opening movie, then the title." : "Gran Turismo 4 from the start: the opening movie, then the title.", 7});
             if (prologue) items_.push_back({"Quick race", "", "Arcade's single race on any of its courses with any of its cars. Nothing is saved to your game.", 26});
             else items_.push_back({"Quick race", "", "Any event of the game with any car: Gran Turismo mode's races, the license tests, the missions and Arcade's single race. Nothing is unlocked and nothing is saved to your game.", 26});
+            if (!prologue) items_.push_back({"Event creator", "", "Make your own Gran Turismo mode events: courses, opponents, prizes and a picture for each.", 30});
             // Arcade's Multi-LAN Race at once (Prologue has none).
             if (net::online_disc(app.disc()->info()))
                 items_.push_back({"Online battle", "", "Race other players over the local network or the internet: open a lobby, join one by its code, or find one on the local network.", 28});
@@ -190,6 +201,13 @@ private:
         if (const size_t menus = menu::list_projects([&app](const std::string& f) { return app.vfs()->list_dir(f); }).size())
             items_.push_back({"Menu pages", std::to_string(menus) + " projects", "The game's menu projects, one at a time, with what their scripts do.", 5});
         items_.push_back({"Asset browser", std::to_string(app.disc()->files().size()) + " files", "The disc's files: pictures, models, sounds and tables.", 2});
+        if (cars) {
+            const size_t own = settings::load_wheel_choice(app.save_dir()).size();
+            items_.push_back({"Car wheel texture choice", own ? std::to_string(own) + " kept" : std::string(),
+                              "The cars whose showroom wheels keep their own texture in races; every other car's takes its race wheel's colors.", 29});
+        }
+        items_.push_back({"Resolution beside the frame rate", app.video().fps_resolution ? "On" : "Off",
+                          "The frame rate counter (Settings > Display) shows the 3D resolution too: the dynamic resolution's now, or the 3D resolution's.", 31});
         items_.push_back({"Back", "", "Back to the home screen.", 24});
     }
     bool developer_ = false;

@@ -12,6 +12,7 @@
 #include "gt4r/menu/photo_natives.h"
 #include "gt4r/menu/runtime_internal.h"
 #include "gt4r/menu/text_layout.h"
+#include "gt4r/menu/transform.h"
 
 #include <algorithm>
 #include <cmath>
@@ -455,6 +456,47 @@ bool scale_bar_key_after(Runtime& rt, LiveWidget& w, Key k) {
     return popup && open;
 }
 
+bool bar_pointable(const LiveWidget& w) { return (w.is("SliderBar") || w.is("ScaleBar")) && (!bar_popup_mode(w) || popup_open(w)); }
+
+// The value under the point: where the pinch's middle would stand for it, over the bar's (or the open popup's) length.
+bool bar_point(Runtime& rt, LiveWidget& w, float x, float y) {
+    if (!bar_pointable(w)) return false;
+    bar_init(w);
+    const bool slider = w.is("SliderBar");
+    const bool along_x = slider ? w.data.number("direction") == 0 : w.data.number("horizontal") != 0;
+    const W popup = w.child("popup");
+    const LiveWidget& box = popup && popup_open(w) ? *popup : w;
+    const W pinch = popup ? popup->child("pinch") : w.child("pinch");
+    const Rect b = box.screen_rect();
+    float pw = 0;
+    if (pinch) {
+        const Rect p = pinch->screen_rect();
+        pw = along_x ? p.w : p.h;
+    }
+    const float room = (along_x ? b.w : b.h) - pw;
+    if (room <= 1) return false;
+    const float f = std::clamp(((along_x ? x - b.x : y - b.y) - pw / 2) / room, 0.0f, 1.0f);
+    const float dmin = bar_num(w, "display_min", 0), dmax = bar_num(w, "display_max", slider ? 1 : 100);
+    const float lo = bar_num(w, "min", 0), hi = std::max(lo, bar_num(w, "max", slider ? 1 : 100));
+    float v = dmin + f * (dmax - dmin);
+    if (slider) {
+        // The nearest index the keys land on: min and whole steps from it (slider_move's `step`), or max (where they stop).
+        const int step = std::max(int(w.data.number("step")), 1);
+        int i = std::clamp(int(lo) + int(std::lround((v - lo) / float(step))) * step, int(lo), int(hi));
+        if (std::fabs(v - hi) < std::fabs(v - float(i))) i = int(hi);
+        if (i == w.index()) return false;
+        bar_seti(w, "index", i);
+        slider_notify(rt, w, true);
+        return true;
+    }
+    if (const float step = bar_num(w, "step", 1); step > 0) v = lo + std::round((v - lo) / step) * step;
+    v = std::clamp(v, lo, hi);
+    if (v == bar_num(w, "value", 0)) return false;
+    bar_set(w, "value", v), bar_set(w, "repeat_start", v);
+    scale_value_notify(rt, w), scale_step_notify(rt, w);
+    return true;
+}
+
 namespace {
 
 // ---- the list box (mListBox, 0x2AEA98 on; docs/formats/menu.md "ListBox") --------------------
@@ -734,21 +776,39 @@ bool scroll_window_target(LiveWidget& window, const LiveWidget& inside, float& x
 
 } // namespace
 
-void widget_focus_entered(Runtime& rt, LiveWidget& w) { scale_focus_entered(rt, w); }
+// A focus entry gives the page's tip the focused widget's tool tip, or no text when it has none
+// (0x235CF8, before the widget's onFocusEnter): a text a script put there earlier (the event
+// hall's event descriptions in the shared Common::ToolTip) does not stay. A removed tip is not
+// the page's and keeps its text; so does a tip whose `lock` a script set (+0x108, read by both of
+// the tip's setters 0x249B70 and 0x249EE8: the garage's car description).
+static void reset_page_tooltips(LiveWidget& w) {
+    if (w.data.type == "ToolTipFace" && w.data.number("detached") == 0 && w.data.number("lock") == 0 && !w.data.text("value").empty())
+        w.set_property("value", Value::string({}));
+    for (const W& c : w.children) reset_page_tooltips(*c);
+}
+
+void widget_focus_entered(Runtime& rt, LiveWidget& w) {
+    if (LiveWidget* page = w.page()) reset_page_tooltips(*page);
+    scale_focus_entered(rt, w);
+}
 
 // A select box (MSelectBox, MSelectBar): its rows one after the other along its direction, all
-// the size of the first, the chosen one `magnify_ratio` larger and `active`. The row chosen is
+// the size of the first, the chosen one `magnify_ratio` larger. While a select bar has the focus
+// its chosen row is `active` and the others are not; without the focus it leaves them as they are
+// (the row chosen last stays active). A select box leaves its rows' `active` to the scripts (a
+// favorite's mark). The row chosen is
 // kept in the middle of the box while the rows are longer than the box (0.3 of a row may show
 // past either end when `alignment` is 0); fewer rows are centered (alignment 0), start a
 // `spacing` in (1) or at the start. The rows slide: each frame 0.2 of what is left, and a jump
 // of more than a row (the list wrapping around) starts a row away on the far side.
-// Read from the program: 0x2DA2B0 (where the chosen row puts the list), 0x2DA5D0 (sizes and
-// the active row), 0x2DA6F0 (the slide), 0x2DAA10 (the rows' places).
+// Read from the program: 0x2DA2B0 (where the chosen row puts the list), 0x2DA5D0 (sizes, and the
+// chosen row the one that can have the focus), 0x2DA6F0 (the slide), 0x2DAA10 (the rows' places);
+// a select bar's active row 0x2D6B40, 0x2D73C8.
 void select_box_layout(LiveWidget& box, bool warp) {
     const std::vector<W> rows = rows_of(box);
     const std::optional<Rect> g = box.data.rect("geometry");
     if (rows.empty() || !g) return;
-    const bool vertical = box.data.number("direction") != 0;
+    const bool vertical = box.data.number("direction") != 0, bar = box.is("SelectBar");
     const float magnify = box.data.has("magnify_ratio") ? box.data.number("magnify_ratio") : 1.0f;
     const float spacing = box.data.number("spacing"), border = box.data.number("border_width");
     const int alignment = int(box.data.number("alignment"));
@@ -779,7 +839,7 @@ void select_box_layout(LiveWidget& box, bool warp) {
         const float scale = i == index ? magnify : 1.0f;
         row.set_property("w", Value::number(box.item_w * scale));
         row.set_property("h", Value::number(box.item_h * scale));
-        row.set_state(kActive, i == index);
+        if (bar && (box.state & kFocus)) row.set_state(kActive, i == index);
         if (vertical) {
             row.set_property("x", Value::number(border));
             row.set_property("y", Value::number(at));
@@ -852,7 +912,7 @@ Rect navigate_region(const LiveWidget& w, const Rect& r, const char* name) {
     return {r.x + fx0 * r.w, r.y + fy0 * r.h, (fx1 - fx0) * r.w, (fy1 - fy0) * r.h};
 }
 
-Rect cut(const Rect& r, const Rect& c) {
+Rect cut_candidate(const Rect& r, const Rect& c) {
     const float x0 = std::max(r.x, c.x), y0 = std::max(r.y, c.y), x1 = std::min(r.x + r.w, c.x + c.w), y1 = std::min(r.y + r.h, c.y + c.h);
     if (x1 <= x0 || y1 <= y0) return {std::clamp(r.x, c.x, c.x + c.w), std::clamp(r.y, c.y, c.y + c.h), 0, 0};
     return {x0, y0, x1 - x0, y1 - y0};
@@ -866,6 +926,12 @@ bool is_navigate_space(const LiveWidget& w) {
     return w.name == "space" && clip && clip->name == "clip" && window && window->is("ScrollWindow");
 }
 
+// Whether a composite cuts what is inside it to its rectangle (the program's 0x1A8 slot, the
+// widget's `clip`): the layout's, else its class's own (transform.h).
+bool widget_clips(const LiveWidget& w) {
+    return w.data.has("clip") ? w.data.number("clip") != 0 : clips_by_default(w.data.type);
+}
+
 struct Collector {
     bool clipped;
     const LiveWidget* space; // the navigate space the focus is in
@@ -873,17 +939,30 @@ struct Collector {
     int group = 0;
     std::vector<FocusCandidate> out;
 
-    void add(const W& w) {
+    // False when the clip cuts it away entirely.
+    bool add(const W& w) {
         FocusCandidate c;
         c.widget = w, c.group = group, c.rect = w->screen_rect();
         c.source = navigate_region(*w, c.rect, "navigate_source");
         c.target = navigate_region(*w, c.rect, "navigate_target");
         if (clipped && !clips.empty() && clips.back().w > 0 && clips.back().h > 0) {
             const Rect& top = clips.back();
-            c.rect = cut(c.rect, top), c.source = cut(c.source, top), c.target = cut(c.target, top);
-            if (c.rect.w <= 0 || c.rect.h <= 0) return;
+            c.rect = cut_candidate(c.rect, top), c.source = cut_candidate(c.source, top), c.target = cut_candidate(c.target, top);
+            if (c.rect.w <= 0 || c.rect.h <= 0) return false;
         }
         out.push_back(std::move(c));
+        return true;
+    }
+
+    // A composite's children, under its clip and the navigate space when it is that.
+    void visit_children(const W& w) {
+        const bool pushed_space = clipped && w.get() == space;
+        if (pushed_space) clips.push_back(w->screen_rect()), ++group;
+        const bool pushed_clip = clipped && widget_clips(*w);
+        if (pushed_clip) clips.push_back(clips.empty() ? w->screen_rect() : cut_candidate(w->screen_rect(), clips.back()));
+        for (const auto& c : w->children) visit(c);
+        if (pushed_clip) clips.pop_back();
+        if (pushed_space) clips.pop_back(), --group;
     }
 
     void visit(const W& w) {
@@ -904,19 +983,11 @@ struct Collector {
                 if (!item->insensitive()) add(item);
             return;
         }
-        // A focusable widget is a candidate and hides what is inside it.
-        if (w->can_focus()) {
-            add(w);
-            return;
-        }
+        // A focusable widget is a candidate and hides what is inside it; one the clip cuts away
+        // entirely is searched into as any other composite.
+        if (w->can_focus() && add(w)) return;
         if (!w->is_composite() || w->children.empty()) return;
-        const bool pushed_space = clipped && w.get() == space;
-        if (pushed_space) clips.push_back(w->screen_rect()), ++group;
-        const bool pushed_clip = clipped && w->data.number("clip") != 0;
-        if (pushed_clip) clips.push_back(clips.empty() ? w->screen_rect() : cut(w->screen_rect(), clips.back()));
-        for (const auto& c : w->children) visit(c);
-        if (pushed_clip) clips.pop_back();
-        if (pushed_space) clips.pop_back(), --group;
+        visit_children(w);
     }
 };
 
@@ -929,7 +1000,9 @@ std::vector<FocusCandidate> focus_candidates(LiveWidget& page, bool clipped) {
             c.space = w;
             break;
         }
-    for (const auto& child : page.children) c.visit(child);
+    // The page is the search's first composite: a root window clips (its constructor, 0x232E00), so what lies
+    // off the page is no candidate.
+    c.visit_children(page.self());
     return std::move(c.out);
 }
 
@@ -964,7 +1037,28 @@ void widget_children_changed(Runtime& rt, LiveWidget& w) {
             for (LiveWidget* p = at.get(); p; p = p->parent_widget()) inside = inside || p == page;
             if (!inside) rt.set_focus(*page, nullptr);
         }
+        // Here the focus is a select box's row: a page of Prologue's whose box is filled after the page opened (memcard's list of
+        // replays, which no script gives the focus) has it once the box has rows.
+        if (rt.is_prologue() && is_select_box(w) && !page->focus.lock())
+            for (const FocusCandidate& c : focus_candidates(*page, false))
+                if (c.widget->parent_widget() == &w) {
+                    rt.set_focus(*page, c.widget);
+                    break;
+                }
     }
+}
+
+// A select box's step (a key, incIndex, decIndex; Prologue's 0x22E818 and 0x22E8D8): on to the next row that is not disabled;
+// with none that way the index stays (a step round the end with `repeat` looks on from there, not round again).
+static void select_box_step(Runtime& rt, LiveWidget& w, int step) {
+    const int n = int(rows_of(w).size());
+    int to = w.index() + step;
+    if (n > 0) {
+        to = w.data.number("repeat") != 0 ? ((to % n) + n) % n : std::clamp(to, 0, n - 1);
+        while (w.row_disabled(to)) to += step < 0 ? -1 : 1;
+        if (to < 0 || to >= n) return;
+    }
+    widget_set_index(rt, w, to, true);
 }
 
 void widget_set_index(Runtime& rt, LiveWidget& w, int index, bool notify) {
@@ -1032,7 +1126,7 @@ bool widget_key(Runtime& rt, LiveWidget& w, Key k) {
         const int step = across ? (k == Key::Left ? -1 : k == Key::Right ? 1 : 0) : (k == Key::Up ? -1 : k == Key::Down ? 1 : 0);
         if (!step) return false;
         const int before = w.index();
-        widget_set_index(rt, w, before + step, true);
+        select_box_step(rt, w, step);
         if (w.index() != before) return true;
         rt.call_now(w, "onValueDisabled", {rt.context(), Value::integer(before)});
         return false;
@@ -1214,6 +1308,7 @@ void step_widgets(Runtime& rt, LiveWidget& w) {
     if (w.is("LoggerFace")) step_logger_face(rt, w);
     if (w.is("ModelFace")) step_model_face(w);
     if (w.is("ProgressFace")) step_progress_face(w);
+    if (w.is("EyetoyFace")) step_eyetoy_face(rt, w);
     if (w.is("ListBox")) {
         arrange_list(rt, w, false);
         return; // its rows are placed; nothing below them moves by itself
@@ -1299,7 +1394,7 @@ std::shared_ptr<CarModelObject> car_model_of(Runtime* r, const W& w) {
     if (it != w->extras.end())
         if (auto cell = std::dynamic_pointer_cast<script::Variable>(it->second))
             if (auto m = cell->value.as<CarModelObject>()) return m;
-    const std::shared_ptr<CarModelObject> model = make_car_model_object([r] { return r->frame(); });
+    const std::shared_ptr<CarModelObject> model = make_car_model_object([r] { return r->motion_frame(); });
     w->extras["car_model"] = std::make_shared<script::Variable>(object_value(model));
     return model;
 }
@@ -1329,7 +1424,7 @@ std::optional<std::pair<float, float>> picture_size(Runtime* r, LiveWidget& w) {
         return std::nullopt;
     }
     if (const gt3r::Tex1::Image* image = project && !path.empty() ? project->image(page->name, path) : nullptr)
-        return std::pair{float(image->width), float(image->height)};
+        return std::pair{float(image->layout_width()), float(image->layout_height())};
     if (!path.empty()) return mod_picture_size(*r, path); // (a mod maker's button: its own picture)
     return std::nullopt;
 }
@@ -1342,6 +1437,12 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
     // The photo mode's (photo_natives.cpp).
     if (type == "PhotoMapWindow" || type == "PhotoRenderFace")
         if (auto m = photo_member(rt, w, n)) return m;
+    // The camera face: its camera (`device`, connected) and what reads its pictures (`processor`), values it keeps.
+    if (type == "EyetoyFace" && (n == "device" || n == "processor")) {
+        std::shared_ptr<script::Reference>& cell = w->extras[n];
+        if (!cell) cell = std::make_shared<script::Variable>(n == "device" ? object_value(make_camera()) : Value{});
+        return cell;
+    }
     // The Analyzer's face: its control, the progress object and grab are values it keeps (mLoggerFace +0xA4 .. +0xAC).
     if (type == "LoggerFace" && (n == "control" || n == "progress" || n == "grab")) {
         std::shared_ptr<script::Reference>& cell = w->extras[n];
@@ -1381,7 +1482,7 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
         auto move = [r, w](int step) {
             return [r, w, step](Vm&, const Value&, Args) {
                 const int before = w->index();
-                widget_set_index(*r, *w, before + step, true);
+                select_box_step(*r, *w, step);
                 return Value::integer(w->index() != before);
             };
         };
@@ -1452,7 +1553,21 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
                 w->arrange();
                 return Value{};
             });
-        if (n == "incLimit" || n == "decLimit" || n == "makeDisableList") return nothing();
+        // makeDisableList(disabled(row, index)): the rows the keys pass over, asked of every row (Prologue's 0x22FA98).
+        if (n == "makeDisableList")
+            return fn([w](Vm& vm, const Value&, Args a) {
+                const Value by = a.empty() ? Value{} : a.back();
+                const std::vector<W> rows = rows_of(*w);
+                if (!by.p || !by.p->callable() || rows.empty()) return Value{};
+                std::vector<bool> off(rows.size());
+                for (size_t i = 0; i < rows.size(); ++i) {
+                    const Value args[2] = {widget_value(rows[i]), Value::integer(s32(i))};
+                    off[i] = vm.call(by, args).truthy();
+                }
+                w->disabled_rows = std::move(off);
+                return Value{};
+            });
+        if (n == "incLimit" || n == "decLimit") return nothing();
     }
 
     if (type == "OptionMenu") {
@@ -1653,7 +1768,25 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
         if (n == "setItemActive") return fn([row_of](Vm&, const Value&, Args a) { if (ListItem* it = row_of(a)) it->active = arg_int(a, 1, 1) != 0; return Value{}; });
         if (n == "getItemInsensitive") return fn([row_of](Vm&, const Value&, Args a) { const ListItem* it = row_of(a); return Value::integer(it && it->insensitive); });
         if (n == "setItemInsensitive") return fn([row_of](Vm&, const Value&, Args a) { if (ListItem* it = row_of(a)) it->insensitive = arg_int(a, 1, 1) != 0; return Value{}; });
-        if (n == "enterDragMode" || n == "leaveDragMode") return nothing();
+        // Drag mode: enterDragMode(context, icon) takes the focused row as the one dragged,
+        // leaveDragMode(context) drops it; drag_index is that row, -1 out of drag mode (the music
+        // list's Cross drops the rows when it is 0 or more). ❓ The icon is not drawn.
+        if (n == "enterDragMode")
+            return fn([w](Vm&, const Value&, Args) {
+                w->list_drag = list_focus_index(*w);
+                return Value{};
+            });
+        if (n == "leaveDragMode")
+            return fn([w](Vm&, const Value&, Args) {
+                w->list_drag = -1;
+                return Value{};
+            });
+        if (n == "drag_index") {
+            auto a = std::make_shared<Accessor>();
+            a->read = [w] { return Value::integer(w->list_drag); };
+            a->write = [w](const Value& v) { w->list_drag = v.is_number() ? int(v.as_float()) : -1; };
+            return a;
+        }
     }
 
     if (type == "ScrollWindow" || type == "ScrollBox") {
@@ -1735,6 +1868,7 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
                 LiveWidget* page = w->page();
                 Project* p = page ? r->project_of(*page) : nullptr;
                 const std::string where = w->data.has("key_page") ? w->data.text("key_page") : page ? page->name : std::string();
+                if (const std::string* t = r->added_text(where, key)) return Value::string(*t);
                 return Value::string(p ? p->translate(where, key) : key);
             };
             a->write = [w](const Value& v) { w->set_property("value", v); };
@@ -1928,7 +2062,8 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
                     model->m.set_car(s.trans, s.rotate);
                     model->m.placed_car = code;
                 }
-                // A garage car shows in its own paint (its record's).
+                // A garage car shows in its own paint (its record's), or default paint 0 if unset.
+                w->set_property("car_color", Value::integer(0));
                 if (!code.empty()) {
                     const Value index = r->vm().attribute(v, "getColorIndex");
                     if (!index.is_nil()) {
@@ -1960,6 +2095,9 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
             a->write = [r, w](const Value& v) {
                 const std::string code = v.is_nil() ? std::string() : v.to_string();
                 w->set_property("car_code", Value::string(code));
+                // Assigning a car resets its paint to index 0 and drops any cached garage record for it.
+                w->set_property("car_color", Value::integer(0));
+                if (!code.empty()) w->extras.erase("car_data of " + code);
                 // (A car set stands where the layout says from now, before the script's own placing: the arcade car page
                 // brings it in from 8.5 m toward the camera, its front first.)
                 const std::shared_ptr<CarModelObject> model = car_model_of(r, w);

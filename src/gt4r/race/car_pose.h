@@ -4,9 +4,13 @@
 // Plain arithmetic, apart from the drawing (car_visual.h). docs/formats/model.md "Wheels as the
 // game places them".
 
+#include "gt4r/formats/model/car_model.h"
 #include "gt4r/race/car_spec.h"
 #include "gt4r/race/simulation.h"
 #include "render/math3d.h"
+#include "scene/model.h"
+
+#include <vector>
 
 namespace gt4r::race {
 
@@ -17,17 +21,34 @@ namespace gt4r::race {
 // y = R - q + its travel in the model's frame.
 gt3r::render::Mat4 body_matrix(const CarState& s, const CarSpec& spec);
 
+// Where wheel `w`'s hub is drawn: its center, lowered along the body's up axis where it would put
+// the top of its tire above the axle's tire top (CarSpec::tire_top, in that frame); the game's
+// model caps each hub it is given so (docs/formats/model.md "Wheels as the game places them").
+gt3r::render::Vec3 drawn_hub(const CarState& s, const CarSpec& spec, int w);
+
 // Wheel `w`'s frame (0 front left, 1 front right, 2 rear left, 3 rear right) at the outer face
-// of its tire: the hub's place, the body's axes steered about its up axis, moved out by half the
+// of its tire: the drawn hub's place, the body's axes steered about its up axis, moved out by half the
 // tire's width. The brake parts are drawn in it as they are.
 gt3r::render::Mat4 wheel_frame(const CarState& s, const CarSpec& spec, int w);
 // The tire's and wheel's matrix: that frame turned about the axle by the wheel's spin, scaled by
 // the rim's radius (the models' unit), the right side's turned half round (the models are a left
 // wheel's).
 gt3r::render::Mat4 wheel_matrix(const CarState& s, const CarSpec& spec, int w);
+// Readies a tire and wheel model for that matrix: its normals times the rim's radius, which the
+// draw's normal matrix (the inverse transpose, 1 / radius) brings back to their stored length.
+// The reflection passes use the normals as stored, not normalized: without this a wheel's came
+// out five times too long and its reflection flashed white on the spokes.
+void scale_wheel_normals(gt3r::scene::Model& m, float rim_radius);
+
+// The suspension links' frames in the model's frame (the body draws link k's part under
+// body_matrix x frame k): origin at the first point, x towards the second, z square to x and
+// to the way to the third, y = z x x. A point of a wheel is in that wheel's frame (wheel_frame,
+// with no camber), one of a link in that earlier link's frame.
+std::vector<gt3r::render::Mat4> link_frames(const CarState& s, const CarSpec& spec, const std::vector<car::SuspensionLink>& links);
 
 // A state between two steps' for a frame shown between them (`t` 0 at `a`, 1 at `b`): the body's
-// place and axes, the wheels' places, steering, roll and travel blended; the rest is `b`'s.
+// place and axes, the wheels' places, steering, roll and travel blended (the spin through the turn its rate makes over a
+// step, not back across a whole turn where the angle was taken back within one); the rest is `b`'s.
 CarState blend_states(const CarState& a, const CarState& b, float t);
 
 // Whether a wheel shows its turning pictures: it turns more than 5 degrees in a simulation step.

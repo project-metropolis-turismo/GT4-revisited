@@ -30,6 +30,7 @@ struct DemonstrationRun {
     int ended_ms = -1;      // the run's time (-1: it did not end timed)
     int fail = 0;           // the judge's failure (LicenseFail; 0 none)
     size_t steps = 0;       // the steps run
+    bool own_car = false;   // a recorded car this disc's database does not build ran as the test's own (sim::ai::builds_on)
     bool exact() const { return ended_ms >= 0 && ended_ms == recorded_ms; }
 };
 
@@ -38,7 +39,12 @@ struct DemonstrationOptions {
     bool cones = true;
     // Each step after it ran (0: the race's first), for traces.
     std::function<void(size_t step, const sim::Session&)> on_step;
-    const sim::ai::DemoRun* run = nullptr; // another recording of the test (a saved replay's), in place of the disc's
+    // After the step a best lap's recorder starts at (the hold over, the car the player's): the car's record as the recorder keeps
+    // it (0x10A0 bytes); the lap's records are those after that step.
+    std::function<void(size_t step, const Bytes& record)> on_moment;
+    // Another recording of the test (a saved replay's), in place of the disc's. One with a recorder's moment (a best lap's) starts
+    // there, after the test's hold and hand-over.
+    const sim::ai::DemoRun* run = nullptr;
 };
 
 // Plays replay/license/<label> ("usl0b0001").

@@ -48,7 +48,7 @@ tools/linux/build.sh --native                # or: cmake -S . -B build -G Ninja 
 
 `--native` builds into `build-linux-<arch>-<compiler>`. Distributions without an SDL 3.4 package
 (Ubuntu 24.04 and older) get SDL fetched and built with the rest (network access on the first
-configure); libchdr is always fetched.
+configure); libchdr and Speex are always fetched.
 
 ### In Docker (from macOS or Linux)
 
@@ -168,7 +168,7 @@ driver's OpenGL ES; without either the game runs its 2D screens only.
 ### With Visual Studio
 
 Needs Visual Studio 2022 or its Build Tools with the "Desktop development with C++" workload,
-CMake 3.21 or newer and Git (SDL3, zlib and libchdr are fetched and built the first time).
+CMake 3.21 or newer and Git (SDL3, zlib, libchdr and Speex are fetched and built the first time).
 
 ```bat
 git clone --recursive <this repository> gt4r
@@ -365,15 +365,21 @@ The key's certificate fingerprint (SHA-256) is in the job's log; it is the same 
 
 1. Set the version in the top-level `CMakeLists.txt` (`project(GT4Revisited VERSION x.y.z)`); the
    app and the APK take it from there (the APK's version code is `x*10000 + y*100 + z`: 0.1.0 is
-   100). Push the version's tag from the commit to release: `git tag v0.1.0 && git push origin v0.1.0`.
+   100). Write the version's notes in `docs/RELEASE_NOTES.md`, under the heading
+   `# GT4 Revisited 0.1.0`. Once that is merged, push the version's tag from the commit to release:
+   `git tag v0.1.0 && git push origin v0.1.0`. There is no need to wait for the commit's CI.
 2. The tag's run (Actions, workflow `build`): job `draft` creates a draft release `v0.1.0`
-   (title "GT4 Revisited v0.1.0"; its notes are GitHub's generated ones, only a "Full Changelog"
-   link when no pull requests were merged since the last release); the four `package` jobs build
+   (title "GT4 Revisited v0.1.0", notes the version's section of `docs/RELEASE_NOTES.md`, its links
+   pointing at the tag; GitHub's generated notes, with a warning, when the file has no section for
+   it: `tools/release/release-notes.sh v0.1.0` prints what the draft will get). The tag's run doesn't
+   run the checks (desktop, Android, iOS) again: job `checked` waits for the commit's push to master
+   to pass them. If that run failed or was cancelled, `checked` fails and names it; re-run its failed
+   jobs (`gh run rerun <id> --failed`), then re-run `checked`. The four `package` jobs build
    and upload `gt4r-macos-arm64.zip`, `gt4r-linux-x86_64.tar.gz`, `gt4r-windows-x64.zip` and the PC VR
    package `gt4r-windows-x64-vr.zip` to it, job `package-android` builds, signs and uploads
    `gt4r-android.apk`, job `package-quest` the Meta Quest app `gt4r-quest.apk` (the same key); job
-   `release` adds `SHA256SUMS` of those files.
-3. On the Releases page, open the draft, check its seven files, write the notes, then publish.
+   `release` adds `SHA256SUMS` of those files once they and `checked` passed.
+3. On the Releases page, open the draft, check its seven files and the notes, then publish.
 
 The files keep the same names in every release, so
 `https://github.com/<owner>/<repository>/releases/latest/download/gt4r-macos-arm64.zip` (and the
@@ -404,6 +410,48 @@ gh release delete v0.1.0-citest --yes     # afterwards: the test draft
 Without `release_tag`, a manual run builds the packages as workflow artifacts (Actions storage)
 and makes no release. A manual run for Android alone (the phone and Quest APKs): `-f platforms=android`; `-f
 platforms=windows` builds the Windows and PC VR packages.
+
+### Launchers
+
+Launchers that install and update games from their GitHub releases (RecompLauncher) read
+`recomplauncher.json` at the top of each desktop package: job `package` copies
+`packaging/recomplauncher.json` there, beside the program (`gt4r.exe`, `gt4r.app`, `bin/gt4r`). It
+asks for the player's disc image (`.iso` or `.chd`; the serials of the tested discs), starts the game
+with it, and names the save folders and files in the data folder. Such a launcher starts the game
+with `RECOMPLAUNCHER=1`, and the game then offers no update (the launcher installs every release
+itself): its startup check only tells the player when online play needs a newer version
+([specs/net.md](specs/net.md) "Versions and updates"), and with `RECOMPLAUNCHER_DATA`, the folder it keeps for the game, which the
+game uses as its data folder ([PLAYING.md](PLAYING.md)). The file follows the launcher's schema
+(`$schema` in it); check it there after changing it. Its `saves` and the data folder's layout move
+together: a new save folder is added at the end of the list, and a moved one keeps its place in it.
+
+### Nightly builds
+
+Every day at 08:47 UTC the workflow (jobs `nightly` and `nightly-release`) packages `master` for
+testers as the prerelease **nightly** (`https://github.com/<owner>/<repository>/releases/tag/nightly`).
+Nothing to do by hand; `gh workflow run build.yml -f nightly=true` makes one at once.
+
+- **Which commit.** `master`'s newest commit, whether or not its push run has passed (the nightly
+  run builds packages only; its tests run in the push run). A nightly is made whenever something
+  merged since the last one; a night when the nightly already holds that commit builds nothing.
+- **Version.** `CMakeLists.txt`'s x.y.z, with the patch one higher once `vx.y.z` is tagged, plus
+  `-nightly.YYYYMMDD`: after 0.1.2 is released, 0.1.3-nightly.20261201
+  (`tools/release/nightly-version.sh` sets it in the CI checkout; never committed). The app, its
+  log and the APK's versionName show it. The APK's version code is that x.y.z's, so a nightly APK
+  installs over the release before it, and the release of its x.y.z installs over it.
+- **Files.** The seven packages under the releases' stable names, `SHA256SUMS` and attestations,
+  replaced only when every package job passed (a failure keeps the previous nightly whole). The tag
+  `nightly` moves to the nightly's commit. Direct links: `.../releases/download/nightly/<name>`. The
+  package jobs pass their files on as artifacts kept two days. The notes list the commits since the
+  newest release.
+- **Updates.** A prerelease is never `.../releases/latest`, and the relay's versions file names
+  releases only, so released games are never told about a nightly. A nightly is told about the
+  release that passes its x.y.z by the usual check (x.y.z-nightly counts as older than x.y.z:
+  [net.md](specs/net.md) "Versions and updates"); it is not told about newer nightlies.
+- **Online.** The relay sees x.y.z: a nightly plays with every game of its x.y, releases and
+  nightlies alike, and the oldest version for online play applies to it as to a release. A change
+  that breaks online play between versions is the next x.y: bump the minor version in
+  `CMakeLists.txt` when it is merged, so nightlies carrying it race only one another.
 
 ❓ The private repository has no Actions minutes: jobs `package-android` and `package-quest` and the
 PC VR package have not run on GitHub yet. They run first on the release tag after the repository is made public. The

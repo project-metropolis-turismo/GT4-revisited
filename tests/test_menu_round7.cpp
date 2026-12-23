@@ -121,9 +121,16 @@ TEST(disc_menu_event_asks_for_license) {
         std::snprintf(label, sizeof label, "l0b%04d", i);
         const int unit = d.race_unit(label);
         CHECK(unit >= 0);
-        if (unit >= 0) g.race_units[size_t(unit)] = 1 | 11 << 4 | 11 << 8; // a bronze
+        if (unit >= 0) g.race_units[size_t(unit)] = 1 | 12 << 4 | 12 << 8; // "red": passed, as a transferred license gives
     }
     CHECK(aspec(event) == 1);
+    const int first = d.race_unit("l0b0001");
+    if (first >= 0) {
+        g.race_units[size_t(first)] = 1 | 13 << 4 | 13 << 8; // one test failed
+        CHECK(aspec(event) == 0);
+        g.race_units[size_t(first)] = 1 | 11 << 4 | 11 << 8; // a bronze
+        CHECK(aspec(event) == 1);
+    }
     if (!free.empty()) CHECK(aspec(free) == 1);
 }
 
@@ -268,15 +275,14 @@ TEST(menu_replay_file_sections) {
     race::ReplayFile f;
     f.course = "somewhere", f.sequence = "license", f.laps = 1;
     f.cars.push_back({"a_car", 2});
-    f.steps.assign(3, std::vector<race::CarState>(1));
     const race::ReplayFile bare = race::ReplayFile::decode(f.encode());
-    CHECK(bare.title.empty() && bare.submode == -1 && bare.picture.empty() && bare.other.empty() && bare.steps.size() == 3);
+    CHECK(bare.title.empty() && bare.submode == -1 && bare.picture.empty() && bare.other.empty() && bare.cars.size() == 1);
     f.title = "A run", f.mode = "GTMODE_LICENSE_B", f.submode = 1, f.time_ms = 11166, f.bspec = true;
     f.picture.assign(64 * 64, 0xFF336699u);
     f.other.emplace_back(0x444C5052u, Bytes{1, 2, 3});
     const race::ReplayFile g = race::ReplayFile::decode(f.encode());
     CHECK(g.title == f.title && g.mode == f.mode && g.submode == 1 && g.time_ms == 11166 && g.bspec && g.picture == f.picture && g.other == f.other);
-    CHECK(g.steps.size() == 3 && g.course == "somewhere");
+    CHECK(g.cars.size() == 1 && g.course == "somewhere");
 }
 
 // The keyboard page's text: letters go where the caret is, the arrow keys move it, backspace takes the letter before it.
@@ -323,7 +329,8 @@ TEST(menu_prologue_face_alpha) {
     CHECK(out == (Bytes{255, 255, 255, 255, 255, 255, 255, 255, 1, 2, 3, 125, 4, 5, 6, 63, 7, 8, 9, 255}));
 }
 
-// A car face's setColorIndex is the paint it shows; a colored face's own alpha is its color's until a script sets it.
+// A car face's setColorIndex is the paint it shows, and assigning car_code resets paint to 0;
+// a colored face's own alpha is its color's until a script sets it.
 TEST(menu_face_paint_and_alpha) {
     menu::Runtime rt([](const std::string&) -> std::optional<Bytes> { return std::nullopt; });
     const std::shared_ptr<menu::LiveWidget> top = rt.start_layout(menu::parse_layout(std::string_view(R"(Project {
@@ -340,9 +347,18 @@ TEST(menu_face_paint_and_alpha) {
 })")))->child("Top");
     rt.open_page(top, true);
     script::Vm& vm = rt.vm();
+    const Value car = menu::widget_value(top->child("car"));
     const Value two[1] = {Value::integer(2)}, some[1] = {Value::number(0.5f)};
-    vm.call(vm.attribute(menu::widget_value(top->child("car")), "setColorIndex"), two);
+    vm.member(car, "car_code")->set(vm, Value::string("car_a"));
+    vm.call(vm.attribute(car, "setColorIndex"), two);
     CHECK(int(top->child("car")->data.number("car_color", -1)) == 2);
+    // Switching to another car (or re-assigning the same car) resets paint to 0 so the previous choice never leaks.
+    vm.member(car, "car_code")->set(vm, Value::string("car_b"));
+    CHECK(int(top->child("car")->data.number("car_color", -1)) == 0);
+    vm.call(vm.attribute(car, "setColorIndex"), two);
+    CHECK(int(top->child("car")->data.number("car_color", -1)) == 2);
+    vm.member(car, "car_code")->set(vm, Value::string("car_b"));
+    CHECK(int(top->child("car")->data.number("car_color", -1)) == 0);
     const Value veil = menu::widget_value(top->child("veil"));
     CHECK(std::fabs(vm.call(vm.attribute(veil, "getAlpha"), {}).as_float() - 0.2f) < 1e-6f);
     vm.call(vm.attribute(veil, "setAlpha"), some);

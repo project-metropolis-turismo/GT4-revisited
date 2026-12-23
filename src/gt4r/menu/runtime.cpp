@@ -1,4 +1,6 @@
 #include "gt4r/menu/runtime.h"
+#include "gt4r/menu/faces_car.h"
+#include "gt4r/menu/stand_ins.h"
 #include "gt4r/photo/film.h"
 
 #include "gt4r/menu/game_network.h"
@@ -10,6 +12,7 @@
 
 #include "gt4r/menu/no_card.h"
 #include "gt4r/menu/runtime_internal.h"
+#include "gt4r/save/host_files.h"
 
 #include "base/log.h"
 
@@ -36,8 +39,8 @@ constexpr const char* kCommonProject = "cursor"; // the cursor and the dialogs e
 
 // The program's key table (US 1.01: 0x6192A0, pairs of pad mask and code). The codes of the
 // buttons other than the directions, accept, cancel and start are named for what the scripts
-// do with them. 0x100 L1, 0x200 L2, 0x800 R1, 0x1000 R2 (the photo page's help names what they do, the
-// photo preview's "L1 R1 Zoom" reads 0x100 and 0x800); ❓ which buttons give 0x40000 and 0x80000.
+// do with them. 0x100 L1, 0x200 L2, 0x800 R1, 0x1000 R2 (the menu port's table, 0x64D2A0; the photo preview's "L1 R1 Zoom"
+// reads 0x100 and 0x800); 0x40000 is L1 and R1 held together, 0x80000 and 0x100000 hold three or four buttons at once.
 struct KeyCode {
     Key key;
     const char* name;
@@ -113,6 +116,7 @@ Runtime::Runtime(FileReader read, Config config) : read_(std::move(read)), confi
         return std::nullopt;
     });
     vm_->stub_natives = true; // what is not written stands in and is counted
+    vm_->stub_allowed = [](const std::string& what) { return known_stand_in(what) != nullptr; }; // (StubMode::Fail)
     install_natives();
 }
 
@@ -123,28 +127,24 @@ Runtime::~Runtime() {
     watchers_.clear();
     pages_.clear();
     render_context_ = {}, update_context_ = {};
+    // (A diagnostic: GT4R_STUB_LOG=<file> gets each runtime's stand-ins, "count<tab>name" a line, appended.)
+    if (const char* to = std::getenv("GT4R_STUB_LOG"); to && *to && !vm_->stub_uses.empty())
+        if (std::FILE* out = std::fopen(to, "a")) {
+            for (const auto& [what, n] : vm_->stub_uses) std::fprintf(out, "%u\t%s\n", n, what.c_str());
+            std::fclose(out);
+        }
     vm_.reset();
 }
 
 void Runtime::save_options() {
     if (config_.data_dir.empty()) return;
     const std::string file = config_.data_dir + "/gt4r-options.txt";
-    if (std::FILE* f = std::fopen(file.c_str(), "wb")) {
-        const std::string t = game_->options_text();
-        std::fwrite(t.data(), 1, t.size(), f);
-        std::fclose(f);
-    } else note("the options could not be kept in " + file);
+    if (!host::write_text(file, game_->options_text())) note("the options could not be kept in " + file);
 }
 
 void Runtime::load_options() {
     if (config_.data_dir.empty()) return;
-    std::FILE* f = std::fopen((config_.data_dir + "/gt4r-options.txt").c_str(), "rb");
-    if (!f) return;
-    std::string t;
-    char buf[4096];
-    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) t.append(buf, n);
-    std::fclose(f);
-    game_->options_from_text(t);
+    if (const std::optional<std::string> t = host::read_text(config_.data_dir + "/gt4r-options.txt")) game_->options_from_text(*t);
 }
 
 void Runtime::note(std::string line) {
@@ -211,8 +211,9 @@ void Runtime::install_natives() {
             m->method("getUpdateContext", [r](Vm&, const Value&, Args) { return r->update_context(); });
             return object_value(m);
         }));
-        // The widget classes themselves, registered by name.
-        for (const char* cls : {"MBlurFace", "MButton", "MCarFace", "MColorChipFace", "MColorFace", "MColorWindow", "MComposite", "MEyetoyFace", "MFBox",
+        // The widget classes themselves, registered by name (Prologue's MenuClassDefine names the grid box MBox, the later
+        // programs' MMBox).
+        for (const char* cls : {"MBlurFace", "MBox", "MButton", "MCarFace", "MColorChipFace", "MColorFace", "MColorWindow", "MComposite", "MEyetoyFace", "MFBox",
                                 "MFlashFace", "MFrameImageFace", "MGraphFace", "MHBox", "MImageFace", "MInputNumberFace", "MInputTextFace", "MListBox",
                                 "MLoggerFace", "MMBox", "MModelFace", "MOptionMenu", "MPhotoMapWindow", "MPhotoRenderFace", "MPhotoViewFace",
                                 "MProgressFace", "MProject", "MRaceCourseMapFace", "MRootWindow", "MScaleBar", "MSceneViewFace", "MScrollArrow",
@@ -282,6 +283,7 @@ void Runtime::install_natives() {
         const std::string path = a[0].to_string();
         bool found = project_->has_entry(current_page() ? current_page()->name : std::string(), path);
         for (const auto& page : open_pages()) found = found || project_->has_entry(page->name, path);
+        if (!found) found = mod_picture_size(*this, path).has_value();
         return Value::integer(found);
     };
     update->method("existGpbBinary", exists_fn);
@@ -296,21 +298,23 @@ void Runtime::install_natives() {
     render->method("getUpdateContext", [this](Vm&, const Value&, Args) { return update_context_; });
 
     auto page_arg = [](Args a) { return a.empty() ? nullptr : a[0].as<LiveWidget>(); };
-    // startPage(page): the pages shown close and the page opens. While a transition covers the
-    // page (panOut, panOutIn) the script waits until it is covered.
+    // startPage(page, more...): the pages shown close and the page opens, then each page after it opens over the
+    // one before (Arcade's Single Race and its course list go back to the title with Mode Selection over it:
+    // startPage(TopRoot, GameRoot)). While a transition covers the page (panOut, panOutIn) the script waits until it
+    // is covered.
     render->method("startPage", [this, page_arg](Vm& v, const Value&, Args a) {
-        const std::shared_ptr<LiveWidget> p = page_arg(a);
-        if (!p) return Value{};
+        if (!page_arg(a)) return Value{};
+        std::vector<std::weak_ptr<LiveWidget>> pages;
+        for (const Value& arg : a)
+            if (const auto p = arg.as<LiveWidget>()) pages.push_back(p);
+        auto open = [this, pages]() { open_pages(pages, 0, true); };
         const Value transition = v.attribute(render_context_, "transition");
         if (transition_phase(transition) == 0 && v.can_wait()) {
             // Covered first, then the change.
-            std::weak_ptr<LiveWidget> weak = p;
-            v.wait([transition] { return transition_phase(transition) != 0; }, [this, weak](Vm&) {
-                if (auto page = weak.lock()) open_page(page, true);
-            });
+            v.wait([transition] { return transition_phase(transition) != 0; }, [open](Vm&) { open(); });
             return Value{};
         }
-        open_page(p, true);
+        open();
         return Value{};
     });
     render->method("pushPage", [this, page_arg](Vm&, const Value&, Args a) {
@@ -485,6 +489,23 @@ Project* Runtime::project_of(const LiveWidget& page) {
     return project_.get();
 }
 
+std::shared_ptr<LiveWidget> Runtime::borrowed_page(const std::string& project, const std::string& page, Project*& files) {
+    files = nullptr;
+    Borrowed& b = borrowed_[project];
+    if (!b.tried) {
+        b.tried = true;
+        if (read_("projects/" + project + "/" + project + ".mproject")) try {
+            b.files = load_project_files(project, config_.language);
+            b.root = LiveWidget::build(b.files->layout(), nullptr, this);
+        } catch (const std::exception&) {
+            b.files.reset(), b.root.reset();
+        }
+    }
+    if (!b.root) return nullptr;
+    files = b.files.get();
+    return b.root->child(page);
+}
+
 std::shared_ptr<LiveWidget> Runtime::common_page(const std::string& name) {
     if (common_widget_)
         if (auto p = common_widget_->child(name)) return p;
@@ -512,6 +533,7 @@ std::string Runtime::translate(const Value& module, const std::string& page, con
             if (const std::string* t = p->text().find(m->path(), key)) return *t;
         }
     }
+    if (const std::string* t = added_text("*", key)) return *t;
     return key;
 }
 
@@ -520,6 +542,7 @@ std::string Runtime::translate(const Value& module, const std::string& page, con
 // ---------------------------------------------------------------------------------------------
 
 void Runtime::unload_project() {
+    page_music_.clear();
     running_.clear();
     events_.clear();
     pages_.clear();
@@ -535,8 +558,8 @@ void Runtime::start_project(const std::string& asked, const std::string& languag
     boot();
     std::string name = asked;
     // Prologue's card project (its boot's check and load, its save and load pages) without a card: the game there is loaded, the
-    // pages are the saved games' (no_card.h), and the title comes.
-    if (name == "memcard" && !config_.console_card && is_prologue()) {
+    // pages are the saved games' (no_card.h), and the title comes. Its page of replays (an argument MODE_...) runs.
+    if (name == "memcard" && !config_.console_card && is_prologue() && game_->next_menu_arg.rfind("MODE_", 0) != 0) {
         if (game_->next_menu_arg.empty()) load_saved_game(*this);
         else if (game_->next_menu_arg == "save_game" || game_->next_menu_arg == "load_game") saves_asked_ = true;
         const Value top = vm_->lookup("TopProject");
@@ -553,7 +576,6 @@ void Runtime::start_project(const std::string& asked, const std::string& languag
     vm_->instructions = 0, vm_->budget = kCallBudget;
     vm_->require("/projects/" + name + "/" + name);
     answer_photo_destination(*root_widget_);
-    if (name == "arcade" && network) adapt_lan_pages(*this);
     // A new transition and cursor for each project: the scripts set theirs in onLoad.
     if (auto render = render_context_.as<Object>()) render->set("transition", Value{}), render->set("cursor_visible", Value::integer(1));
     // onLoad on every widget that has one, the children before their parent, the project
@@ -623,16 +645,19 @@ bool Runtime::advance() {
     // The program's load_replay sequence (0x10CA50): the next menu argument becomes the page
     // ReplayTheaterRoot (0x42FC98) and the project labomode runs (0x10B290); its card manager in
     // MODE_LOAD_REPLAY lists the replays.
-    if (game_->next_sequence == "load_replay") {
-        game_->next_menu_project = "labomode", game_->next_menu_arg = "ReplayTheaterRoot";
-        game_->card_action = 0, game_->replay_file.clear();
-    }
+    if (game_->next_sequence == "load_replay") ask_replay_theater(), game_->replay_file.clear();
+    // (Prologue's plays whatever its page loaded: nothing is loaded as the page comes again)
+    if (sequence_ == "load_replay" && is_prologue()) game_->replay_file.clear();
     // The photo_labo sequence (0x1C7A88): the project labomode, no page named.
     if (game_->next_sequence == "photo_labo") {
         game_->next_menu_project = "labomode", game_->next_menu_arg.clear();
         game_->menu_result.clear();
     }
-    const std::string next = game_->next_menu_project;
+    // The menu sequence runs the project named next (0x108224 with Status + 0x3A368 + 0x54), which holds the running
+    // project's name until a script asks for another: a project that ends asking for none runs again (the options after a
+    // language is chosen, in that language).
+    std::string next = game_->next_menu_project;
+    if (next.empty() && sequence_ == "menu" && (game_->next_sequence.empty() || game_->next_sequence == "menu")) next = project_name_;
     if (next.empty()) return false;
     // What the scripts read of where they came from.
     game_->last_menu_project = project_name_;
@@ -666,13 +691,17 @@ void Runtime::finish() {
     // The Replay Theater ended its project without asking for anything: a replay loaded and the
     // action set (labomode's Play: load, setAction(1), the page closed) is shown, then the theater
     // again (the sequence's loop, 0x10CA50).
-    if (sequence_ == "load_replay" && game_->next_sequence.empty() && game_->next_menu_project.empty()) {
+    if (sequence_ == "load_replay" && is_prologue() && game_->next_sequence.empty() && game_->next_menu_project.empty()) {
+        // Prologue's (its 0x10A388): the replay its page loaded, if any, then the page again; none loaded, the title (whose
+        // script puts its cursor on the item by last_sequence).
+        if (!game_->replay_file.empty()) game_->next_sequence = "replay", ask_replay_theater();
+        else game_->next_sequence = "menu", game_->next_menu_project = "prologue";
+    } else if (sequence_ == "load_replay" && game_->next_sequence.empty() && game_->next_menu_project.empty()) {
         // (a demo replay is a path on the disc: replay/<name>/<name>)
         if (game_->card_action == 1 && !game_->replay_file.empty()) game_->next_sequence = "replay";
         // (its PlayList folder's Play: menu_result "list", the card's play list one replay after another)
         else if (game_->card_action == 1 && game_->menu_result == "list") play_list_next(*this, true);
-        game_->next_menu_project = "labomode", game_->next_menu_arg = "ReplayTheaterRoot";
-        game_->card_action = 0;
+        ask_replay_theater();
     }
     // A film loaded for its development (Photo Lab's "develop", 0x1C7BF8): the race of its course and cars (the race screen's
     // sequence photo_develop: the photo taken again, then photo_save), then the lab again.
@@ -699,8 +728,9 @@ void Runtime::finish() {
         game_->race_session.license_open = race->sequence == "license";
         start_quick_work(*this, *race);
         // What the race's side reads of the request that the scripts do not set themselves (game().race: RaceScreen, the
-        // result routines): the garage car's place, the B-spec driver's book and the course's marks.
-        game_->race.garage_slot = race->garage_slot;
+        // result routines): the car raced (a test's own, a garage car), the garage car's place, the B-spec driver's book and the
+        // course's marks. (Not the car of the race before: a test run by Next Test leaves its car in the request.)
+        game_->race.car = race->car, game_->race.garage_slot = race->garage_slot;
         game_->race.bspec_book = race->bspec_book, game_->race.bspec_course_marks = race->bspec_course_marks;
         game_->race.bspec_course_known = race->bspec_course_known;
     }
@@ -785,6 +815,12 @@ void Runtime::queue_function(const Value& callee, std::vector<Value> args, std::
 bool Runtime::is_prologue() {
     if (prologue_ < 0) prologue_ = read_("config/config-prologue.adc") && !read_("config/config-main.adc") ? 1 : 0;
     return prologue_ == 1;
+}
+
+void Runtime::ask_replay_theater() {
+    const bool prologue = is_prologue();
+    game_->next_menu_project = prologue ? "memcard" : "labomode", game_->next_menu_arg = prologue ? "MODE_LOAD_REPLAY" : "ReplayTheaterRoot";
+    game_->card_action = 0;
 }
 
 LiveWidget* Runtime::cursor_widget() {
@@ -920,30 +956,39 @@ bool Runtime::idle() const {
 }
 
 void Runtime::step_frame_objects() {
+    // A transition held covered while the next page is made ready (transition_ready) holds the pages' movement too
+    // (transition_holds_pages): what the page starts moves as it comes in.
+    const script::Value transition = vm_->attribute(render_context_, "transition");
+    const bool ready = !transition_ready || transition_ready();
+    const bool held = transition_holds_pages(transition, ready);
     for (size_t i = 0; i < actors_.size();) {
-        const std::shared_ptr<script::Heap> held = actors_[i].lock();
-        if (!held) {
+        const std::shared_ptr<script::Heap> actor = actors_[i].lock();
+        if (!actor) {
             actors_.erase(actors_.begin() + std::ptrdiff_t(i));
             continue;
         }
-        step_actor(*held);
+        if (!held) step_actor(*actor);
         ++i;
     }
-    step_transition(vm_->attribute(render_context_, "transition"));
+    step_transition(transition, ready, !transition_shown || transition_shown());
+    step_page_music();
     for (const auto& page : pages_) {
-        step_widgets(*this, *page);
+        if (!held) step_widgets(*this, *page);
         pack_page(*page);
     }
 }
 
 void Runtime::update() {
     ++frame_;
+    if (!transition_defers_focus(vm_->attribute(render_context_, "transition"))) ++motion_frame_;
     step_frame_objects();
-    queue_focus_events();
+    if (!transition_defers_focus(vm_->attribute(render_context_, "transition"))) queue_focus_events();
     pump();
     if (autosave_due_ && running_.empty() && events_.empty()) {
         autosave_due_ = false;
         if (!config_.console_card) autosave(*this);
+    } else if (!warmed_ && running_.empty() && events_.empty()) {
+        warmed_ = warm_while_idle(*this);
     }
 }
 
@@ -987,27 +1032,53 @@ LiveWidget* Runtime::focused() {
     return page ? page->focus.lock().get() : nullptr;
 }
 
-void Runtime::open_page(const std::shared_ptr<LiveWidget>& page, bool replace) {
+void Runtime::open_page(const std::shared_ptr<LiveWidget>& page, bool replace, std::function<void()> then) {
     if (replace)
         while (!pages_.empty()) close_page(pages_.back());
     if (std::find(pages_.begin(), pages_.end(), page) != pages_.end()) return;
     pages_.push_back(page);
     autosave_due_ = true;
     note("page " + page->name);
-    // A page that names its music: the same as the scripts' keepMusic of it.
-    if (page->data.has("bgm")) {
-        const Value group = Value::string(page->data.text("bgm"));
-        sound("sound", "keepMusic", Args(&group, 1));
+    // A page opened again has its focus entered again, though the focus is the widget it had when it closed: the license
+    // tests' page, opened for another license, fills in that license's title and car on its first test's focus enter
+    // (❓ the program's mechanism is not read).
+    page->focus_seen.reset();
+    // A page opened again starts its car faces afresh: the car stands and fades in again as it stood in its first picture,
+    // and what the page plays (its camera motion, its model sets' motions) plays from its start (a recording of the
+    // original's GT Auto entered twice; ❓ the program's mechanism is not read). A page that set its car turning and turned
+    // it to its first angle when it first showed it does not do so again: the license tests' car, entered again, turns
+    // from the same angle as before.
+    const std::function<void(LiveWidget&)> fresh_cars = [&](LiveWidget& w) {
+        if (w.is("CarFace"))
+            if (const auto it = w.extras.find("car_model"); it != w.extras.end())
+                if (const auto cell = std::dynamic_pointer_cast<script::Variable>(it->second))
+                    if (const auto model = cell->value.as<CarModelObject>()) {
+                        if (model->first_picture) model->m = *model->first_picture;
+                        else model->m.placed_car.clear();
+                        model->m.clock.running = false, model->m.clock.since = 0, model->m.clock.base = 0;
+                    }
+        for (const auto& c : w.children)
+            if (c) fresh_cars(*c);
+    };
+    fresh_cars(*page);
+    // A page's root window calls keepMusic with its bgm string (mRootWindow::vf90 0x23502C;
+    // empty when the layout omits bgm, stopping sequenced music without touching streams).
+    // Prologue's layouts name no music, so leave its music untouched when bgm is absent.
+    // Behind a transition the last page's music plays on until the page comes in (step_page_music).
+    if (!is_prologue() || page->data.has("bgm")) {
+        page_music_.push_back(page->data.text("bgm"));
+        step_page_music();
     }
     // onInitialize(context), then the focus goes to the page's first widget when the script
     // gave it none. The function is called in the script's own call, so it can wait.
     std::weak_ptr<LiveWidget> weak = page;
-    auto after = [this, weak](Vm&, const Value&) {
+    auto after = [this, weak, then = std::move(then)](Vm&, const Value&) {
         if (auto p = weak.lock())
             if (std::find(pages_.begin(), pages_.end(), p) != pages_.end()) {
                 focus_first(*p);
                 transition_page_opened(vm_->attribute(render_context_, "transition"));
             }
+        if (then) then();
         return Value{};
     };
     const auto it = page->members.find("onInitialize");
@@ -1018,6 +1089,34 @@ void Runtime::open_page(const std::shared_ptr<LiveWidget>& page, bool replace) {
             note("script error in " + page->path() + "::onInitialize: " + e.what());
         }
     } else after(*vm_, {});
+}
+
+// Each page opens once the one before has run its onInitialize (the title's builds its items there), the first in place
+// of the pages shown when `replace`.
+void Runtime::open_pages(std::vector<std::weak_ptr<LiveWidget>> pages, size_t at, bool replace) {
+    while (at < pages.size() && !pages[at].lock()) ++at;
+    if (at >= pages.size()) return;
+    const std::shared_ptr<LiveWidget> page = pages[at].lock();
+    std::function<void()> then;
+    if (at + 1 < pages.size()) then = [this, pages, at] { open_pages(pages, at + 1, false); };
+    open_page(page, replace, std::move(then));
+}
+
+// The opened pages' music, in order, once no transition hides the page. The program's page start (mRootWindow::vf90 0x234D60) runs
+// onInitialize, then keepMusic, and only then lets the transition come in (0x24D328), so the music changes as the page
+// shows (recordings of the original's map and GT Auto: the old music goes on 0.6 to 1.3 s after the press).
+void Runtime::step_page_music() {
+    if (page_music_.empty() || page_hidden()) return;
+    for (const std::string& name : std::exchange(page_music_, {})) {
+        const Value group = Value::string(name);
+        sound("sound", "keepMusic", Args(&group, 1));
+    }
+}
+
+// A transition is covering the page, or has covered it and waits for the next one.
+bool Runtime::page_hidden() {
+    const int phase = transition_phase(vm_->attribute(render_context_, "transition"));
+    return phase == 0 || phase == 1;
 }
 
 void Runtime::close_page(const std::shared_ptr<LiveWidget>& page) {
@@ -1133,18 +1232,37 @@ void Runtime::set_pad(const Pad& pad) {
         }
 }
 
-// The context's event mask lets no event through at 0 (the photo map's drags).
+// The context's event mask lets no event through at 0 (the photo map's drags). None either while a transition hides the
+// page: the program's event thread is in startPage until the next page is built, and the keys queued meanwhile are thrown
+// away as that page goes up (0x22FBE0 -> 0x250B98).
 bool Runtime::keys_taken() {
+    if (page_hidden()) return false;
     const Value mask = vm_->attribute(render_context_, "event_mask");
     return !mask.is_number() || s32(mask.as_float()) != 0 || mask.as_float() != 0;
 }
 
-void Runtime::key(Key k, bool repeat) {
-    if (!keys_taken()) return;
+// A call waiting outside an event loop (`context.sync`, a page's transition, the tune shop's "now working") holds the
+// event thread: the loop takes no key until the call goes on (docs/formats/menu.md "Scripts wait").
+bool Runtime::held() const {
+    if (running_.empty()) return false;
+    const Running& top = running_.back();
+    return top.task && top.task->state == script::Task::State::Waiting && !top.looping;
+}
+
+bool Runtime::key(Key k, bool repeat) {
+    if (!keys_taken() || held()) return false;
     Event e;
     e.kind = Event::Kind::Key, e.key = k, e.repeat = repeat;
     events_.push_back(std::move(e));
     last_input_frame_ = frame_;
+    return true;
+}
+
+bool Runtime::take_key(Key k) {
+    const auto it = std::find_if(events_.begin(), events_.end(), [k](const Event& e) { return e.kind == Event::Kind::Key && e.key == k && !e.release; });
+    if (it == events_.end()) return false;
+    events_.erase(it);
+    return true;
 }
 
 // A key press goes to the focused widget and then to each parent up to the page until one

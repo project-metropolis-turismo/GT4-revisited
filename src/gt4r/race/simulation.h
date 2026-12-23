@@ -49,9 +49,14 @@ struct WheelState {
     float travel = 0;     // suspension travel from rest, metres (+ compressed)
     float slip = 0;       // 0 gripping .. 1 sliding (smoke, squeal)
     float slip_angle = 0, slip_ratio = 0; // the tire's (radians; 1: locked or spinning), for the in-car view's shake
+    float slip_speed = 0; // the rim's speed less the hub's along the car (m/s; + spinning, - locked): the leaves it throws up
     float brake_heat = 0; // the brake's heat (the simulation's wheel +0xA4): its disc glows by its square
     bool on_ground = true;
-    u8 surface = 0;       // the flags byte of the road triangle under it (Runway::Triangle::kind)
+    // The simulation's ground height under the wheel (course y; the wheel's ground record, kept from its last find while
+    // the record misses), where `ground_given`: where the shadows and a wet road's reflection lie (race::wheel_ground).
+    float ground = 0;
+    bool ground_given = false;
+    u8 surface = 0;      // the flags byte of the road triangle under it (Runway::Triangle::kind)
     u8 material = 0;      // the road's material under it (the triangle's byte +6, bits 0-4)
     float smoke = -1;     // the simulation's smoke and dust (the wheel's +0xBC, 0 .. 1); below 0 where it gives none
 };
@@ -67,6 +72,12 @@ struct CarState {
     float throttle = 0, brake = 0, steer = 0; // as applied this step (after the aids)
     bool brake_lamps = false, reverse_lamps = false;
     WheelState wheels[4];         // front left, front right, rear left, rear right
+    // The flaps (the simulation's wheel +0xC0, -1 .. 1) by the body's wheel slot, as RaceCarParamSponsor's virtual 25 gives
+    // the model's callbacks 1-4 (a slot's wheel by the wheel layout's kind: 0x3D6C18): the 787B's wiper, mud flaps.
+    float flaps[4] = {0, 0, 0, 0};
+    // The part that changes with speed (a spoiler or air brake that rises), how far out (0 .. 1) by the body's slot, as
+    // RaceCarParamSponsor's virtual 26 gives the model's callbacks 6 and 42-45 (0x3F2E10 by the slot's part).
+    float speed_parts[4] = {0, 0, 0, 0};
     float course_v = 0;           // metres along the course (Runway::Checkpoint::v)
     int lap = 0;                  // laps completed; -1 for a car that starts behind the line, until
                                   // it first crosses it

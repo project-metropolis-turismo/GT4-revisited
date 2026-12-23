@@ -48,6 +48,8 @@ public:
     bool gt4() const { return gt4_; }
     bool active() const { return wet_.active(); }
     const gt3r::race::WetRoadParams& params() const { return wet_.params(); } // (its blur is 0: the passes are ours)
+    // The color animations of its sets (slot 9's), played as the course's (CourseScene::restart_colors).
+    gt3r::race::ClutAnimations& clut_animations() { return wet_.clut_animations(); }
     int blur() const { return blur_; }
     void add_buffer_items(std::vector<gt3r::render::DrawItem>& items, const gt3r::render::Mat4& view, const gt3r::render::Vec3& eye) {
         wet_.add_buffer_items(items, view, eye, {});
@@ -56,9 +58,11 @@ public:
     SDL_GPUTexture* render(gt3r::render::View3D& view3d, const gt3r::render::Mat4& view, const gt3r::render::Mat4& proj,
                            const gt3r::render::Vec3& eye, const std::vector<gt3r::render::DrawItem>& items,
                            const gt3r::render::DrawOptions& main);
-    // The frame's items after the scenery: the alpha clear, the mask and the composite.
+    // The frame's items after the scenery: the alpha clear, the mask and the composite. `near`: the view's near plane (metres),
+    // past which the clear's and the composite's quads are put (the engine's lie just past 0.1 m, Gran Turismo 3's near
+    // plane; Gran Turismo 4's cameras other than a car's own move theirs out with the lens: race::lens_near).
     void add_frame_items(std::vector<gt3r::render::DrawItem>& items, const gt3r::render::Mat4& view, const gt3r::render::Frustum& fr,
-                         SDL_GPUTexture* buffer);
+                         SDL_GPUTexture* buffer, float near = 0.1f);
 
 private:
     struct Composite {

@@ -98,21 +98,26 @@ std::string settings_problem(db::SpecDb& db, const sim::Program& program, const 
     static constexpr u8 kDamper[8] = {0x48, 0x48, 0x4F, 0x4F, 0x56, 0x56, 0x5D, 0x5D};
     for (u32 i = 0; i < 8; ++i) byte(E::Dampers + i, 1, at(susp, kDamper[i]), "dampers");
     byte(E::AntiRollFront, 1, at(susp, 0x66), "anti-roll bars"), byte(E::AntiRollRear, 1, at(susp, 0x6A), "anti-roll bars");
+    // (0: the aid off.)
     static constexpr u8 kAscc[4] = {0x04, 0x0A, 0x0F, 0x15};
-    for (u32 i = 0; i < 4; ++i) byte(E::AsccIndices + i, ascc.empty() ? 1 : 1, ascc.empty() ? 0 : at(ascc, kAscc[i]), "ASM");
-    byte(E::TcscIndex, 1, tcsc.empty() ? 0 : at(tcsc, 6), "TCS");
+    for (u32 i = 0; i < 4; ++i) byte(E::AsccIndices + i, 0, ascc.empty() ? 0 : at(ascc, kAscc[i]), "ASM");
+    byte(E::TcscIndex, 0, tcsc.empty() ? 0 : at(tcsc, 6), "TCS");
     byte(E::Ballast, 0, 200, "ballast");
     if (const int place = gt3r::s8(eq.b(E::BallastPlace)); (place < -50 || place > 50) && why.empty()) why = "a setting out of its range (ballast)";
-    byte(E::NosSetting, 0, std::max({at(nos, 5), at(nos, 6), at(nos, 7)}), "nitrous");
+    // (Without a kit the strength is not read: a kit taken off leaves the strength it was set to.)
+    if (!nos.empty()) byte(E::NosSetting, 0, std::max({at(nos, 5), at(nos, 6), at(nos, 7)}), "nitrous");
     // What no page sets.
     half(E::OutputFactor, 1, 0, "output");
-    for (u32 o : {u32(E::WeightPct), u32(E::PowerPct), 0x164u, u32(E::GripAdd)}) byte(o, 1, 0, "output");
+    for (u32 o : {u32(E::WeightPct), u32(E::PowerPct), 0x164u}) byte(o, 1, 0, "output");
+    byte(E::GripAdd, 0, 1, "body stiffness"); // (1: the body's stiffness work done)
     // The gears.
     const int gears = std::clamp(at(gear, 0x24), 0, 7);
     if (at(gear, 0x25)) {
         half(E::FinalDrive, word(gear, 0x18), word(gear, 0x1A), "gears"), half(E::FinalDrive2, word(gear, 0x18), word(gear, 0x1A), "gears");
         byte(E::GearSlider, at(gear, 0x26), at(gear, 0x27), "gears");
+        // (The set the slider made, with the final drive it was made with: a final drive changed since leaves the ratios.)
         E set = eq;
+        set.set_h(E::FinalDrive, eq.h(E::FinalDrive2));
         sim::computed_gears(db, program, set);
         auto ratio = [&](int g) { return int(s16(set.h(E::GearRatios + 2 * u32(g)))); };
         for (int g = 0; g <= gears; ++g) {
@@ -148,7 +153,8 @@ void write_choice(gt3r::net::Writer& w, const CarChoice& c) {
     if (!c.package.empty()) w.u8_('P'), w.str(c.package), w.u32_(c.package_size), w.str(c.donor);
 }
 
-bool read_choice(gt3r::net::Reader& r, CarChoice& c) {
+bool read_choice(gt3r::net::Reader& r, CarChoice& c, u8* next) {
+    if (next) *next = 0;
     c.label = r.str();
     c.paint = r.u8_();
     c.tire = int(r.u8_()) - 1;
@@ -164,9 +170,14 @@ bool read_choice(gt3r::net::Reader& r, CarChoice& c) {
         std::copy(cond.begin(), cond.end(), c.condition.begin());
     }
     c.package.clear(), c.package_size = 0, c.donor.clear();
-    if (r.ok() && r.remaining() > 0 && r.u8_() == 'P') {
-        c.package = r.str(), c.package_size = r.u32_(), c.donor = r.str();
-        if (c.package.size() != 64 || c.donor.size() >= 0x40) return false;
+    if (r.ok() && r.remaining() > 0) {
+        if (const u8 tag = r.u8_(); tag == 'P') {
+            c.package = r.str(), c.package_size = r.u32_(), c.donor = r.str();
+            if (c.package.size() != 64 || c.donor.size() >= 0x40) return false;
+            if (next && r.ok() && r.remaining() > 0) *next = r.u8_();
+        } else if (next) {
+            *next = tag;
+        }
     }
     return r.ok() && c.label.size() < 0x40 && c.tire <= 12 && c.driver <= 2;
 }
@@ -234,6 +245,35 @@ int CarBuilder::power(const CarChoice& c) const {
     const std::optional<sim::Equipment> eq = raced(c, 0);
     const std::optional<sim::ShowroomFigures> f = eq ? showroom_->figures(*eq) : std::nullopt;
     return f ? gt3r::ee::to_int(f->power) : 0;
+}
+
+std::array<int, 2> CarBuilder::tires(const CarChoice& c) const {
+    const std::optional<sim::Equipment> eq = raced(c, 0);
+    if (!eq) return {-1, -1};
+    std::array<int, 2> out{};
+    for (int axle = 0; axle < 2; ++axle) {
+        const u8 k = sim::tire_kind(db_, *eq, axle);
+        out[size_t(axle)] = k > 12 ? -1 : int(k);
+    }
+    return out;
+}
+
+std::vector<int> CarBuilder::tire_choices(const CarChoice& c) const {
+    std::vector<int> out;
+    if (c.garage) {
+        for (int k : tires(c))
+            if (k >= 0 && std::find(out.begin(), out.end(), k) == out.end()) out.push_back(k);
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+    sim::Equipment stock;
+    if (!sim::stock_car(db_, program_, c.label, stock)) return out;
+    const std::vector<sim::FittingPart> fit = sim::fitting_parts(read_, db_, stock.part(sim::Equipment::Car));
+    for (int k = 0; k <= 12; ++k)
+        if (sim::fitting_part(fit, u32(db::PartTable::FrontTire), u8(k)) != db::kNoPart ||
+            sim::fitting_part(fit, u32(db::PartTable::RearTire), u8(k)) != db::kNoPart)
+            out.push_back(k);
+    return out;
 }
 
 int CarBuilder::weight(const CarChoice& c) const {

@@ -19,9 +19,12 @@
 #include "gt4r/sim/equipment.h"
 #include "vfs/vfs.h"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <set>
+#include <thread>
 
 using namespace gt4r;
 
@@ -567,6 +570,48 @@ TEST(sound_driver_voice_records) {
     s.driver().stop_all();
 }
 
+// The voice limit: 46 records as on the console unless raised. One whose voice ended since the last step is still handed out,
+// so a key-on with all 46 out cuts another; a raised limit has room; lowered again, what sounds makes way.
+TEST(sound_driver_voice_limit) {
+    const auto voice = [](bool loop) {
+        Bytes d;
+        for (int i = 0; i < 2; ++i) {
+            d.push_back(0), d.push_back(i == 0 ? (loop ? 6 : 1) : 3);
+            d.insert(d.end(), 14, 0x11);
+        }
+        gt3r::VoiceParams p;
+        p.data = std::make_shared<const Bytes>(std::move(d));
+        return p;
+    };
+    const gt3r::VoiceParams held = voice(true), brief = voice(false);
+    std::vector<s16> out(2 * 400);
+    const auto run = [&](int limit) { // 45 held and one that ends, then one more: how many of the held are cut
+        gt3r::VoiceMixer mixer;
+        mixer.set_voice_limit(limit);
+        audio::SoundDriver driver(mixer);
+        std::vector<gt3r::VoiceId> ids;
+        for (int i = 0; i < 45; ++i) ids.push_back(driver.key_layer(held, 1000 + i));
+        const gt3r::VoiceId last = driver.key_layer(brief, 5000);
+        mixer.mix(out.data(), 400);
+        CHECK(!mixer.playing(last) && mixer.active_voices() == 45);
+        CHECK(mixer.playing(driver.key_layer(held, 2000)));
+        return std::count_if(ids.begin(), ids.end(), [&](gt3r::VoiceId id) { return !mixer.playing(id); });
+    };
+    CHECK(run(gt3r::VoiceMixer::kVoices) == 1);
+    CHECK(run(64) == 0);
+
+    gt3r::VoiceMixer mixer;
+    mixer.set_voice_limit(128);
+    audio::SoundDriver driver(mixer);
+    std::vector<gt3r::VoiceId> ids;
+    for (int i = 0; i < 100; ++i) ids.push_back(driver.key_layer(held, 1000 + i));
+    CHECK(mixer.active_voices() == 100);
+    mixer.set_voice_limit(gt3r::VoiceMixer::kVoices);
+    CHECK(mixer.active_voices() == 100); // (nothing is cut until the next key-on)
+    CHECK(mixer.playing(driver.key_layer(held, 5000)));
+    CHECK(mixer.active_voices() == 46 && !mixer.playing(ids[0]) && mixer.playing(ids[99]));
+}
+
 // --- on the discs ---------------------------------------------------------------------------
 
 TEST(sound_files_on_disc) {
@@ -647,7 +692,7 @@ TEST(sound_indexes_on_disc) {
         const bool gt4 = disc->info().game == Game::GT4;
         gt3r::Vfs vfs(&disc->volume());
         audio::SoundLibrary lib(vfs);
-        CHECK(lib.region() == (gt4 ? "us" : "jp"));
+        CHECK(lib.region() == (gt4 ? std::string("us") : disc->info().region));
         // Every effect of the index is in its bank.
         const sound::EffectIndex& effects = lib.effects();
         CHECK(effects.entries.size() == (gt4 ? 73u : 58u));
@@ -798,6 +843,15 @@ TEST(sound_menu_music_on_disc) {
             CHECK(menu.stream_file("pcm", "racing", 0x1000 + 3) == "bgm/us/i_photo_04.ads");
             CHECK(menu.stream_file("narration", "l0p0001e") == "narration/us/l0p0001e.ads");
             CHECK(menu.stream_file("pcm", "autodemo").empty() && menu.stream_file("pcm", "nothing").empty() && menu.stream_file("tape", "x").empty());
+        } else { // (Prologue's narrations by their index: every lesson's and event's clip is on the disc)
+            for (int k = 1; k <= 56; ++k) {
+                char code[16];
+                std::snprintf(code, sizeof code, k <= 46 ? "l0p%04d" : "ev%05d", k <= 46 ? k : k - 46);
+                const std::string file = menu.stream_file("narration", code);
+                CHECK(disc->volume().find(file) != nullptr);
+                CHECK(menu.start_stream("narration", code) && streamed == file);
+            }
+            menu.stop_stream();
         }
         const std::string drawn = menu.stream_file("pcm", "racing");
         CHECK(!drawn.empty() && disc->volume().find(drawn));
@@ -807,10 +861,33 @@ TEST(sound_menu_music_on_disc) {
         menu.set_music_option(0.25f);
         CHECK(menu.start_stream("pcm", "racing", 0, false, 1.0f) && near(streamed_level, column, 1e-6));
         CHECK(menu.start_stream("pcm", "racing", 0, false, 115.0f / 128.0f) && near(streamed_level, column * 115.0f / 128.0f, 1e-6));
-        CHECK(menu.start_stream("pcm", "racing", 0, false, 115.0f) && near(streamed_level, column * 115.0f / 128.0f, 1e-6)); // (raw)
+        // A volume above 1 (the jukebox's, 149.5 of 128): taken as it is, whatever the option.
+        CHECK(menu.start_stream("pcm", "racing", 0, false, 1.167968f) && near(streamed_level, column * 1.167968f, 1e-6));
         menu.stop_stream();
         CHECK(!menu.is_playing_stream());
         CHECK(!menu.start_stream("pcm", "nothing"));
+        // A stream's start stops the sequenced music (a car bought: get_car over the map); the group comes back at its next piece.
+        CHECK(menu.keep_music(group) && !menu.music_group().empty());
+        const int playing = menu.music_number();
+        CHECK(menu.start_stream("pcm", gt4 ? "get_car" : "racing") && menu.music_group().empty());
+        s.advance_seconds(0.5);
+        CHECK(s.driver().voices() == 0);
+        CHECK(menu.keep_music(group));
+        if (gt4) CHECK(menu.music_number() == playing + 1);
+        CHECK(!menu.start_stream("pcm", "nothing") && menu.music_group().empty());
+        // An empty bgm name (a page whose layout omits bgm, such as GetCarRoot) stops sequenced music,
+        // advances its group to the next piece, and leaves an active stream untouched (0x461928 -> 0x4616A0).
+        CHECK(menu.keep_music(group) && !menu.music_group().empty());
+        const int before_empty = menu.music_number();
+        CHECK(!menu.keep_music("") && menu.music_group().empty());
+        s.advance_seconds(0.5);
+        CHECK(s.driver().voices() == 0);
+        CHECK(menu.keep_music(group));
+        const int pieces = int(menu.library().music_pieces(menu.library().music_group(group)).size());
+        if (gt4 && pieces > 1) CHECK(menu.music_number() == (before_empty + 1) % pieces);
+        CHECK(menu.start_stream("pcm", gt4 ? "get_car" : "racing") && menu.is_playing_stream());
+        CHECK(!menu.keep_music("") && menu.is_playing_stream());
+        menu.stop_stream();
     }
 }
 
@@ -820,7 +897,7 @@ TEST(sound_music_renders_on_disc) {
         const bool gt4 = disc->info().game == Game::GT4;
         gt3r::Vfs vfs(&disc->volume());
         audio::SoundLibrary lib(vfs);
-        const audio::MusicBank bank = lib.music_bank(gt4 ? "music/us/home" : "music/jp/bgmmid");
+        const audio::MusicBank bank = lib.music_bank(gt4 ? "music/us/home" : "music/" + disc->info().region + "/bgmmid");
         CHECK(bool(bank));
         if (!bank) continue;
         const int number = gt4 ? 0 : 5; // (Prologue's shortest: the options')
@@ -931,7 +1008,7 @@ TEST(sound_page_music_on_disc) {
         CHECK(!file.empty());
         const menu::Widget project = menu::parse_layout(ByteSpan(file));
         size_t named = 0, kept = 0;
-        std::string home, map;
+        std::string home, map, get_car = "unset";
         const std::function<void(const menu::Widget&)> walk = [&](const menu::Widget& w) {
             if (w.type == "RootWindow") {
                 const std::string bgm = w.text("bgm");
@@ -943,17 +1020,21 @@ TEST(sound_page_music_on_disc) {
                 }
                 if (w.name() == "HomeRoot") home = bgm;
                 if (w.name() == "TopRoot") map = bgm;
+                if (w.name() == "GetCarRoot") get_car = bgm;
             }
             for (const menu::Widget& c : w.children()) walk(c);
         };
         walk(project);
         CHECK(named >= 20 && kept >= 5);
-        CHECK(home == "HOME" && map == "MAP");
+        CHECK(home == "HOME" && map == "MAP" && get_car.empty());
         // The page's music through the scripts' sound object.
         audio::OfflineSound s;
         audio::MenuSound menu(vfs, s.driver());
         CHECK(menu.keep_music(map) && menu.music_group() == "map");
+        const int first_map = menu.music_number();
         CHECK(menu.keep_music("keep") && menu.music_group() == "map");
+        CHECK(!menu.keep_music(get_car) && menu.music_group().empty());
+        CHECK(menu.keep_music(map) && menu.music_group() == "map" && menu.music_number() == first_map + 1);
         CHECK(menu.keep_music(home) && menu.music_group() == "home");
     }
 }
@@ -994,7 +1075,8 @@ TEST(sound_equipped_cars_on_disc) {
 // A streamed piece on two voices (stream_voices.h): the voices' level (the saved states' 4416 and 4915), the piece
 // at its level through the two seconds read at once and on, the SPU2's interpolation taking 1 to 4 dB off from 8 kHz
 // (the original's pre-race page within 0.2 dB of a rendering on SPU2 voices, a plain resampling up to 6 dB brighter),
-// the pause, the end of a piece played once.
+// the pause, the end of a piece played once. The loader reads four seconds ahead of the voices and no further, and
+// not on while they are paused.
 TEST(sound_stream_voices_on_disc) {
     CHECK(audio::StreamVoices::voice_level(0.26953125f) == 4416 && audio::StreamVoices::voice_level(0.3f) == 4915);
     CHECK(audio::StreamVoices::voice_level(1.0f) == 0x3FFF && audio::StreamVoices::voice_level(-1.0f) == 0);
@@ -1004,17 +1086,48 @@ TEST(sound_stream_voices_on_disc) {
     if (!gt4) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
     gt3r::Vfs vfs(&gt4->volume());
     audio::OfflineSound s(false);
+    // The voices' clock is the time rendered; each step waits until the loader has read past it.
+    std::atomic<double> rendered{0};
     audio::StreamVoices streams(s.mixer(), vfs);
+    streams.set_clock([&rendered] { return rendered.load(); });
+    int late = 0; // steps the loader did not reach in five seconds (after the first, no more waits)
+    const auto wait_read = [&streams](double seconds) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (streams.read_seconds() > 0 && streams.read_seconds() < seconds)
+            if (std::chrono::steady_clock::now() > until) return false;
+            else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return true;
+    };
+    // Renders `seconds` of a piece of `length` seconds; the voices have played the clock less `from`
+    // (the clock when the piece started, and the time it was paused).
+    const auto render = [&](double seconds, double from, double length) {
+        s.advance_seconds(seconds, [&](int) {
+            rendered = double(s.pcm.size() / 2) / double(gt3r::VoiceMixer::kRate);
+            if (late == 0) late += !wait_read(std::min(rendered - from + 0.1, length - 0.1));
+        });
+    };
+    const auto seconds_of = [](const gt3r::AdsHeader& a, size_t bytes) { return double(bytes) / (double(a.sample_rate) / 28.0 * 16.0); };
+    // A piece's length as the loader reads it: its whole blocks a side.
+    const auto length_of = [&](const Bytes& file, const gt3r::AdsHeader& a) {
+        const size_t body = std::min<size_t>(a.body_size, file.size() - a.body_offset);
+        return seconds_of(a, body / (a.interleave * a.channels) * a.interleave);
+    };
     CHECK(!streams.play("bgm/us/none.ads", false, 1.0f) && !streams.playing());
     const std::string path = "bgm/us/gt4qm-02.ads";
     const float level = 0.26953125f;
-    CHECK(streams.play(path, false, level) && streams.playing());
-    s.advance_seconds(6.0);
-    CHECK(streams.playing());
     // The piece as stored, at its own rate.
     const Bytes data = disc_file(*gt4, path);
     const gt3r::AdsHeader h = gt3r::AdsHeader::parse(data);
     CHECK(h.sample_rate == 44100 && h.channels == 2);
+    const double length = length_of(data, h), block = seconds_of(h, h.interleave);
+    CHECK(streams.play(path, false, level) && streams.playing());
+    render(6.0, 0.0, length);
+    CHECK(streams.playing() && late == 0);
+    // Four seconds ahead, no further.
+    wait_read(rendered + audio::StreamVoices::kAhead - block);
+    std::printf("  read %.2f s at %.2f s\n", streams.read_seconds(), rendered.load());
+    CHECK(streams.read_seconds() >= rendered + audio::StreamVoices::kAhead - block);
+    CHECK(streams.read_seconds() <= rendered + audio::StreamVoices::kAhead + block);
     gt3r::AdsStream plain_stream(h, [&data](u64 off, void* out, size_t len) {
         const size_t n = off < data.size() ? std::min<size_t>(len, data.size() - size_t(off)) : 0;
         std::memcpy(out, data.data() + off, n);
@@ -1042,16 +1155,23 @@ TEST(sound_stream_voices_on_disc) {
     // The pause: silent and holding its place; on again.
     streams.pause(true);
     const size_t at = s.pcm.size();
-    s.advance_seconds(0.5);
+    render(0.5, 0.0, length);
     CHECK(peak(std::vector<s16>(s.pcm.begin() + long(at), s.pcm.end()), 0.05, 0.5) == 0 && streams.playing());
+    std::this_thread::sleep_for(std::chrono::milliseconds(300)); // (the loader's turns: no further while paused)
+    CHECK(streams.read_seconds() <= rendered - 0.5 + audio::StreamVoices::kAhead + block);
     streams.pause(false);
     const size_t on = s.pcm.size();
-    s.advance_seconds(0.5);
+    render(4.5, 0.5, length);
     CHECK(peak(std::vector<s16>(s.pcm.begin() + long(on), s.pcm.end()), 0.05, 0.5) > 1000);
+    // On again, the loader reads on, four seconds ahead of the voices and no further (the pause not counted).
+    CHECK(late == 0 && wait_read(rendered - 0.5 + audio::StreamVoices::kAhead - block));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300)); // (the loader's turns)
+    CHECK(streams.read_seconds() <= rendered - 0.5 + audio::StreamVoices::kAhead + block);
     streams.stop();
     CHECK(!streams.playing());
     // A piece played once ends (a jingle: gt4jg-12a, a few seconds).
+    const Bytes jingle = disc_file(*gt4, "bgm/us/gt4jg-12a.ads");
     CHECK(streams.play("bgm/us/gt4jg-12a.ads", false, 0.3f));
-    s.advance_seconds(20.0);
-    CHECK(!streams.playing());
+    render(20.0, rendered, length_of(jingle, gt3r::AdsHeader::parse(jingle)));
+    CHECK(!streams.playing() && late == 0);
 }

@@ -3,6 +3,7 @@
 #include "gt4r/app/app.h"
 
 #include "platform/ios_files.h"
+#include "platform/music_folder.h"
 
 #include <algorithm>
 #include <cmath>
@@ -312,27 +313,29 @@ std::string PageRows::hint() const {
 
 // --- a question ---
 
-void PageQuestion::ask(std::string title, std::vector<std::string> lines, std::string yes, std::string no, std::function<void()> on_yes) {
+void PageQuestion::ask(std::string title, std::vector<std::string> lines, std::string yes, std::string no,
+                       std::function<void()> on_yes, std::function<void()> on_no) {
     open_ = true, on_yes_button_ = false;
     title_ = std::move(title), lines_ = std::move(lines), yes_ = std::move(yes), no_ = std::move(no);
-    yes_action_ = std::move(on_yes);
+    yes_action_ = std::move(on_yes), no_action_ = std::move(on_no);
     yes_r_ = no_r_ = {};
 }
 
 void PageQuestion::update(App& app) {
     const MenuInput& m = app.menu();
-    int answer = 0; // 1 yes, -1 no
+    int answer = 0; // 1 yes, -1 no, -2 cancel
     if (m.horizontal() || m.vertical()) on_yes_button_ = !on_yes_button_;
     if (m.pressed(gt3r::PadButton::Cross)) answer = on_yes_button_ ? 1 : -1;
-    if (m.pressed(gt3r::PadButton::Triangle) || m.pressed(gt3r::PadButton::Circle)) answer = -1;
+    if (m.pressed(gt3r::PadButton::Triangle) || m.pressed(gt3r::PadButton::Circle)) answer = -2;
     for (const Pointer& a : app.pointer()) {
         if (a.kind == Pointer::Kind::Hover) on_yes_button_ = yes_r_.contains(a.x, a.y) || (on_yes_button_ && !no_r_.contains(a.x, a.y));
         if (a.kind == Pointer::Kind::Click) answer = yes_r_.contains(a.x, a.y) ? 1 : no_r_.contains(a.x, a.y) ? -1 : answer;
     }
     if (!answer) return;
     open_ = false;
-    const std::function<void()> act = std::move(yes_action_);
-    if (answer > 0 && act) act();
+    auto yes = std::move(yes_action_), no = std::move(no_action_);
+    if (answer == 1 && yes) yes();
+    if (answer == -1 && no) no();
 }
 
 void PageQuestion::render(Ui& ui) {
@@ -402,6 +405,12 @@ void FileWindow::open_folder(App& app) {
     if (slot_ || scripted(app)) return;
 #if defined(SDL_PLATFORM_IOS)
     if (gt3r::platform::show_folder_picker(app.window(), answer_slot(slot_))) return;
+#elif defined(SDL_PLATFORM_ANDROID)
+    // (Any folder the picker offers, kept: FolderUse::Saves.)
+    if (!gt3r::platform::start_folder_pick(app.window(), "", gt3r::platform::FolderUse::Saves))
+        slot_->error = "A folder picker could not be shown", slot_->answered = true;
+    else folder_pick_ = true;
+    return;
 #endif
     SDL_ShowOpenFolderDialog(&on_answer<Slot>, new std::shared_ptr<Slot>(slot_), app.window(), nullptr, false);
 }
@@ -419,6 +428,17 @@ void FileWindow::save_file(App& app, const SDL_DialogFileFilter* filters, int co
 
 bool FileWindow::take(std::string& path, std::string& error) {
     if (!slot_) return false;
+    if (folder_pick_) {
+        const std::optional<gt3r::platform::FolderAnswer> answer = gt3r::platform::take_folder_pick();
+        if (!answer) return false;
+        folder_pick_ = false;
+        using Kind = gt3r::platform::FolderAnswer::Kind;
+        const std::lock_guard<std::mutex> lock(slot_->lock);
+        if (answer->kind == Kind::Picked) slot_->path = answer->path;
+        else if (answer->kind == Kind::NotKept) slot_->error = "That folder's app doesn't let the game keep using it: choose another";
+        else if (answer->kind != Kind::Cancelled) slot_->error = "A folder picker could not be shown";
+        slot_->answered = true;
+    }
     {
         const std::lock_guard<std::mutex> lock(slot_->lock);
         if (!slot_->answered) return false;

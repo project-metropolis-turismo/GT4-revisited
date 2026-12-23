@@ -47,7 +47,8 @@ std::string database_language(const std::string& code) {
     if (code == "IT") return "italian";
     if (code == "ES") return "spanish";
     if (code == "KR") return "korean";
-    if (code == "CN" || code == "TW") return "big5";
+    if (code == "CN") return "chinese";
+    if (code == "TW") return "big5";
     return "american";
 }
 
@@ -123,7 +124,7 @@ CarDatabase::CarDatabase(FileReader read, RuntimeConfig config) {
     d.tried = true;
     // The names in the menus' language when the app's font draws it, else the American ones (the Japanese discs have both).
     d.language = database_language(config.language);
-    if (d.language == "japanese" || d.language == "korean" || d.language == "big5") d.language = "american";
+    if (d.language == "japanese" || d.language == "korean" || d.language == "big5" || d.language == "chinese") d.language = "american";
     const FolderLister list = config.list;
     try {
         d.db = std::make_unique<db::SpecDb>(read, [list](const std::string& dir) { return list ? list(!dir.empty() && dir.back() == '/' ? dir : dir + "/") : std::vector<std::string>{}; },
@@ -138,13 +139,14 @@ CarDatabase::CarDatabase(FileReader read, RuntimeConfig config) {
     d.courses = d.db->courses();
     try {
         if (const std::shared_ptr<const gt3r::CoreImage> image = config.image()) {
-            d.names = ProgramTables::find(image->program, image->load_address);
+            d.names = ProgramTables::of(image);
             d.program = sim::Program::from_core(image);
         }
     } catch (const std::exception& e) {
         LOG_WARN("Car database: the program's tables were not read: %s", e.what());
     }
     prologue_ = d.db->prologue();
+    money_factor_ = prologue_ ? 1 : price_magnification(config.region);
     GameState state;
     state.option_defaults(config.region);
     if (!prologue_) {
@@ -172,7 +174,7 @@ std::string CarDatabase::text(const std::string& page, const std::string& group,
     return editor_ ? editor_->text(page, group, key) : key;
 }
 
-std::string CarDatabase::credits(s64 v) { return v > 0 ? "Cr. " + money_text(v) : "Cr. --"; }
+std::string CarDatabase::credits(s64 v) const { return v > 0 ? "Cr. " + money_text(v, money_factor_) : "Cr. --"; }
 
 const CarDatabase::Car* CarDatabase::car(const std::string& label) const {
     for (const Car& c : cars_)
@@ -189,7 +191,7 @@ void CarDatabase::read_cars() {
     if (!d.db) return;
     for (const db::CarEntry& e : d.cars) {
         Car c;
-        c.label = e.label;
+        c.label = e.label, c.model = e.model;
         const auto named = names_.find(e.label);
         c.name = named != names_.end() && !named->second.empty() ? named->second : e.name.empty() ? e.label : e.name;
         c.name = one_line(latin(c.name));

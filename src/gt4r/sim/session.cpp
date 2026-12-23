@@ -9,6 +9,7 @@
 #include "gt4r/sim/rules_wheels.h"
 #include "gt4r/sim/rules_build.h"
 #include "gt4r/sim/rules_start.h"
+#include "gt4r/sim/telemetry.h"
 
 #include "base/ee_math.h"
 #include "gt4r/disc/disc.h"
@@ -119,6 +120,7 @@ Session::Session(db::SpecDb& db, const Program& program, std::shared_ptr<const c
     if (!program.known()) notes_.push_back(program.issue()); // (Prologue's: none of the shared engine's, exact_bridge.h core_program)
     data_ = std::make_shared<ex::ProgramData>(core_program(program));
     japan_ = program.known() && program.release() == Release::Japan;
+    simplified_chinese_ = program.known() && program.release() == Release::SimplifiedChinese;
 
     // The start places that stand on the road, each at the road's height.
     std::vector<course::Runway::Place> places;
@@ -374,6 +376,16 @@ void Session::set_crossings(size_t car, int n) {
 int Session::crossings(size_t car) const {
     if (car >= cars_.size()) return 0;
     return crossings_set_ ? int(cars_[car].laps) : std::max(0, states_[car].lap + 1);
+}
+
+bool Session::crossings_change(size_t car, int n) const {
+    return car < cars_.size() && (!crossings_set_ || cars_[car].laps != decltype(cars_[car].laps)(n));
+}
+
+bool Session::rank_change(size_t car, int place) const { return car < cars_.size() && cars_[car].rank != gt3r::s8(place); }
+
+bool Session::rolling_counts(size_t car) const {
+    return car < cars_.size() && gt4_rules_ && !prologue_ && gx_[car].start.rolling_steps > 0;
 }
 
 void Session::set_rank(size_t car, int place) {
@@ -1004,7 +1016,7 @@ void Session::step_once(std::span<const race::CarInput> inputs, const Decider& d
         // changes with speed.
         std::vector<rules::NearCar> near(cars_.size());
         for (size_t i = 0; i < cars_.size(); ++i) near[i] = {&cars_[i], &gx_[i].near};
-        rules::proximity(near, pairs_, F(road_->length), 0, japan_);
+        rules::proximity(near, pairs_, F(road_->length), 0, japan_, simplified_chinese_);
         for (size_t i = 0; i < cars_.size(); ++i)
             if (!posed(i)) rules::speed_part(cars_[i], gx_[i].near, gx_[i].body.speed_part_kind, gx_[i].chassis.speed_part_state);
     } else if (prologue_)
@@ -1034,6 +1046,8 @@ void Session::step_once(std::span<const race::CarInput> inputs, const Decider& d
     // (❓ the race flow counts its countdown down after the step)
     if (countdown_ > 0) --countdown_;
     if (!countdown) ++steps_;
+    if (telemetry::enabled()) telemetry::step(*this);
+    ++run_steps_;
 }
 
 void Session::step(std::span<const race::CarInput> inputs, float dt) {
@@ -1084,27 +1098,42 @@ void Session::publish(size_t i) {
     }
     s.accel_side = c.a_y.host(), s.accel_up = c.heave_acc.host();
     s.rolling = (gt4_rules_ || prologue_) && c.driver_kind == 1;
+    // (Gran Turismo 4's rules: the body and the wheels where the game draws them.)
+    // The body's four wheel slots mapped to the physics' wheels (RaceCarParamSponsor::vf2 0x3D6C18:
+    // 1 the two-wheeler's 0, 0, 1, 1; 2 the tadpole three-wheeler's 0, 0, 1, 2; 3 the delta
+    // three-wheeler's 0, 1, 2, 2; else each slot its own wheel).
+    static constexpr u8 kSlots[4][4] = {{0, 1, 2, 3}, {0, 0, 1, 1}, {0, 0, 1, 2}, {0, 1, 2, 2}};
+    const bool placed = gt4_rules_ && !prologue_ && i < layouts_.size();
+    const u8 kind = i < layouts_.size() && layouts_[i].kind < 4 ? layouts_[i].kind : 0;
+    const size_t wheel_count = placed && layouts_[i].count < 4 ? layouts_[i].count : 4;
     // A wheel back on the ground: loaded at this step's end after a step without load.
     s.landed = false;
-    for (size_t w = 0; w < 4; ++w) {
+    for (size_t w = 0; w < wheel_count; ++w) {
         const bool air = (c.w[w].flags & 1) != 0 || c.g[w].miss;
         if (x.airborne[w] && !air) s.landed = true;
         x.airborne[w] = air;
     }
-    // (Gran Turismo 4's rules: the body and the wheels where the game draws them.)
-    const bool placed = gt4_rules_ && !prologue_ && i < layouts_.size();
     s.body_placed = placed;
-    for (size_t w = 0; w < 4; ++w) {
+    // Step each physics wheel's spin angle once before mapping slots, so shared slots do not double-step.
+    for (size_t w = 0; w < wheel_count; ++w) {
+        const size_t a = placed ? (layouts_[i].axle[w] & 1) : (w >> 1);
+        const float radius = c.p.tire_radius[a].host();
+        const float spin_rate = radius > 0 ? c.w[w].rim_speed.host() / radius : 0;
+        x.spin[w] = std::fmod(x.spin[w] + spin_rate * kStep, 6.2831855f);
+    }
+    for (size_t slot = 0; slot < 4; ++slot) {
+        const size_t w = kSlots[kind][slot];
         const ex::Wheel& wheel = c.w[w];
-        race::WheelState& o = s.wheels[w];
-        const size_t a = w >> 1;
+        race::WheelState& o = s.wheels[slot];
+        const size_t a = placed && w < layouts_[i].count ? (layouts_[i].axle[w] & 1) : (slot >> 1);
         const float radius = c.p.tire_radius[a].host();
         o.on_ground = !(wheel.flags & 1) && !c.g[w].miss;
+        o.ground = wheel.ground.host(), o.ground_given = true;
         // The wheel's center: over the suspension's point at the wheel, a tire radius above the road
         // while the tire is on it; off the ground it hangs where it was at rest under the body.
         const float px = c.pos.x.host() + wheel.hub.x.host(), py = c.pos.z.host() + wheel.hub.z.host(), pz = -(c.pos.y.host() + wheel.hub.y.host());
         if (placed && w < layouts_[i].count) {
-            // As the game draws a wheel (RaceCarParamSponsor's virtual 10: 0x344AA8, 0x344B40, 0x344C08), in the body's frame
+            // As the game draws a wheel (RaceCarParamSponsor's virtual 10: 0x3D72A0 -> 0x344AA8, 0x344B40, 0x344C08), in the body's frame
             // at 0x344040's point (the center of gravity less P +0x50 along the forward axis): across, the wheel's half track at
             // its travel (+0x08); up, its axle's suspension offset (P block +0x0C) less its suspension travel (+0x94), the road's
             // bump in it, loaded or not; along, half the wheelbase (P +0x18) ahead for a wheel ahead of the center of gravity
@@ -1124,15 +1153,30 @@ void Session::publish(size_t i) {
         }
         o.steer = -wheel.steer.host();
         o.spin_rate = radius > 0 ? wheel.rim_speed.host() / radius : 0;
-        x.spin[w] = std::fmod(x.spin[w] + o.spin_rate * kStep, 6.2831855f);
         o.spin = x.spin[w];
         o.travel = c.p.susp[a].x_static.host() - wheel.susp.host();
         o.slip = std::clamp(wheel.slip_intensity.host(), 0.0f, 1.0f);
         o.slip_angle = c.t[size_t(w)].slip_angle.host(), o.slip_ratio = wheel.slip_ratio.host();
+        o.slip_speed = wheel.rim_speed.host() - wheel.hub_vx.host();
         o.brake_heat = wheel.brake_heat.host();
         o.surface = x.kinds[w];
         o.material = x.materials[w];
         o.smoke = std::clamp(wheel.smoke_emit.host(), 0.0f, 1.0f);
+    }
+    // The flaps and speed parts by the same wheel slots (0x3D6C18). (The game's 0x3450A8 blends the last step's and this
+    // one's by car +0x554 for a draw between steps; a step is drawn here as it ends.)
+    {
+        for (size_t k = 0; k < 4; ++k) s.flaps[k] = c.w[kSlots[kind][k]].flap.host();
+        // The part that changes with speed by the same slots (RaceCarModel::vf3 0x390C90 takes RaceCarParamSponsor's virtual
+        // 26, 0x3F2E10, slot by slot until a slot's part is past the kind's: that slot and the later ones keep 0).
+        if (placed && i < gx_.size()) {
+            const sim::Extra& g = gx_[i];
+            for (size_t k = 0; k < 4; ++k) {
+                const F part = rules::speed_part_value(g.body.speed_part_kind, g.chassis.speed_part_state, g.near.speed_part_state2, kSlots[kind][k]);
+                if (part < F()) break;
+                s.speed_parts[k] = part.host();
+            }
+        }
     }
     float v = 0;
     bool along = false;
@@ -1185,7 +1229,8 @@ void Session::publish(size_t i) {
         };
         s.position = move(s.position);
         s.right = turn(s.right), s.up = turn(s.up), s.forward = turn(s.forward);
-        for (race::WheelState& w : s.wheels) w.center = move(w.center);
+        // (The turn is about the up axis: the ground under a wheel moves by the shift's height alone.)
+        for (race::WheelState& w : s.wheels) w.center = move(w.center), w.ground += d.shift.y;
     }
 }
 
@@ -1248,6 +1293,22 @@ void Session::set_ghost(size_t car, bool on) {
     if (car < cars_.size()) cars_[car].ghost = on ? 1 : 0;
 }
 
+Session::Given Session::given(size_t car) const {
+    Given g;
+    if (car >= cars_.size()) return g;
+    g.line_heading = car < line_heading_.size() ? line_heading_[car] : std::nullopt;
+    g.line_mode = gx_[car].input.driver_32;
+    g.pit_flags = u8(cars_[car].x535 & ~0x10);
+    return g;
+}
+
+void Session::give(size_t car, const Given& g) {
+    if (car >= cars_.size()) return;
+    if (car < line_heading_.size()) line_heading_[car] = g.line_heading;
+    gx_[car].input.driver_32 = g.line_mode;
+    set_pit_flags(car, g.pit_flags);
+}
+
 std::unique_ptr<Session> Session::solo(size_t car) const {
     if (car >= cars_.size() || prologue_) return nullptr;
     std::unique_ptr<Session> s(new Session());
@@ -1276,14 +1337,14 @@ std::unique_ptr<Session> Session::solo(size_t car) const {
     s->tables_ = tables_, s->start_tables_ = start_tables_;
     s->start_counters_ = {start_counters_[car]};
     s->pace_kmh_ = {pace_kmh_[car]};
-    s->gt4_ready_ = gt4_ready_, s->gt4_rules_ = gt4_rules_, s->pit_rule_ = pit_rule_;
+    s->gt4_ready_ = gt4_ready_, s->gt4_rules_ = gt4_rules_, s->japan_ = japan_, s->simplified_chinese_ = simplified_chinese_, s->pit_rule_ = pit_rule_;
     s->specs_ = {specs_[car]}, s->equipment_ = {equipment_[car]}, s->blocks_ = {blocks_[car]};
     s->states_ = {states_[car]};
     s->rng_ = rng_, s->random_state_ = random_state_;
     s->crossings_set_ = crossings_set_;
     if (car < back_.size()) s->back_ = {back_[car]};
     s->loose_ = loose_, s->course_kind_ = course_kind_, s->course_road_ = course_road_;
-    s->steps_ = steps_;
+    s->steps_ = steps_, s->run_steps_ = run_steps_;
     return s;
 }
 

@@ -151,12 +151,22 @@ next picture at 0x4A22C0). Here a call is a task that keeps its frames across th
   `leaveEventLoop()` (the dialogs: a function opens the dialog, waits there, and goes on with
   the answer).
 - `context.startPage(page)` with a transition set waits for the transition's first half.
+  `context.startPage(page, page2, ...)` opens the first page in place of those shown and each
+  after it over the one before (Arcade's `CategoryRoot` and `CourseRoot` go back with
+  `startPage(TopRoot, GameRoot)`: the title with Mode Selection over it).
 - A watcher (`menu::MScriptWatcher(function, interval)`, 0x2CEB78: calls `function(context)`
   and counts) is stepped once a turn of the event loop (0x251CE8, 0x250E08): every queued
   event first, then the watchers in the order they were appended (`interval` <= 0 every turn,
   else every interval-th), then the wait for the next picture. A call waiting in `sync` holds
   the loop, so no watcher runs or counts meanwhile; inside `enterEventLoop` they do. What a
   watcher queues is dispatched on the next turn.
+- Here a key pressed while a call waits outside an event loop (a `sync`, a page's transition, the tune shop's "now
+  working") is not taken: it does not wait in the queue for the call to go on. Keys pressed before the wait, and
+  every key inside `enterEventLoop` (a dialog's), are queued as above. ❓ Where the program turns the pad into key
+  events (the table at 0x6192A0 is read by 0x251EF0, under `mUpdateContextPS2` slot 64) is not followed to the thread
+  that runs it. A page opened behind a transition takes none until the transition comes in: the program's `startPage`
+  (0x22BC20) holds the event thread until the page is built, and the keys queued meanwhile are thrown away as it goes up
+  (0x22FBE0 → 0x250B98).
 
 ### Events and keys
 
@@ -177,8 +187,16 @@ A key press (mRootWindow, 0x235680): the page's `onKeyPress(context, event)` cha
 The pad's buttons as key numbers (table at 0x6192A0): up 0xFF52, down 0xFF54, left 0xFF51,
 right 0xFF53, accept 0xFF0D, cancel 0xFF1B, start 0xFF8D, select 0xFF63, and 0xFFC8, 0xFFC9,
 0xFFD2, 0xFFD3, 0xFFFF, 0xFF13, 0xFF61 for the pad masks 0x100, 0x200, 0x800, 0x1000, 0x40000,
-0x80000, 0x100000. ❓ Which buttons those masks are is not read: taken as L1, R1, L2, R2 for
-the first four.
+0x80000, 0x100000. The masks are the menus' buttons (`mUpdateContextPS2::vf59` 0x214AC0 makes them
+from the menu port, "GameMenuPortGT4PS2-1", whose table at 0x64D2A0 names the pad's button of
+each): 1, 2, 4, 8 the directions, 0x10 Triangle, 0x20 Cross, 0x40 Square, 0x80 Circle, 0x100 L1,
+0x200 L2, 0x400 L3, 0x800 R1, 0x1000 R2, 0x2000 R3, 0x4000 Start, 0x8000 Select, 0x10000 accept,
+0x20000 cancel (the table's entries are {u8 how, u8 source, u8 the menus' button, 0}, `how` 1 .. 6
+and, or, xor and the three with the source inverted, 7 .. 12 the same on a menus' button made
+before; the sources 16 .. 31 the pad's buttons in libpad's order); 0x40000 L1 and R1 held
+together; 0x80000 and 0x100000 three or four buttons held at once. The scripts that read the
+held mask (`getPadButtonState`: the photo pages, the slide show, the list box) test Cross and
+Circle together.
 
 `setFocus` changes only the page's focus reference; each picture the page's focus is
 compared with the one its last picture had, and an `onFocusLeave` for the old and an
@@ -212,8 +230,11 @@ A page's layout properties (mRootWindow, 0x232E00 for the defaults): `navigate_c
 visible condition against its state, 0x265DC8), can take the focus (`can_focus`) and is not
 insensitive is a candidate, and **what is inside it is not searched**. Any other composite is
 searched into when it is shown and not insensitive; a list box never is. In a direction
-search the candidates are cut to the clips they are under (a composite with `clip`), and one
-cut away entirely is no candidate; the scroll window's `space` that holds the focus is pushed
+search the candidates are cut to the clips they are under (a composite whose `clip` is on: the
+layout's, else its class's, the 0x1A8 slot, field 0xAC), starting with the page itself (a root
+window clips: its constructor, 0x232E00, sets it), and one cut away entirely is no candidate
+but is searched into as any other composite. So a widget slid off the page cannot take the
+focus: a showroom's car row once a car is chosen. The scroll window's `space` that holds the focus is pushed
 as a clip of its own and its widgets are group 1 (searched first), so inside a scroll window
 every place counts, also those scrolled out of view.
 
@@ -257,11 +278,16 @@ moves the pad makes, so the scripts see nothing new:
   moves with its sound and `onValueChanged`; a list box's row as `focus_index`); on what has it, Accept. On a focused
   bar whose keys move it (no popup, or its popup open) a tap beside the pinch is the key toward it. Off an open option
   list, Cancel; off a bar whose popup is open, Accept (the value kept). On a page with nothing that takes the focus, Start (the opening movie's script skips on Start alone; Prologue's pages take Start as Accept).
+- **A drag** that starts on a bar whose keys move it (no popup, or its popup open) takes the focus to it and sets the value
+  under the point as it goes: the value whose pinch's middle stands there, over display_min to display_max, kept to min and
+  max and put on a value its keys land on (a SliderBar's index on its `step` from min, or max; a ScaleBar's value on its
+  `step` from min), told as a key would tell it (the `param` sound, `onValueChanged`; a ScaleBar's `onStepChanged` too). A
+  drag that starts on a bar whose popup is closed is the list's or scroll window's under it.
 - **A hover** (a mouse, not a finger) focuses what it is over; a row of a list or select box only when the rows fit
   (rows that scroll would move under a pointer that stays still), and nothing in a scroll window or box (the map). So one click chooses with a mouse, and a finger taps
   twice.
 - **The wheel** over a list or select box (else the one with the focus): a notch, a key along it. **A drag** that starts
-  on one: a key along it for each row's pitch it goes, the rows following the finger. A tap on a scroll box's `dec_arrow` or
+  on a list or select box: a key along it for each row's pitch it goes, the rows following the finger. A tap on a scroll box's `dec_arrow` or
   `inc_arrow`: a key along its list. **The right button**: Cancel.
 - **A drag in a scroll window** (Gran Turismo mode's map) moves its space with the finger, kept inside the clip's
   edges, the window holding it there (`pointer_pan`, ours); let go, the candidate inside it nearest the clip's middle
@@ -299,7 +325,9 @@ Any widget: its layout properties as attributes; `doCopy()`, `doInitialize(conte
 `countChild`, `getChild` (a name a sibling has is made its own when a widget is put in: the name without its last
 digits and the first free number from 0: "Item", "Item0", "Item1", 0x206888 -> 0x25ADF8; the missions' list finds its
 row again by it), `movetoLast`, `first`, `last`, `next`, `prev`, `name` (assignable),
-`actor`, `interpolateX/Y`. `widget["child"]` is nil when the widget has nothing of that name.
+`actor`, `interpolateX/Y`. `widget["child"]` is nil when the widget has nothing of that name. `widget.name` is the class's method
+or attribute of that name before the script's (SCAJ-20066: 0x281480 -> 0x250F80, the class and its bases): the settings page of
+Prologue's arcade has a function `setFocus(index)` that calls `SettingPopup.setFocus(widget)`, the window's own.
 
 `interpolate` (0x25BFE0): a value within 1 of its target arrives; otherwise it moves by the
 distance x the ratio.
@@ -309,7 +337,11 @@ up as part of a composite's update, the allocation top down as part of its draw.
 part when it is no face (`is_face` 0; the `...Face` classes are faces), is visible and its
 `packing` equals the box's. What a child asks (0x263B80): its size, or with `packing` its
 request on the axes it allocates (`pack_allocate_x/y`, on), at least `minimum_width/height`;
-a text its measured size. **HBox / VBox** (mDBox, 0x2E9880, 0x2E99E0): one after another with
+a text its measured size. A face keeps its rectangle as fractions of its parent's size, made at load (mWidget slot 94, 0x268478), and multiplies them by the parent's size as it is whenever the rectangle is read (0x25B578): a face read right after its parent's `w` or `h` is set has its new size (the license page's information text: the script makes `Info` 1.5 times as tall as the text measures, then scrolls `space` with up and down, 24 a press, as far as `label.h` less the clip's height). A text face is measured only when it has been marked, not every
+picture (its slot 92, 0x245950): a flag at +0x114, set when the face is made and by 0x245270
+(reached from the face's `text` and `value` setters, 0x244548, and from its layout's load,
+slot 64), makes the request measure the text (0x2452A8), clear the flag and keep the size at
++0x118, +0x11C; otherwise the kept size is given. **HBox / VBox** (mDBox, 0x2E9880, 0x2E99E0): one after another with
 `spacing` (between two or more), the pads (`border_width` / `border_height` set both of an
 axis, `pad_*` one side); the room left shared by the expanding children (`pack_expand_*`,
 `x_expand`), a filling one (`pack_fill_*`) takes its share, else it sits in its middle;
@@ -329,9 +361,23 @@ child appended gives the rows their size (0x2DB8B8); rows lie along `direction` 
 ratio each picture (0x2DA2B0, 0x2DA6F0). A key along the box moves the index and is
 "filtered"; at an end without `repeat` the box's `onValueDisabled` is called and the key goes
 on (0x2DAD18). A change plays the sound and calls `onValueChanged(context, index)`
-(0x2DAB50). Layout: `magnify_ratio`, `alignment`, `repeat`. Functions: `index`, `incIndex`,
+(0x2DAB50). A select bar makes its chosen row active, and the others not, only while it has the focus: laying
+the rows out (0x2D6B40) and moving the index (0x2D73C8) both ask the bar's focus bit, and a bar that never had the
+focus has no active row. ❓ Whether 0x2D6B40 runs again when the focus leaves (it would clear them) is not pinned down:
+here the rows are left as they are, so the row chosen last stays active (in Prologue's Options the category whose pane
+is open keeps its icon base, a face shown while active). A select box
+only makes its chosen row the one that can have the focus (0x2DA5D0) and leaves the rows' `active` to the
+scripts: the mark of a favorite in the Japanese disc's Arcade car list and in Options' favorite courses (the US
+disc's Arcade car list is a list box, whose chosen row is active). `clearChildren` puts the index back to 0, with no rows to move over
+(0x2DB870, the box's own form of the composite's 0x208210): Arcade's car list, filled again for another maker,
+starts at that maker's first car. Layout: `magnify_ratio`, `alignment`, `repeat`. Functions: `index`, `incIndex`,
 `decIndex`, `moveIndex`, `getItem`, `getFocusedWidget`, `Count`, `callFocus`, `outFocus`,
-`insertSortChild`, `sort`.
+`insertSortChild`, `sort`, `makeDisableList`.
+
+`makeDisableList(disabled)` (Prologue's 0x22FA98) asks the script's function of every row (the row, its number) and keeps the
+answers. A step by a key, `incIndex` or `decIndex` that comes to a disabled row goes on the same way to the next that is not
+(0x22E818, 0x22E8D8); with none before the end the index stays, as at an end. Setting `index` passes over nothing. The rows keep
+their places. A click on a disabled row does nothing.
 
 **ScrollBox** (0x2CF868): children named `pinch`, `inc_arrow`, `dec_arrow` beside its
 scrolling child. The pinch (0x2CFBE0) lies along that list: from the list's start by the shown part's
@@ -427,6 +473,8 @@ bottom; `spacing` between two.
   (`setItemUpdate(i, n)`) falls by one a picture while in range and at 0 the row goes to
   `update_callback(context, [indexes])`; a focus other than the last one told goes to
   `focus_callback(context, new, old)`. All three are queued as events (visible, focus, update).
+  The three are the box's own attributes before the names of its script: the music list's
+  `list_box.visible_callback = visible_callback` gives the box the script function of that name.
 - **Drawn** (slot 93, 0x2B3848 / 0x2B3670): each row in range, its widget at the item's place and
   size with the item's flags; while the list has the focus the cursor points at the focused
   row's widget (0x230B68).
@@ -436,7 +484,11 @@ bottom; `spacing` between two.
   does not happen and the key goes on to the page. A move plays the page's `navigate_sound`.
   `incIndex(n)` / `decIndex(n)` the same; `focus_index = i` sets it (kept among the rows).
 - `getItemVisible`, `getItemUpdate`, `getItemActive`, `getItemInsensitive` and their setters
-  read and write the item's flags. ❓ Drag mode (`enterDragMode`, `drag_index`) is not written.
+  read and write the item's flags.
+- **Drag mode**: `enterDragMode(context, icon)` takes the focused row as the one dragged,
+  `leaveDragMode(context)` ends it; `drag_index` is that row, -1 out of drag mode (the music
+  list's Cross moves the selected rows to the focused one when it is 0 or more, else selects).
+  ❓ The icon is not drawn.
 
 Faces: `TextFace` (`getTextSize`, `abbreviate`, `adjustScale`: the text made narrower to fit
 its rectangle), `ImageFace` (`adjustSize`), `InputTextFace` (`putString`, `backspace`,
@@ -481,10 +533,12 @@ A widget's `actor` is stepped each picture.
 - **MRotateActor**(widget, destination, cw) (0x2CCBE8, update 0x2CDCE0): the widget's `rotate`
   toward `destination` (`out` on) or 0 by `ratio` (0.2) of the way the way round `cw` says,
   kept in 0..360; with `velocity` set, velocity / 60 degrees a picture. `warp`, `doFlip`.
-- **MChaseActor** (0x2841C0, update 0x284270): hops the widget from where it stood: a phase
-  of 360 / (`period` x 60) degrees a picture (period 8.5; the fraction dropped each picture),
-  y less |sin| x `floating_range_y` (16), x plus sin x `floating_range_x` (0); `doStart`,
-  `doStop` (back to its place).
+- **MChaseActor** (0x283618, 0x2841C0, update 0x284270): hops the widget from where it stood:
+  a phase that steps 8.5 degrees a picture, the fraction dropped each picture (so 8), y less
+  |sin| x `floating_range_y` (16), x plus sin x `floating_range_x` (0); `doStart`, `doStop`
+  (back to its place). `period` is the step as seconds a round, 360 / (step x 60) (0x284218);
+  setting it sets the step (0x284240). The license center's cones and GT Auto's icons hop
+  while they have the focus.
 - **MAnchorActor**(widget, anchor, follow_x, follow_y) (0x278630, update 0x2786D0): keeps the
   distance it had from the anchor along the axes it follows.
 - **MMagnifyActor** (update 0x2BA2B0): the rectangle grown about its middle by s, s + 1/60 a
@@ -499,12 +553,34 @@ A widget's `actor` is stepped each picture.
   `syncOut`, `syncWait`, `syncIn` wait for them; `period` is the step a picture,
   1 / (period x 60). `MColorTransition` (0x286EA0, update 0x287348) covers the screen with its
   color by 1/15 a picture. **MCrossTransition** (0x28A6B0, 0x28A5B8): its out half is done at
-  once; coming in, t falls from 1 by 1/30 a picture (one more picture at 0) and every page is
-  drawn at opacity 1 - t and size 1 + t² about the screen's middle, and each picture of the in
-  half takes its trail (0x2182E0): the picture shown last drawn over at `magnify_ratio` (0.5),
-  from its rectangle cut by `magnify_diff` (0) pixels a side, then black at 0.1 (`with_black`,
-  1); `type` "capture" (0) instead holds the captured screen over the new page at alpha t (❓
-  not drawn here: no script sets it). **MBlockTransition**
+  once and it waits, covered, for the page (state 1; the page's start moves it on, 0x234D60: it runs `onInitialize`, asks for
+  the page's music, then 0x24D328); coming in, t falls
+  from 1 by 1/30 a picture (one more picture at 0) and every page is drawn at opacity 1 - t and
+  size 1 + t² about the screen's middle. Every picture while it runs, out, waiting and in,
+  takes its trail (0x2182E0; mRootWindow 0x234D60 turns it on with each picture it draws): the
+  picture shown last drawn over at `magnify_ratio` (0.5), from its rectangle cut by
+  `magnify_diff` (0) pixels a side, then black at 0.1 (`with_black`, 1; set again by each
+  `panOut`, `panOutIn`). Going out and waiting no page is drawn under it, so the last page
+  stands still and darkens picture by picture (an exposure falling by the same share each
+  picture) and softens and drifts a little, the frame buffer being read back as a texture. GT
+  mode's script sets it in its start (`setCrossTransition`: `period` 0.5) and changes pages with
+  `panOutIn`. A recording of the original on the US disc (the map to GT Auto): the map stands
+  still at the press, falls to black over about 1 s at brightness x 0.9 a thirtieth of a second
+  (no tint), stays black 0.55 s while GT Auto is built (0.2 s back to the map) and comes in in
+  about 0.25 s; the pointer stays drawn over it. Here the page coming in is drawn once out of
+  sight while the transition waits (its models, pictures and movies read under the cover), the
+  frozen trail is read back a quarter page pixel aside by turns and blacked at the recording's
+  pace (❓ the menus' pictures a second while it runs are not read; 0.1 a picture would be that
+  pace at 30), and the transition waits one second at least, so the frozen page has reached black
+  before the next comes in, as it always does in the recording. The page it leaves is drawn once before the
+  out half is done, however many steps a slow picture catches up with, so the next page is never the one held. While it waits covered nothing on
+  the pages moves (their actors and widgets stand still), and while the transition runs the focus's
+  events (onFocusEnter, onEnter and their leaves) wait: in a recording of the original's course
+  pages (CourseEntryRoot), what the page starts itself (its course logos rising) moves as it comes
+  in, and what its focused course starts (the course map flying in from x 640 at 0.2 a picture,
+  its picture and words fading in over 0.3 s) only once it is in (❓ the program's mechanism is not
+  read). `type` "capture" (0) instead holds the captured screen over the new page at alpha
+  t (❓ not drawn here: no script sets it). **MBlockTransition**
   (0x27AEE0, 0x27B2A8): the screen as it was is held in 32 x 24 blocks of 20 pixels; each
   block's timer starts at 1 + a random part of `range` (0.125) + its column / 32 x `slope` (2;
   a negative slope from the right) and falls by 2/15 a picture; a block shows at alpha
@@ -527,7 +603,7 @@ day, the player's name, what Arcade has unlocked, and the memory card as the men
 **A race request.** When a project finishes with `next_sequence` naming a race,
 `Runtime::race_request()` gives what the scripts set (`RaceRequest`): the sequence
 (`single_race`, `time_trial`, ...), the course and car by their labels, the paint's index,
-the event of the car database (`race`: Arcade gives `sample_entry_6`), laps, difficulty
+the event of the car database (`race`: Arcade gives `sample_entry_6`), laps (Arcade's scripts give none: its single race's are the option `race_laps`), difficulty
 (`EASY`, `NORMAL`, `HARD`), the opponents' level, the cars on the grid, the driving aids,
 manual gears, the tire, the second player's, and the opponents when the scripts chose them.
 
@@ -555,6 +631,15 @@ constructors' (`MILD`, `STEREO`, `NONE`, `SUBJECTIVE`, `STANDARD` / `SUPER_FINE`
 the zone, the credits a new game has (10,000), the music play lists. A loaded game's credits
 then come from the garage file.
 
+**Money.** The program's money text (0x42E6B8; Japan's SCPS-17001 0x4272E8, the same routine) writes "--" for
+nothing, else the sum times the price magnification (0x42E440: 100 when the program's region string is "jp", else 1)
+with a comma every three digits. On the Japanese disc every sum the money text writes is therefore 100 times what is
+kept: a new game's 10,000 credits show as 1,000,000, the Ford Ka '01's 12,920 as 1,292,000. The money text is used by
+MGame's `money` and `getTotalPrizeMoney` and by `MUtility.GetMoneyString` (the only callers of 0x42E440 besides
+`GetPriceMagnification`, which no script on the disc calls). What is kept, compared (`isEnoughMoney`) and added
+(`incMoney`) is the disc's own sum, and so is a number a script's format writes with "%d" (an event's
+"Cr.%d or more", `getNeedPrice`). Prologue's program has no money text.
+
 **The memory card** (`menu::MMemoryCardManager`, 0x17AC20): the card in slot 1 is the folder
 `<data folder>/memorycard/`, holding the game's own files (save.md): `saveNew`, `save`, `load`,
 `isExist`, `readSize`, `remove` and the file's `size` are real; a game survives a restart and
@@ -573,7 +658,7 @@ counters, the calendar and its diary, the garage's list with each driven car's r
 records, the presents, the used cars sold, the favorites, the championship left. The natives
 over it are the program's, with their addresses in save.md and here:
 
-- **MGame**: `money` is the money text ("10,000"; "--" for nothing, 0x42E6B8), `incMoney` has
+- **MGame**: `money` is the money text ("10,000"; "--" for nothing, 0x42E6B8; see "Money" below), `incMoney` has
   no cap (the scripts keep theirs); `getScore` with commas; `getTotalRankCount(i)`;
   `getAspecDistance` in the player's unit; the menu stack (0x42FD00 on): the names one after
   another, each ended by a 0, in 0x100 bytes (a name that would reach the last byte is not
@@ -667,11 +752,12 @@ sequence starts when the scripts that asked for it finish (a new work object, 0x
 - **A championship's race** (0x119CB8; the last, 0x119F28): every entrant's points by the
   finishing order from the program's table (0x6A6EF0: 10, 6, 4, 3, 2, 1; 0x3EEFE0; when the
   player did not finish, none for the player and the others move up, 0x3EF1E8); the race's
-  prize and record as an event's (a watched run leaves the record). On the last race the
+  prize, record and score as an event's (0x119CB8: the score only for a driven run, race information +0xCC8 0 or 2; the
+  record for a B-spec run too). On the last race the
   championship is won when no other of the first six entrants has as many points as the player
   (0x3EF298): its own record unit gets "1" and `GrandPrize` the row's +0x2C x 100;
   `SeriesRank` is the number of the others with at least the player's points (0x3EF2D8); the
-  diary's note is 0 for a won championship. The race's menus' rows (0x11A168), in finishing order, carry the place's points (the work's +0x37C + 4 i, read by `getWeight`: Session Results' Pts) and the entrant's points so far (+0x364 + 4 i, `getPower`: Total; the pre-race page's Pts column reads it too, 0 before the first race); the work's race label is the session's race (the series' label with the race's number), whose last two digits the prize page writes as "Race n". A championship left in the middle is kept
+  diary's note is 0 for a won championship. The race's menus' rows (0x11A168), in finishing order, carry the place's points (the work's +0x37C + 4 i, read by `getWeight`: Session Results' Pts) and the entrant's points so far (+0x364 + 4 i, `getPower`: Total; the pre-race page's Pts column reads it too, 0 before the first race; when the player did not finish, 0x11A2D8: the others moved up, the player in the last row with no points); the work's race label is the session's race (the series' label with the race's number), whose last two digits the prize page writes as "Race n". A championship left in the middle is kept
   (`GameState::suspend_series`, 0x119BD8) in the save and offered again on the map.
 - **A mission** (its sequence 0x11BB60): a run that ended other than by Retry (end code 4) counts only when the
   player's car finished (its +0x5B6): then 0x11C328, the place's prize whatever the place, the record ("mission",
@@ -723,8 +809,9 @@ sequence starts when the scripts that asked for it finish (a new work object, 0x
   best score (+0x230) when higher, at most 255, shown on the course page.
 
 The race's menus' `IsASpec` (0x110498; an event's 0x114334, a championship's 0x119A78): 1 when the row asks for no license
-(+0x45), else whether all 16 tests of that license are passed with bronze or better; without it A-spec's Start answers "no
-license" and B-spec's goes on.
+(+0x45), else whether that license is passed (`isLicensePassed`, 0x4312B0: each of its 16 tests' best below 13, a medal
+or "red", so a license transferred from an earlier game counts); without it A-spec's Start answers "no license" and
+B-spec's goes on.
 
 **Arcade's penalty and tire damage options** go from MOption (+0x10E4, +0x10C4) into the race's settings (RaceInformation
 +0xB4 / +0xB8, RaceOrganization +0x04 / +0x08, 0x3BFB10), where the race's conductor takes them (0x34CA20, 0x354F30):
@@ -763,10 +850,21 @@ from their cars' own parts in the two tires (the race puts dirt or snow tires on
 for three cars in one more part (mtr_gmv_04 the steering, trd_celica_sportm_00 the muffler, pikespeak_quattro_03 the TCS);
 none names settings. Here (`game_natives.cpp`, `RaceRequest::entry_enemies` / `car_enemy`, `screen_race.cpp`
 `entry_row_car` and `draw_grid`): the entry keeps the row's car with the row beside it and answers the row's label;
-`car_code` answers the car's label (the program's answers the row's), and setting it clears the row. ✔ through the menus
+`car_code` answers the car's label (the program's answers the row's), and setting it by a car's label clears the row, by a
+row's keeps it. ✔ through the menus
 (`disc_menu_arcade_dirt_entries`; Grand Canyon, the Ka: the pre-race page's table as 07-courses
 `grand_canyon_prerace_menu.png`, Ka 60 HP, 965 kg, tires D). The split battle's two cars keep their own parts (❓ the
 program's split race reads the codes the same way).
+
+**Arcade's car page differs by disc** (`ArcadeProject::CarRoot::CarScroll::SelectBox`, `gt4tool menu <disc> arcade
+all`): on the US disc the car list is a `ListBox`, which takes the focus itself, its cars drawn as rows; on the
+Japanese disc it is a `SelectBox` of `MiniItem` composites, and the focused car's item holds the focus. The page
+works the same either way (left and right move through the maker's cars, the name and picture follow).
+
+**Arcade's lists of opponents differ by disc**: the Japanese disc's `EnemyData::enemy_carlist` (696 cars) names
+cars sold under other names abroad by their Japanese labels where the US disc's (693 cars) has the US ones, for
+instance the Silvia K's Aero '96 (`s14_ks_aero_96`) and 180SX Type X '96 (`_180sx_x_96`) for the 240SX '96 pair
+(`_240sx_silvia_us_96`, `_240sx_180_us_96`), so the same car's window draws the Japanese labels there.
 
 **Arcade's opponents** (`MCarData.PickUpEnemyCars(car, list, offset, range, count, dirt)`, 0x1308C8;
 `game_opponents.*`). Arcade's single race asks for them when its car has no race of its own
@@ -867,19 +965,25 @@ asked for until then (here the running one when none was asked) becomes the last
 | Options | GameSettings | Read by | How |
 |---|---|---|---|
 | `menu_bgm`, `menu_se` and their `_volume_raw` | `menu.music`, `menu.effects` (raw / 128, 0 when off) | the menus' sound (`audio::MenuSound`) | the app's `on_options`: `set_music_option`, `set_effect_option` (screen_menu_viewer.cpp) |
-| `race_*`, `replay_*` volumes, `sound_type` | `race`, `replay`, `sound_type` | the race's sound | `audio::race_sound_options(setup.options)` in race_world.cpp |
-| `race_color_correction`, `replay_color_correction` | `race_picture`, `replay_picture` | the race's picture (`race::PictureSettings`) | screen_race.cpp: `pictures_from_options` at a race's start from the menus, `pictures_to_options` after it (the pause's changes kept) |
+| `race_*`, `replay_*` volumes, `sound_type` | `race`, `replay`, `sound_type` | the race's sound | `audio::race_sound_options(setup.options)` in race_world.cpp as the race is built; again at each run's and replay's start and on the way back to the pre-race page (screen_race.cpp `set_sound_options`) |
+| `race_color_correction`, `replay_color_correction` | `race_picture`, `replay_picture` | the race's picture (`race::PictureSettings`) | screen_race.cpp: `pictures_from_options` at a race's start from the menus and on the way back to the pre-race page, `pictures_to_options` after it (the pause's changes kept) |
 | `unit_velocity`, `unit_power`, `unit_torque` | `velocity`, `power`, `torque` | the menus' figures (MUnit, the car pages) | the natives read the state; the race display's speed: `RaceHud::set_mph` from `settings_from(setup.options).velocity` (screen_race.cpp) |
 | `race_display_*`, `replay_display_enable` | `display`, `replay_display` | the race display (race_hud): the map, the times, the laps, the place and the meters hidden when off (`HudState::show_*`); a replay's display (`replay_display`) | ❓ the steering, car name, suggested gear and G meter parts are not drawn as parts of their own |
-| `view_type` | `view` | the race's first view (SUBJECTIVE the nose view, BONNET the higher one, OVERLOOK the chase view) | screen_race.cpp, a race from the menus |
+| `view_type` | `view` | the race's first view (SUBJECTIVE the nose view, BONNET the higher one, OVERLOOK the chase view; 0x388C00 by 0x388D40); a race's or a B-spec race's end (race mode +0xCC8 0 or 1, not a replay) writes its player's view back (0x388CC8 by 0x388D80), so the next race starts in the view the last one was left in | screen_race.cpp: a race from the menus starts in it; `keep_player_view` at each run's end writes it back and makes it the sequence's next race's first view (a championship's next race) (ours: `[cameras] last_view`, the exact view when `race_views = all`; Quick race, whose options are never written back, starts from it) |
 | `automatic_gear`, `assist_asm`, `assist_tcs`, `steering_assist_1p`, `active_steering_1p` | `automatic`, `asm_on`, `tcs_on`, ... | Arcade's car page and Quick Tune offer the first three (their scripts read and write the option); the race: `RaceScreen::player_choice` | Arcade's race and time trial by their menus' work, the others by `automatic_gear` with the aids on; the wheel's two always (input.md "Which choices a race takes") |
-| `race_laps`, `tire_damage`, `penalty_type` | `laps`, `tire_damage`, `penalty` | Arcade's scripts (laps); 🔎 the race's rules | |
+| `race_laps`, `tire_damage`, `penalty_type` | `laps`, `tire_damage`, `penalty` | Arcade's single race: its laps (race_laps), whatever its row's (`sample_entry_6`: 2; ✔ on the original: race_laps 4 shows Lap 1/4 at Tsukuba); Arcade's scripts read race_laps only to place the opponents (the race's length on a rolling-start course); 🔎 the race's rules | `menu::complete_race_request` puts race_laps into an Arcade single race's request when its scripts give no laps (`disc_e2e_arcade_race_laps`), and the race screen runs them over the row's (`menu::laps_without_request`, `menu_laps_without_request`) |
 | `timeout_count_to_autodemo` | `demo_after_s` | the title's script (`onTick`: the demo after that many seconds without a key) | runs here (`disc_menu_title_demo_after_option`) |
 | `auto_save`, `opening_after_autoload` | `auto_save`, `opening_after_autoload` | Gran Turismo mode's and the boot project's scripts | run here |
-| `wide_mode`, `monitor_size`, `screen_adjust_h/v`, `sharpness_mode` | `wide`, `screen_adjust_*`, `sharpness` | 🔎 the picture's shape and place | the screen's figures are saved (save.md) |
+| `wide_mode`, `monitor_size`, `screen_adjust_h/v`, `sharpness_mode`, `race_display_mode` | `wide`, `screen_adjust_*`, `sharpness` | the console's picture: its shape, place and video mode (Options > Screen, `ScreenRoot`: Wide 4:3 / 16:9, Vertical, Horizontal, HiVision normal / 480p / 1080i); on the console `wide_mode` also puts a two-player race's halves side by side | the app makes the picture, so Settings > Display decides its shape and size: the Screen page's table is hidden and a Display Settings button opens Settings > Display (`menu/app_button.h`, screen_menu_viewer.cpp); while the game runs, `wide_mode` is 0 (4:3): the pages are drawn 4:3 at every shape, never stretched (*16:9* under *Models* below: the title's logos); the screen's figures are saved (save.md) |
 | `vibration_*`, `steering_forcefeedback_*`, the Key Configuration, the wheel's POWER and POWER_ASSIST | `controllers` | the player's controls and what is sent back (`src/gt4r/input`) | the controller block ([input.md](../specs/input.md)); screen_race.cpp `player_choice` |
 
-**The Replay Theater** (the title's third item; the program's sequence `load_replay`,
+The race is built behind the pre-race page with the options it finds then. Coming back to the page from a project of the
+menus (the Options among them), it takes the game's options as they are now (screen_race.cpp `options_back`): the Race
+pane's display parts, the Replay pane's display and cameras, the picture quality's screen settings and the Sound pane's
+volumes and output. Arcade's race and time trial take the gearbox from their Quick Tune, which their script fills from
+`automatic_gear`; the other sequences read `automatic_gear` at each run's start.
+
+**The Replay Theater** (Prologue's is another page: prologue.md; the title's third item; the program's sequence `load_replay`,
 0x10CA50): the runtime turns the sequence into the project `labomode` with the menu argument
 `ReplayTheaterRoot` (0x42FC98, 0x10B290). Its card manager in MODE_LOAD_REPLAY lists the replays
 in the data folder's `replays/` and Gran Turismo 4's own on the memory card (`game_replays.cpp`; the newest first; a row
@@ -915,10 +1019,25 @@ countries and categories, found in the disc's program file by their content
 
 **Other objects**: `menu::MSystem`, `MLocale`, `MUnit` (the calendar's order by language,
 0x48EE00: year first for JP, KR, TW), `MUtility` (`GetMoneyString`, `GetTimeString` as the
-program's text, `GetPriceMagnification` 100 for "jp"), `MNetwork`, `MShell`, `MProgress`,
+program's text, `GetPriceMagnification` 100 for "jp", see "Money" below), `MNetwork`, `MShell`, `MProgress`,
 `MGamePort` (a controller port's device by name: "USB port1" a wheel's or "DISCONNECT"; Prologue's wheel settings ask it),
 `MGpb` (`context.loadGpb(folder, name)` adds `<folder>/<LANG>/<name>.gpb` to the pictures;
 `existGpbBinary(path)` whether a loaded pack has the picture: the event halls' rows and the dealers' lists pick theirs by it).
+
+**The cars' descriptions** (a few paragraphs on each car's history and character): texts in a
+`gpb2` pack, `description/JP/JP_description.gpb` (490 entries, the same on the Japanese and US
+discs) and `description/KR/KR_description.gpb` (677, on the US, European and Korean discs).
+Entry `%08d` of the car's description number is its text: packed like a disc file (`C5 EE F7 FF`),
+UTF-8, up to its first NUL; four Japanese texts end cut inside their last character. The number is
+`MCarData.GetDescriptionID(car)` (0x12FEA8): the last word of the car's name row
+([database.md](database.md)), 0 for a car with none. `MGpb(path)` (0x29DBA8; also `load(path)`,
+`unload()`) holds a pack, and `get(name)` (0x29D9D0) is an entry's text, or nil when it has none
+or the text is empty. Gran Turismo mode's `onLoad` makes the pack: the Japanese disc always the
+Japanese one; the others by `MSystem.GetRegionCode()`, "jp" the Japanese, "kr" the Korean, else
+none. The text goes into the page's tool tip (`Common::ToolTip::tip`'s `value`), where it scrolls
+across: on the dealer's page (`BuyCarRoot`'s `set_car_desc`) for a used car as it is chosen and for
+a new car once its color is; in the garage (`CarViewRoot`'s `onInitialize`), which also sets the
+tip's `lock` so that moving the focus does not take the text away.
 
 A project's script names files of the disc's top beside its own (gtmode's
 `usedcar/US_used0000` is `usedcar/US_used0000.adc`; ❓ the program's search is not read).
@@ -957,14 +1076,20 @@ and `<language>_StrDB` of the menus' language (Prologue, Japan: `japanese`, "フ
 Portuguese ❓ `british`).
 
 **The release's region and language** (`DiscInfo::region` / `language`): `MSystem::GetRegionCode` answers "us" on
-SCUS-97328, "uk" on SCES-51719, "jp" on SCPS-17001 and Prologue (each program's own string, 0x68BB20 in the US one). The
+SCUS-97328, "uk" on SCES-51719, "jp" on SCPS-17001 and Prologue, "cn" on SCCS-60002, "tw" on SCAJ-30007 (each program's own string, 0x68BB20 in the US one, 0x68E9A0 in the Simplified Chinese release's). The
 projects' language folders are the release's: US, JP, or Europe's GB, FR, DE, IT, ES (with PT and DB, the text's ids,
-which the game never offers). On "uk" the boot project opens `LanguageRoot` before anything else at every start (its
-`start_next`), five buttons; the one chosen calls `MSystem::SetLanguage` with its code (0x436170: the language index by the
+which the game never offers). The boot project loads the game first (`LoadRoot`); on "uk", when there is no game to load
+(or it cannot be read), it opens `LanguageRoot` (its `start_next`), five buttons; the one chosen calls `MSystem::SetLanguage` with its code (0x436170: the language index by the
 table 0x6AE404, JP US GB FR DE IT ES PT KR CN TW DB, kept in the game data) and `SyncUnitWithLanguage` (0x4361D0 ->
 0x472528: the units by the language's locale, 0x472408: US mph HP ft.lb; GB mph BHP kgf.m; FR km/h ch kgf.m t/min; DE km/h
 PS kgf.m U/min; IT km/h CV kgf.m G/min; ES and PT km/h CV kgf.m; JP KR CN TW km/h PS kgf.m), then starts `boot` again in
-that language. Japan's program has no `SyncUnitWithLanguage`: its units follow `language_for_unit` (MOption, 0x17E6F0;
+that language. The language is the game data's (Option +0x0C): a game loaded brings its own, and the menus are in it
+(ours: the save's language when the disc's projects have that folder; ✔ `disc_menu_no_card_europe_language_kept`).
+The options' Language (`OptionProject::LanguageRoot`, offered when `main::UsingLanguages` has more than one) applies a
+new one by ending the project with no next project asked for, then `SetLanguage`: the menu sequence runs the project
+named next (0x108224 with Status + 0x3A368 + 0x54), which keeps the running project's name until a script asks for
+another, so the options run again in the new language (ours: `Runtime::advance` runs the project that ended when the
+menus asked for none; ✔ `disc_regions_europe_options_language`). Japan's program has no `SyncUnitWithLanguage`: its units follow `language_for_unit` (MOption, 0x17E6F0;
 Option +0x10, a u32 language), a new game's the console's language (the reset 0x42EEC0), set by the option's apply (0x42F0E8)
 and a change of language (0x42ECC8 -> 0x42EC28) through 0x46A868 and Japan's own cases (0x46A760): as above but British
 English km/h with BHP and kgf.m (Arcade's OptionPopup offers it, `LanguageForUnit`; no script opens the popup). Ours:
@@ -974,12 +1099,28 @@ English km/h with BHP and kgf.m (Arcade's OptionPopup offers it, `LanguageForUni
 times a second. ✔ Checked: Europe's language page, French menus after choosing Français, the British English Gran
 Turismo mode map (Europe's dealers' places), Japan's menus in Japanese with its kanji font.
 
+**The Simplified Chinese release** (SCCS-60002 v1.00): its program's region is "cn", its language CN (`projects/*/CN`), its card folder "BC" +
+the product (0x68E978), its zone 6 "CN" (0x435260; the table 0x625A08 has one more name than v1.01's), so the scripts load
+`CN_carlist`. Its fonts are `cn_system.fnt`, `cn_menu.kf` and `cn_race.kf` (0x108CE0, 0x108DD8). The database's names are the
+tables `CAR_NAME_chinese`, `CAR_VARIATION_chinese` and `COURSE_NAME_chinese` (its program's languages: japanese, american, chinese,
+0x6261E8). Units and prices are as other regions' (km/h, PS, kgf.m; no hundredfold), dates have the year first for Simplified Chinese too
+(0x48E6A0). `MSystem::GetMusicRegionCode` (0x1AC5D8), which Arcade's script asks, is this program's alone and answers a "cn" of its
+own (0x68E920). A Prologue or Gran Turismo 3 save is looked for under the Japanese names, as for every region but "us", "uk"
+and "kr".
+
+**The Traditional Chinese release** (SCAJ-30007 v1.01): its program is another build of Japan's. Its region is "tw" (0x682420), its
+language TW (`projects/*/TW`, set at 0x102760), its card folder "BI" + the product, its zone 1 "JP" as Japan's (0x42E7A8). Its fonts
+are `tw_system.fnt`, `tw_menu.kf` and `tw_race.kf`. The database's names are the `big5` tables. Prices are not
+shown a hundredfold (0x426F60 does so for "jp" alone). A label is looked for as it is, under "tw", then under "jp" (0x19E570).
+The units follow `language_for_unit`, as on Japan's disc.
+
 **Before the menus** (`app/menu_advertise.h`; GT4FIRSTADVERTISE::DisplayAdvertiseImage,
 0x108F78): `advertise/us/main.img`'s pictures in the middle of the frame buffer on black, each
 brightened in over 15 steps, held the seconds given x 30 steps and darkened out over 15 (a step
 every other field: 0x109048, 0x109080); the program's list (0x618700) holds texture 2 ("Sony
 Computer Entertainment America Presents", 3 s). The copyright notice (texture 0) before it is
 shown here for 1 s (❓ judged from the reference: about 2 s on screen; not found in the list).
+The Simplified Chinese program reads `advertise/cn/main.img`, the same four pictures with its own notice.
 Texture 1 is the Polyphony Digital logo, texture 3 a demo disc's notice. Here they are
 not shown: the game starts at the boot project (the Polyphony Digital logo); `GT4R_MENU=advertise=1` shows them first. The
 opening movie's page (`MovieRoot`) skips on Start alone; here any button is Start on it.
@@ -1019,8 +1160,10 @@ still, and takes the screen at once (❓ the program fades the page out in 0.25 
 - a code from U+0300 on is a double-byte character: the font's cell (+0x10 size, +0x12 offset,
   one more across after a glyph) from the language's double-byte font, then the font's wide
   step (+0x14, the cell's width in every font of both discs). The font: Gran Turismo 4 loads
-  `jp_menu.kf`, `kr_menu.kf` or `tw_menu.kf` by its region and none for the US and Europe
-  (0x108D80); Prologue `unicode.kf` (languages 0, 8, 9) or `big5.kf` (10) (0x4439D8). The cell
+  `jp_menu.kf`, `kr_menu.kf` or `tw_menu.kf` by its region (the Simplified Chinese program `cn_menu.kf` too) and none for the US and Europe
+  (0x108D80; its race display `jp_race.kf`, `kr_race.kf` or `tw_race.kf` by the same choice);
+  its system font is `system.fnt`, or Korea's `kr_system.fnt` and Taiwan's `tw_system.fnt` in its
+  place (0x108CB8: the same ten fonts, other glyph pictures; `menu::system_font_path`); Prologue `unicode.kf` (languages 0, 8, 9) or `big5.kf` (10) (0x4439D8). The cell
   is the face's picture in the face's pair of palettes, the even one for a font's outlined
   variant (`#0`), the odd one otherwise, in the text's colour; ❓ of a font with two faces, the
   face whose cells are nearest the font's cell. A full-width form no font has is drawn as its
@@ -1046,7 +1189,7 @@ original's does (to the pixel, `disc_menu_text_layout`).
 own text when there is none, and nothing when the key has no text either). A tip is its page's when it loads (0x24A020 calls attach,
 0x249FB8: the page's +0xEC), and then shows the focused widget's own tool tip (0x235CF8, called on focus entry by
 mWidget::vf81 0x265610: the root's focus +0xC8, its `tooltip` flag +0x98 bit 25 and its `tooltip_key` +0x8C; no parent's:
-with an option's list open, its rows have none and the strip is empty, as in the original's pictures); `remove()` takes it off the page (0x249FF0; here its text is
+with an option's list open, its rows have none and the strip is empty, as in the original's pictures). Each focus entry, before the widget's `onFocusEnter`, replaces the page's tip's text with that tip or none, so a text a script gave the tip (the event hall's descriptions in the shared `Common::ToolTip`) lasts until the focus moves; `remove()` takes it off the page (0x249FF0; here its text is
 cleared too) and `attach()` puts it back. It is not aligned (its style's `aligned` off,
 0x248DD0). Its motion (update 0x24A840, states 0x24A2F8 by the table at 0x699310; constructor
 0x248DD0: +0x148 8, +0x14C 10, +0x10C 1): a new text is measured; when it fits 95 % of the
@@ -1055,7 +1198,12 @@ rises (10,000 units a second with +0x10C set: at once); one that fits stays; a l
 waits width x 0.4 / 80 seconds, goes left at 8 x 10 = 80 units a second until it has gone by
 its whole width, waits a second, comes back 5 % in below, waits a second and rises again. It
 is drawn eased toward that place (0x57B088): across by 0.1, up by 0.3 a picture; cut to the
-face. ❓ The pad's button test that holds it (0x24A8C0) is not done.
+face. While L3 is held (the menus' button 0x400 on the first or second pad, as the context's
++0x6E8 bits 0 and 1 allow, 0x24A8C0) the motion stops, once the text has risen (its height within
+0.1 of its place) and in the states from the scroll on (4 and up). A script's `lock` (+0x108)
+keeps the tip's text when the focus moves: both setters (0x249B70, 0x249EE8) leave a locked tip
+as it is; a script's own `value` is still taken. A tip has no `multiline`, so a line end in its
+text does nothing (0x490760): a description's paragraphs run on as one line.
 
 **The cursor** (0x230B68, 0x230CF8, 0x230378, drawn 0x230558): a pointer that travels to a
 point of the focused widget chosen by its `cursor_align` (default 8; table 0x6987E0), two
@@ -1073,9 +1221,12 @@ The menus step at the program's 60 pictures a second whatever the display's rate
 with content of their own are drawn in their place in the page's order (`draw_live` of
 `app/menu_page_drawer.h`): movies, cars and models below.
 
-Here: every model face draws through a view of its own (the engine's view is read when the
-frame is submitted, so two faces of one size through one view showed the same picture), and a
-picture's texture is kept by what the picture holds (pictures are freed with their pages).
+Here: every model face keeps a picture of its own, drawn again only when what it shows changes
+(the model, its turn, the camera, the lights, the reflection, the picture's size), and laid in its
+place in the page's order; the OpenGL ES device draws each face through a view of its own every
+picture (the engine's view is read when the frame is submitted, so two faces of one size through
+one view showed the same picture). A picture's texture is kept by what the picture holds (pictures
+are freed with their pages).
 
 The title page left alone for the option `timeout_count_to_autodemo` (20 s) asks for the
 sequence `autodemo` (its `onTick`, `context.time_after_last_input`). **The title's
@@ -1174,7 +1325,9 @@ and centred (0x292D70, 0x292E70, 0x272C60), cut to the face's rectangle. The men
 stage width, height; 0x1C rate; 0x20 frames), sprite 0's placements (0x28 bytes: kind, first
 frame, end, shape, keys of 0x24 bytes: scale, place, a colour multiply with 0x80 = 1) and
 frame lists, the shapes' bounds and fill styles (kind 3 / 4 a picture through its texture
-matrix: u = m0 x + m4 y + m12, v = m1 x + m5 y + m13) and the pictures (Tex1). Keys k and
+matrix: u = m0 x + m4 y + m12, v = m1 x + m5 y + m13, the GS's coordinates, over the
+picture's power-of-two size: Photo Travel's 320 x 240 previews run to u 0.625, v 0.9375) and
+the pictures (Tex1). Keys k and
 k + 1 are blended by the frame's fraction. The dealers' banners (`piece/tuner_screen/*.strb`),
 the license center's and the event halls' backgrounds.
 
@@ -1268,7 +1421,11 @@ whole page is the viewport.
 The car (`car_code`) is `car/menu/<model>` in paint `car_color` (a car's paints in the order of
 their paint number, VARIATION +0x04: the Ka's Capri-Blau, paint 1, first). Its motion
 (0x153BB8, one step a picture): alpha eases by `alphaInterpolateSpeed` plus a step (+1/120 after
-a car is set: a two-second fade); `motion` 1 turns it like a turntable (velocity v = (v + 80/60)
+a car is set: a two-second fade). A normal face's car fades in as one body: the car is drawn whole and the page as it
+was behind it is laid back over it at 1 - alpha, from a copy 2.5 pixels right and 5 lines down of the 640 x 448 frame
+buffer, so everything drawn before the car shows that copy fading out as the car comes in (recordings of the original's
+course pages and GT Auto: the copy's share 1 - alpha at that offset, measured to a quarter pixel; ❓ the program's drawing
+is not read). `motion` 1 turns it like a turntable (velocity v = (v + 80/60)
 x (1 - 4/60) degrees a second, settling at 18.67), 2 eases the yaw toward `ry` by a fifth a
 picture; the position eases toward `tx ty tz` by `posInterpolateSpeed` (0.1), `rx`/`rz` by 0.1.
 The program's setter of `rotInterpolateSpeed` writes the position's speed. `warp()` jumps to the
@@ -1316,6 +1473,10 @@ picture while it plays, 0 before `playModelMotion`; past the clip's length L it 
 L - S (S the clip's loop start) when it loops (the default), else it stops there and holds.
 `playModelMotion` / `stopModelMotion` / `setModelMotionLoop` act on every entry and the camera
 motion; `isPlayingModelMotion` answers for the camera motion alone (0 without one, 0x153FA8).
+The time stands while a cross transition runs, so what a page plays starts once the page is in;
+each visit to a page starts its car faces afresh: the car fades in again and the motions play
+from their start (a recording of the original's GT Auto entered twice: the camera's move brings
+the car closer as it fades in, then the mechanic walks in; ❓ the program's mechanism is not read).
 GT Auto: the mechanic walks in, stands at the car's left by the front and fades out after 7 s;
 the car wash: after the car's turn, two mechanics wipe it with cloths for 10 s; the oil change:
 the mechanic walks over, lies on the cart and slides under the car on the jack. His draw program:
@@ -1329,7 +1490,19 @@ On the jack (the camera motion's `lift`) the body rises by it and each wheel han
 min(lift, what its axle's suspension can still extend: the droop +0x08 less the sitting travel +0x10
 of the parameter block's +0x308 + 0x58 x axle) (0x156950, 0x364B30; `sim::Showroom::droop`, here for
 the car as sold ❓ the garage car's own parts are not put in). A car face draws the car's own shadow
-under it (model 2) in light 0's shadow colour, not the shape the race's light throws (0x451D18).
+under it (model 2) in light 0's shadow colour, not the shape the race's light throws (0x451D18). It lies on the
+floor at the wheels' contact points: the showroom's sponsor (ShowRoomCarParamSponsor) lifts it by its virtual 16
+(0x459D60), which is 0 (the race's, 0x3D7448, is 0.02 m), and only the projection change of 0.008 m keeps it over the
+floor ([model.md](model.md), shadows). ✔ In a PCSX2 GS dump of the original (the Citroën Xsara VTR at the French dealer
+page): each of the car's passes clears the depth buffer, draws the shadow (one quad of four vertices, textured, ALPHA
+(Cs - Cd) x As + Cd, the frame's alpha not written (FBMSK 0xFF000000), depth tested GEQUAL and not written), then the
+car; nothing drawn after the car covers the tires, and each tire's lowest triangles reach the GS whole (a round edge, no
+cut). The tires' bottoms are drawn near black, where they meet the shadow's dark middle: the tread's vertex colors are 21
+to 25 / 128 at its top and 6 to 7 / 128 at its bottom, the rim's 101 to 137 and 25 to 41. ✔ That is
+plain kind 1 light ([model.md](model.md), Lighting), no stored colors: the tire set holds normals only, and the reshape
+for the car's size (0x458AB8) writes positions only. The rule with the tire's material and the page's lights gives 211 of
+216 vertex colors exactly and the rest within 1 (two tires, the car's yaw fitted); the bottom gets the ambient alone,
+50 / 255 x 0.25 x 128 = 6. ❓ The tires drawn here are not measured against it.
 
 Here a car's showroom model is built on a worker thread and sent to the GPU a few models a
 picture (about 3 ms of each), and its shadow made only when its look changes: on the arcade
@@ -1362,10 +1535,25 @@ Light 0 throws the car's shadow (0x1D6378, 0x1D6968; light 1's `shadowDarkness1`
 of n (2 x quality + 2), six throws p = 0..5 of the shadow shape onto y = 0 along
 n + tan(shadowBlur0 x (10 + p) / 16 degrees) sin(pi phi) r2, n the unit light, r2 = normalize(-n.z, 0,
 n.x), phi = (i + 0.125) / n + T[p] / 8, T = (-1, 1, -2, 2, -3, 3); pass p writes the one alpha bit
-7 - p of a half-size mask (so 1/2, 1/4 .. 1/32 for p = 1..5), the mask times `shadowDarkness0` darkens
-the background, the samples are averaged. Here the twenty throws are layers one over another, each at
+7 - p of a mask half as wide as the picture (so 1/2, 1/4 .. 1/32 for p = 1..5; p = 0 writes nothing, the throws' alpha
+being 127), the mask times `shadowDarkness0` darkens
+the background, the samples are averaged. Each throw lies on the floor itself: the plane 0x6956D8 is (0, 1, 0, 0), the
+flattening matrix 0x1D60A0 is made from it and the light, the shape (body and tires, 0x452008) is drawn with no lift, and
+no projection change is made on this path (0x49AB58 is not called from 0x1D6378 or 0x1D6968). Here the twenty throws are layers one over another, each at
 the alpha that leaves that sum where they all cover; each the body's shape and the four tires' (tire.mdl, a unit cylinder at
-each wheel's width and radius, 0x452808), no part of it twice. ❓ Not the mask's half size.
+each wheel's width and radius, 0x452808), drawn once where it covers as the mask's bit is set once: a layer's shapes go to
+the depth buffer first, each point lower by 0.15 mm per meter of its height and the tires 0.25 mm above the body, then in
+color, which only the top surface over each point passes. ❓ Not the mask's half width. ❓ Each layer here lies 0.5 mm
+above the last (the tires 0.25 mm above that), so the last of the twenty is about 9.5 mm over the floor, where the
+original's are all on it.
+
+✔ In a PCSX2 GS dump of the original (the Prius on the arcade's car page): the picture is 640 x 224 and the mask 320 x 224.
+The car is drawn four times a picture, each a fraction of a pixel apart and with a mask of its own (one sample i), and the
+four are averaged. A mask is cleared, then takes the six throws, each the body's shape and the four tires', under FBMSK
+0x7FFFFFFF, 0xBFFFFFFF .. 0xFBFFFFFF (alpha bits 7 to 2), no depth written. One sprite lays it over the backdrop in black
+at its alpha x 88 / 128 (🔎 `shadowDarkness0` at that moment), then come the shadow under the car (a quad, alpha 89 / 128:
+`bottomShadow`'s 0.7) and the car. The nearest tire's lowest point is at (318.9, 145.4) and its throw's nearest vertex at
+(320.6, 145.1) of the picture, within the mask's step of 2 pixels: the throws lie on the floor.
 
 **The soft focus** (0x1D56B0) of the backdrops' picture: a copy at half the frame's size, a running average over 7 pixels
 across and then down (weights exp(-j^2 / (2 x 2.5^2)), each shifted copy laid over the last at its part of the sum so far in
@@ -1395,8 +1583,21 @@ faces are its places' icons (`image/gtmode/map/panel_*.mdl` of the page's pack);
 [0, 0, 0]` and, except at the eleven places that pass a third argument (the three race halls,
 the three event halls, Rally, Mission, Endurance, License, Home), `target_mode = 1`: those stop where
 they are, the others ease home. Only the focused place spins. Here the runtime turns each face
-a step a picture (`menu/faces_model.*`) and the app draws it over a part of the page three times
-its rectangle around it.
+a step a picture (`menu/faces_model.*`) and the app draws the part of the page the model can
+cover however it is turned (the sphere about its origin that holds its meshes' spheres, as the
+face's camera sees it) into the face's own picture, again only when the picture would change: on
+the map, the place that spins; a face moved over the page keeps its picture, its projection being
+centred on it. Where that sphere reaches the camera, the face is drawn over a part of the page
+three times its rectangle around it, every picture.
+
+**16:9** (`wide_mode`): neither the faces nor the scripts that drive them read it; the menus' render context draws all
+their 3D 3/4 as wide in 16:9 (camera.md, *the 3D screen scale*), for a TV that stretches the picture 4/3 across. Of the
+scripts, only the title page sizes anything by it: `ArcadeProject::TopRoot`, as it fades them in, draws `GT` (the
+Gran Turismo 4 logo, `image/arcade/top/JP/gt.png`, 400 x 240) and `Maker` 3/4 as wide in 16:9, centred (`x = (640 - w) /
+2`), and leaves them at their own size in 4:3. The other readers are the option pages that set and show it
+(`option`, `option2`, `option3`, and `apply_option` / `reflect_option` of Arcade's and Online's `OptionPopup`). Here
+the pages are drawn at 4:3 whatever the display and never stretched, so `wide_mode` stays 0 while the game runs
+(screen_menu_viewer.cpp `sync_wide_mode`) and the title's logos keep their own size and shape.
 
 ### The Car database
 

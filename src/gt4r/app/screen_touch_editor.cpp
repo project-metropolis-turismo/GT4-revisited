@@ -4,6 +4,7 @@
 // shared engine's editor of the same controls, on this app's screens.
 
 #include "gt4r/app/app.h"
+#include "gt4r/input/player_controls.h"
 
 #include "app/screen_touch_overlay.h"
 #include "app/ui.h"
@@ -40,7 +41,8 @@ constexpr ControlName kNames[] = {
     {"drive.pause", "Pause"},         {"drive.camera", "Camera"},       {"drive.steer", "Steering"},
     {"menu.dpad", "D-pad"},           {"menu.buttons", "Face buttons"}, {"menu.l1", "L1"},
     {"menu.r1", "R1"},                {"menu.select", "Select"},        {"menu.start", "Start"},
-    {"drive.music", "Song buttons"},
+    {"drive.music", "Song buttons"},  {"drive.extra", "Nitrous"},
+    {"drive.ghost", "Ghost"},         {"drive.line", "Racing line"},    {"drive.look", "Look back"},
 };
 
 std::string_view control_name(std::string_view key) {
@@ -136,6 +138,8 @@ private:
         shown.mode = TouchConfig::Mode::On;
         shown.opacity = std::max(shown.opacity, 0.6f);
         ctl_.configure(shown);
+        ctl_.set_extra_button(int(input::kNitrousControl), "NOS"); // (shown here whatever the car: races show it for a car with nitrous)
+        ctl_.set_switches({.ghost = true, .line = true}); // (shown here whatever the run has)
         ctl_.set_layout(layout_);
     }
 

@@ -163,11 +163,37 @@ tune shops' parts, every event's regulations) on every car: no script error on t
 the interpreter counts the places where an operator or a test meets kinds a native of ours giving another kind than the
 program's would explain (an int times a fraction, an int against a text, a test of a float or an object).
 
-❓ **A float as text.** The program's sprintf (0x57DA20, its own vsprintf 0x57DD28) prints a float made a double
-(0x57FB50) one place low where the host's rounds: in the interpreter `%f` of 0.5 is "0.499999", `%.2f` of 1.25 "1.24",
-`%.1f` of 0.75 "0.7", `%g` of 100 "1e+02" (`gt4r_diff <disc> script`, "float texts"). Ours prints the host's (`toString`,
-`STRING_PUSH`, a text's `+`, `format`). The discs' scripts have one float format, `"%.2f"` (option's `setupSliderFloat`
-of the Pane's Zoom and Aspect sliders); not checked against the original's screen.
+**A float as text** (`script/float_text.*`). `toString`, `STRING_PUSH`, a text's `+` (`%f`) and `format` (`%f %e %E %g
+%G`) print the float made a double (0x57FB50: exact; exponent 0 is 0, exponent 255 an ordinary one) through the program's
+own sprintf (0x57DA20; the formatter 0x57DE48), which does not round:
+
+- *Its powers of ten* (0x6CCBD8): 633 doubles, 10^-324 to 10^308. 10^k (k > 0) is 10^(k-1) times 10, 10^-k is
+  10^-(k-1) divided by 10, each rounded to the nearest, so most negative powers are a step or more above the nearest
+  double to the power (10^-6 is ...8E, not ...8D; 300 of the 324 are off, and 240 of the 308 positive ones).
+- *The first digit's power*: the table's largest entry not above the value, by halving (low 0, high 633, starting at
+  316; the doubles' bits compared as whole numbers; equal stops). Zero is 10^0.
+- *The digits*, from that power down, one per power: the value and each power as 53-bit whole numbers with their binary
+  exponents; what is left is shifted to the power's exponent (none when its exponent is the smaller: the digit is 0), the
+  digit is the times the power goes out of it, and the rest is shifted back up to 53 bits. Exact, and cut: 0.5 is 4 x 0.1
+  and 0.0999... left, so `%f` of 0.5 is "0.499999", `%.2f` of 1.25 "1.24", `%.1f` of 0.75 "0.7"; 0.1f (0.100000001...) is
+  "0.100000".
+- *How many*: `%f` the whole part's digits (one when below 1) and the precision (6 when none given, 0 for a point alone);
+  `%e` one and the precision. Never past 10^-323.
+- *%g*: the precision is 1 when none or 0 is given. With the first digit's power below -4 or not below the precision it is
+  `%e` (`%G`: `%E`) without the zeros at the end (and without the point when nothing is left after it, unless `#`);
+  otherwise `%f` with that precision as its number of decimals: `%g` of 100 is "1e+02", of 22 "2.2e+01", of 1.5 "1.4",
+  of 0.005 "0.0".
+- *After the digits*, zeros to the full length: `%f` the whole digits, the point and the precision, plus one more when
+  the precision is 0 (`%.0f` of 5 is "50"; `%#.0f` adds the byte left in the digits' buffer where the point would be, from
+  whatever the program printed before: here a point); `%e` likewise, one digit, the point, the precision (`%.0e` of 5 is "50e+00").
+- *The exponent*: the letter, its sign, and two digits (three from 100).
+- *The sign*: `-` for a negative (also -0), else `+` with the flag `+`, else a space with the flag ` `. A width pads with
+  spaces before, or after with `-`; with `0` zeros after the sign (`0` wins over `-`).
+
+`gt4r_diff <disc> script` runs the program's conversion and sprintf on 449 floats (exponent 255 and the smallest among
+them) in 24 conversions against ours ("float texts": 10,776 of 10,776 equal) and its table against ours ("powers of
+ten"). The discs' scripts have one float format, `"%.2f"` (option's `setupSliderFloat` of the Pane's Zoom and Aspect
+sliders).
 
 A compiled statement can leave a value behind on the stack (an expression whose result is not
 used and not popped), so the stack is the call's own and is dropped with it.
@@ -232,6 +258,96 @@ The program's classes the menus use (the widgets, the actors, the game's state) 
 with its attributes, methods and static functions by name (US v1.01: a method through
 0x2F3818, an attribute's getter and setter through 0x2F3860, a static function through
 0x3068A8, a constructor through 0x306780, the base class through 0x2F3A30).
+
+## Stand-ins
+
+A name of the program's that nothing here provides (a class, a member, a module, a script file) can be a *stand-in*
+(`script::Stub`): any member of it is another, calling it gives another, and the interpreter counts what was asked of it
+(`Vm::stub_uses`; `gt4tool menu-run <disc> <project> ... stubs`). A stand-in is not the program's answer: a test of one
+cannot be right on purpose, so a flow that reaches one may take a path the original never takes. How they behave is
+`script::stub_mode`, for the whole process (`GT4R_STUBS`):
+
+| Mode | A stand-in | Use |
+|---|---|---|
+| `record` | tests true; counted | play (the default) |
+| `false` | tests false (`!` of it true); counted | a check of how much a flow leans on them |
+| `fail` | a script error, unless `menu/stand_ins.cpp` lists its name with the reason it may stay | the checks |
+
+The program's side asking a script for a name (`Vm::lookup`: a page module, a script function) gets nil for one that is not
+there and makes no stand-in. `GT4R_STUB_LOG=<file>` appends each menu runtime's stand-ins to a file when it ends.
+
+`disc_menu_reaches_only_known_stand_ins` runs long flows on every Gran Turismo 4 disc given and fails on a stand-in the list
+does not have: the title and arcade to a race (strict), Gran Turismo mode with a car bought, then every place of the map
+(the course lists, Photo Travel, four nations' dealers, the tuner cars, the three used car lots, the event halls, missions,
+endurance, the licenses, the replay theater and the music's slide show run, GT Auto), the car's maker's tune shop (a part
+bought and fitted), Home's garage, photo lab, diary, status, options, trade and save; and, without a console's card, a first
+boot through the name entry to the title. Korea's disc runs with Korea's lists (`KR_carlist`).
+
+What the flows reach, by disc (Prologue's and the Analyzer's from the whole suite run with `GT4R_STUB_LOG`, before the fixes below):
+
+| | US 1.01 | Japan (SCPS-17001) | Korea (SCKA-30001) | Prologue |
+|---|---|---|---|---|
+| `menu::MEyetoy` (13 names: the camera, `connected`) | yes | yes | yes | |
+| `menu::MBox` (MenuClassDefine's grid box) | | | | yes |
+| `MGame::getVersionBranch` (the options' build) | | | | yes |
+| `MGame::setLoadingMode` (the loading pictures) | | | | yes: known |
+| `RaceCourseMapFace.display_span`, `display_main_point` (the Analyzer's course map) | yes | | | |
+| `load US_carlist`, then `InitData`, `CarData`, `PresentData`, `PresentTimeData` (about 200 names) | | | read as region `us` | |
+| `SelectBox.dummyProgress` (ours: the tune shop's lookup) | yes | yes | yes | |
+| left | none | none | none | `MGame::setLoadingMode` |
+
+The whole suite (all four discs, `GT4R_STUB_LOG`) reaches three more, on the known list with their reasons:
+`menu::MMemorycardProgress` (Prologue's card progress bar), `MOption.language_for_unit` (arcade's options; ours registers it
+for Japan's program only, ❓ the other programs' `MOption` not read), `MActivateEvent.can_focus` (❓ the script that asks it is
+not traced). Korea read as `us` also reaches the car lists above.
+
+- `MEyetoy` is the USB camera; the Nike One 2022 (`nike_one_04`) is given only through it. Gran Turismo mode's NationRoot
+  opens it on the USA dealers page and offers the Nike dealer when it is `connected` (or the car is already won). Choosing
+  the dealer runs `check_camera` ("now checking USB Camera", up to 180 pictures of `update_camera` until `connected`), then
+  "USB Camera found. Go to next phase" and the T-shirt page, EyetoyRoot. That page gives its camera face (`EyetoyFace`) a
+  `processor`, an `MGTShirt` recognizer, and turns its `recognizing` on; the program calls the face's
+  `onGTShirtRecognized(context, x, y, w, h)` when it sees the GT T-shirt. The script takes it once nothing has been pressed
+  for 4 seconds (`time_after_last_input > 4`), turns `recognizing` off and runs `getting_action`: the logos, "you got a
+  car", `game.setCarAvailable`, `garage.addNewCar` and `calendar.putPresentCarEvent` of the car, then its OK.
+  The stand-in tested true, so the dealer showed, but what the page did with a stand-in camera was not the program's.
+  Ours (`game_natives.cpp`): the camera is always connected (a camera face's `device` is one too) and always sees the
+  shirt (`step_eyetoy_face`: each picture while `recognizing`), so every player gets the car through the game's own pages.
+- `MBox` is Prologue's name for the class the later programs call `MMBox`; now registered.
+- Prologue's options page lines up its pages by `MGame.getVersionBranch()`: `"subaru"` or `"subaru-tms"` (the show
+  builds) Network, LAN, Screen, Sound, Load, Save; `"prologue"` (or coming from the prologue project) Screen, Game, Sound,
+  Pad, Default. A stand-in compared is a stand-in, which tested true, so Prologue's options had the show build's pages.
+  Prologue's program answers `"prologue"` (SCPS-15055 v1.01: 0x113FB8, registered by 0x126860); ours now too.
+- Prologue's `MGame.setLoadingMode("capture" | "default")` sets the program's loading pictures; the app shows its own
+  loading and the value is not used. On the known list.
+- The Analyzer's script sets its course map's `display_span` and `display_main_point` (0 or 1); now that widget's
+  attributes (the map is not drawn).
+- Korea's disc has `KR_carlist`, not `US_carlist`: read as region `us` its arcade course categories are empty and Gran
+  Turismo mode's car lists are stand-ins. Read as `kr` nothing is a stand-in. Korea's newer `gtmode` (the auto-save
+  functions `autoSave`, `autoSaveImpl`, `clearAutoSaveDisabled`, `makeEnable`, `hasPrevCar`, the `CarViewRoot` page) is
+  script code; what it asks of the program (`MMemoryCardManager.clearAutoSaveDisabled`, `isAutoSaveDisabled`) is written.
+- The tune shop's lookup asked the select box for `dummyProgress` as a member, which made a stand-in where the page was
+  not loaded; it looks the name up first now.
+
+The known list (`menu/stand_ins.cpp`) has these four. The official online service's classes (MNetwork's account and lobby, MHttp,
+MDnas, ...), the printer and the program's own checks listed under "missing" in [../RULES_AUDIT.md](../RULES_AUDIT.md) are
+not reached by these flows; one that is reached goes on the list with its reason, or is written.
+
+## Where our side names the scripts
+
+The program's side is keyed on the scripts' names in these places. The pages, the script functions and statics and the
+answers' texts are checked on the US, Japanese and Korean discs (`disc_menu_script_names_we_use_are_on_each_disc`; the
+title's `Save` in the flows above): all are on all three, but for one text (below). The other texts and the events are not
+checked.
+
+| Kind | Names | Where |
+|---|---|---|
+| Projects, pages | boot's `CheckRoot` (its sound, no console card), labomode's `ReplayTheaterRoot` (the replay sequences), arcade's `TopRoot` and its `Save` (the saves page, no console card), gtmode's `TopRoot` and `HomeRoot` (the page a loaded game opens on), arcade's `CourseRoot` and gtmode's `EventCourseRoot` and `CourseEntryRoot` (the course built ahead) | `runtime.cpp`, `game_natives.cpp` |
+| Script functions and statics | `StartProject`, `last_strap`, `TopProject`, `setNextDemo`, `DemonstrationFiles`, `MpegRoot`, `DemonstrationSlideNum`; gtmode's `TuningApplyRoot` (`ScrollBox::SelectBox::dummyProgress`, `getPartsCondition`, `set_parts_consistent`), `EventCourseRoot::last_select_race`, `openProgressDialog`, `setProgress`, `closeProgressDialog`, `getPartsShopName`, `getPartsName`, `getViolatedRegulatoin`, `getRaceEventRecordStatistics`, `EventData::AllEvents`, `EventData::PhotoStageList`, `getEventLevelByRaceCode`, `isChampionship`, `extractSubRaceCode`, `wonRace`, `PresentData`, `PresentRoot::makeColumn`, `NationData`, `DealerData`; arcade's `MakerData`, `MakerRoot`, `GameRoot::set_enemy_cars`, `current_game`, `current_crs`, `current_car`, `current_col`; option's `KeyconfigRoot::port`, `peripheral` | `game_natives.cpp`, `car_database.cpp`, `mod_car_lists.cpp`, `save_editor*.cpp`, `game_progress.cpp`, `game_demo.cpp`, `game_replays.cpp`, `app/screen_*.cpp` |
+| Texts (a page's module and a message's key) | the card questions answered without a card: BootProject's `CheckRoot`, `EntryRoot`, `ExplainRoot`, gtmode's `StatusRoot`, arcade's `TopRoot`, `MemoryCard` (about 60 keys); the card texts reworded in English; the save editor's and Car database's names (`NationRoot`, `TuningRoot`, `EventHallRoot`, `MissionRoot`, `SettingRoot`, ...) | `no_card.cpp`, `save_editor*.cpp`, `car_database.cpp` |
+| Script events beyond the common ones | `onPopupOpen`, `onPopupClosed`, `onStepChanged`, `onValueDisabled`, `onLoggerAnalyzeFinish`, `onLoggerMenu`, `onLoggerPopup`, `onPhotoViewDisable`, `onFocusOff`, `onEnter`, `onLeave`, `onSceneViewFinish`, `onMovieFinish`, `onStreamFinish` | the widget classes, `logger.cpp`, `photo_natives.cpp`, `app/` |
+
+Japan's disc has no `MemoryCard` text `different_card_retry?_2`, so that answer never applies there. The names of a class's
+own parts (`popup`, `clip`, `space`, `vbox`, `pinch`, the arrows) are the program's widget classes', not the scripts'.
 
 ❓ `TRY_CATCH` and the instructions no script uses; the other built-ins compared with the
 program; `Thread` and `ThreadGroup` as the scripts could use them themselves.

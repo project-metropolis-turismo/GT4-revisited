@@ -26,9 +26,9 @@ All of it is optional.
 
 ## Discs
 
-Gran Turismo 4 `SCUS-97328` v1.01 (NTSC-U/C), `SCES-51719` v1.00 (PAL: English, French, German,
-Italian and Spanish, chosen at each start as on the console) and `SCPS-17001` v1.05 (NTSC-J), and Gran Turismo 4
-Prologue `SCPS-15055` v1.01 (NTSC-J). Every disc races at 60 frames a second, the PAL one too. Each release keeps its own
+Gran Turismo 4 `SCUS-97328` v1.01 and v2.00 (NTSC-U/C), `SCES-51719` v1.00 (PAL: English, French, German,
+Italian and Spanish, chosen at each start as on the console), `SCPS-17001` v1.05 (NTSC-J), `SCKA-30001` v1.00
+(Korea), `SCCS-60002` v1.00 (China, Simplified Chinese) and `SCAJ-30007` v1.01 (Asia, Traditional Chinese), and Gran Turismo 4 Prologue `SCPS-15055` v1.01 (NTSC-J) and `SCAJ-20066` v1.00 (Asia, Traditional Chinese). Every disc races at 60 frames a second, the PAL one too. Each release keeps its own
 saved games. The Japanese release's own driving rules are still being added (it races on the US release's for now).
 
 ## Installing
@@ -82,6 +82,12 @@ without touching them. [docs/PLAYING.md](docs/PLAYING.md) has the controls and w
 texture packs, and checks); playing needs only the app. On macOS its first run from a download is
 blocked the same way: choose **Allow Anyway** for it in **System Settings → Privacy & Security**,
 then run it again.
+
+**Nightly builds**: the [nightly](../../releases/tag/nightly) prerelease holds the newest
+`master` that passed its tests, rebuilt each day it changes, for trying fixes before they are
+released. It may have bugs the releases don't. It plays online with the releases of its x.y, uses
+the same settings and saves, and tells you when a newer release is out, but not about newer
+nightlies. On Android, going back from a nightly to an older release means uninstalling first.
 
 Or build it yourself ([Building](#building)); a build from source needs none of the steps
 above.

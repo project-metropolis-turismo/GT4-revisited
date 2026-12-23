@@ -59,6 +59,27 @@ TEST(ai_pits_pure) {
     CHECK(sim::ai::lap_state(ls) == 0);
     ls.back = 0;
     CHECK(sim::ai::lap_state(ls) == 1);
+    // A timed pit message (9: the pit lane passed without service) holds for its time, a step at a time (0x35ACB0), then the
+    // pass's message 0 takes it off the display; 0xFF holds.
+    sim::ai::PitFlow flow;
+    flow.message_time[9] = 120;
+    sim::ai::PitCar m;
+    flow.message(m, 9);
+    sim::ai::PitInputs in; // (off the line, no driver lines: the pass's message 0 alone)
+    sim::ai::PitLine line;
+    std::vector<sim::ai::PitAction> out;
+    const auto none = [] { return u16(0); };
+    int shown = 0;
+    for (int k = 0; k < 200; ++k) {
+        sim::ai::PitFlow::count_down(m);
+        flow.step(m, in, line, out, none);
+        shown += m.status == 9;
+    }
+    CHECK(shown == 119 && m.status == 0 && m.status_time == 0);
+    m.status_time = 0xFF, m.status = 13;
+    sim::ai::PitFlow::count_down(m);
+    flow.step(m, in, line, out, none);
+    CHECK(m.status == 13 && m.status_time == 0xFF);
 }
 
 TEST(ai_pits_equal_to_the_program) {
@@ -166,4 +187,25 @@ TEST(ai_pits_bspec_stop_as_the_reference) {
     CHECK(held >= 1020 && held <= 1023);
     CHECK((served & 0xC0) == 0xC0);
     CHECK(out);
+}
+
+TEST(ai_pits_online_boxes) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    // Two machines of an online race at Tsukuba: each its own car 0, the other car 1. By their number both own cars would
+    // take one box; by their places on the race's grid each machine gives each car the same box, and the two differ.
+    const std::vector<std::string> labels{"s500_63", "ka_01"};
+    auto session = sim::Session::open(*disc, "tsukuba", labels);
+    std::vector<size_t> computer{0, 1};
+    auto field = sim::ai::Field::open(*disc, "tsukuba", *session, computer);
+    const sim::Program program = sim::Program::load(*disc);
+    sim::ai::PitStops by_number(*field, program, 2);
+    sim::ai::PitRace first, second;
+    first.box_places = {0, 1}, second.box_places = {1, 0}; // (the pole's machine, the second's)
+    sim::ai::PitStops pole(*field, program, 2, {}, first), behind(*field, program, 2, {}, second);
+    std::printf("  boxes by number %d / %d; the pole's machine %d / %d, the second's %d / %d\n", int(by_number.car(0).box), int(by_number.car(1).box),
+                int(pole.car(0).box), int(pole.car(1).box), int(behind.car(0).box), int(behind.car(1).box));
+    CHECK(by_number.car(0).box == 8 && by_number.car(1).box == 7);
+    CHECK(pole.car(0).box == behind.car(1).box && pole.car(1).box == behind.car(0).box);
+    CHECK(pole.car(0).box != behind.car(0).box);
 }

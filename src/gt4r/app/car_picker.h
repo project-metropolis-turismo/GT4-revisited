@@ -11,6 +11,7 @@
 // Triangle steps back (from the makers it closes without a choice). Pad, keyboard, mouse and touch as the app's other pages.
 
 #include "gt4r/base/types.h"
+#include "gt4r/menu/runtime.h"
 
 #include <array>
 #include <functional>
@@ -24,9 +25,9 @@ namespace gt4r {
 class App;
 class Screen;
 
-// Whether the app's pages can show the text: Latin letters alone (their font has no Japanese or Chinese). The Japanese disc's
-// menu texts are Japanese: its pages then take the database's American names (which every disc has) or names made of labels.
-bool latin_text(std::string_view text);
+// Whether the app's pages can show the text: their font's Latin letters and the disc's own (disc_letters.h). The pages take the
+// database's American names (which every disc has) or names made of labels for what they cannot show.
+bool can_show(std::string_view text);
 
 struct PickedCar {
     std::string label; // the car's label in the database ("ka_01")
@@ -73,6 +74,10 @@ struct CarPickerOptions {
     // Called every frame while the picker is shown (the page under it does not run then); false closes it without a choice.
     std::function<bool(App&)> keep_open;
 };
+
+// The menus' configuration for reading the disc's projects without running them (no data folder: nothing is written), in
+// the disc's language when `project` has it.
+menu::RuntimeConfig menus_config(App& app, const std::string& project);
 
 std::unique_ptr<Screen> make_car_picker(App& app, std::shared_ptr<CarCatalog> cars, CarPickerOptions options, std::function<void(const PickedCar&)> chosen);
 

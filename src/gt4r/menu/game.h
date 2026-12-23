@@ -101,6 +101,7 @@ struct RaceResult {
     float distance_m = 0;  // what the car driven covered
     float bspec_distance_m = 0; // and how much of it the B-spec driver drove
     int score = -1;        // the race's A-spec points (-1: none)
+    int overtakes = -1;    // ours: the cars the player overtook (a mod event's overtaking goal; -1: not counted)
     int garage_slot = -1;  // the car driven's place in the garage (-1: not a garage car)
     // The car's condition block as the race's step left it (the car's +0x6DC, 0x20 bytes: the odometer, the engine's and
     // oil's distances, the dirt, the body's distance; the step adds each by its distance and the dirt by the wheels'
@@ -113,6 +114,7 @@ struct RaceResult {
         int paint = 0;
         bool finished = true;
         u32 time_ms = kNoTime;
+        u32 estimate_ms = 0; // ours: a car not finished: its time had it gone on at its pace so far (0 none)
     };
     std::vector<Finisher> order;
     // The B-spec driver's record after the race (the car's +0x8C), when the race kept one: written back into
@@ -139,6 +141,10 @@ class Runtime;
 // The same for a race's entries (entry 0 the player's): each car's label and its race equipment (none: as sold), built
 // as the showroom car; empty when the runtime has no showroom.
 std::vector<int> championship_grid_places(Runtime& rt, const std::vector<std::pair<std::string, std::optional<sim::Equipment>>>& entries);
+// A championship's grid at its sequence's start (the Drive screen, the field drawn or taken up again): a kept championship's
+// by championship_grid_places, also when it was left before its first race (0x119008: 0x3EE9F8 when the kept flag is set);
+// none (std::nullopt: the drawn order) for a new one.
+std::optional<std::vector<int>> championship_start_places(Runtime& rt, const std::vector<std::pair<std::string, std::optional<sim::Equipment>>>& entries);
 
 // A car's record as the garage keeps it: the program's CarGarage (0x4B8 bytes, saved as they
 // are; docs/formats/save.md "The car record"): three settings sheets, each a car equipment record
@@ -211,6 +217,9 @@ struct DayEvent {
 // A ranking (a license test's, a course's): 10 entries, best first, kept as the program's
 // bytes; and a course's unit has its course's code.
 constexpr size_t kLicenseUnit = 0x1F8, kLicenseUnits = 125, kCourseUnit = 0x238, kCourseUnits = 128, kMachineUnits = 4;
+
+// The zone of a program's region (MOption::setGameZoneDefault): its car lists' name ("CN_carlist").
+std::string game_zone_of(const std::string& region);
 
 struct GameState {
     // Which project and page the menus go to and came from (MGame's attributes).
@@ -301,6 +310,9 @@ struct GameState {
     // Records: a race's result by its unit (the RACE table's place of its label), the license
     // tests' and the courses' rankings.
     std::array<u32, 768> race_units;
+    // The mods' events' races' records (formats/db/mod_events.h), by race code, each a word as race_units' (none: 0xFFF0). Not
+    // in the game's save: a file beside it (save/memory_card.h).
+    std::map<std::string, u32> mod_race_units;
     Bytes license_record, course_record, machine_record;
     // Gran Turismo 4 Prologue's license units as its save holds them (48 x 0x2E0; save/prologue_data.h); empty: none.
     Bytes prologue_license;

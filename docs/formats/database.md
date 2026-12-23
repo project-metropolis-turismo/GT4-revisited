@@ -47,7 +47,7 @@ japanese, korean, big5) holds the names; `UnistrDB` the units and short specific
 | Table | Rows x bytes | Contents |
 |---|---|---|
 | `GENERIC_CAR` | 722 x 24 | The cars; labels like `_117_coupe_68`. +0x00 the car's parts as sold {u32 row id, u32 table id 36}, +0x0C u16 model year, +0x11 u8 a kind the spec's byte +0x120 is made from, +0x13 u8 the car's category (2: a rally car, raised on loose courses; 2 .. 4 clear two spec bytes), +0x14 u8 copied into the spec ❓ the rest |
-| `CAR_NAME_<language>` | 804 x 16 | Per car id: four string numbers, the first the car's name |
+| `CAR_NAME_<language>` | 804 x 16 | Per car id: three string numbers of `<language>_StrDB`, the first the car's name, then +0x0C u32 the number of the car's description (the same in every language's table; 0 on 33 cars of the US disc: none; cars of one body share one, the Mitsubishi Eclipse GT '95 and the Eagle Talon ESi '97 number 5; [menu.md](menu.md) "The cars' descriptions") |
 | `CAR_VARIATION_<language>` | 722 x 8 | Per car id: the id of its rows in the paint table |
 | `VARIATION<language>` | 3,849 x 52 | A row per paint of a car, the rows of a car sharing an id; labelled `<model>_<n>`, where `<model>` names the car's files (`car/lod/<model>`, `car/menu/<model>`) |
 | `COURSE` / `COURSE_NAME_<language>` | 23 x 4 | The courses; the label is the course file's name (`capri` is "Amalfi") |
@@ -106,7 +106,7 @@ names, 41 `CAR_VARIATION`, 42 `VARIATION`.
 | `LSD` (27) | +0x03 / +0x0F the front / rear differential's type (a letter, as in Gran Turismo 3); {least, greatest, default} at +0x04 front initial torque, +0x08 front acceleration, +0x0C front deceleration, +0x10 / +0x14 / +0x18 the rear's |
 | `ASCC` (25) | four channels at +0x03, +0x09, +0x0E, +0x14: a 2-bit mode, then steps, least, greatest, default of its gain (the first and third have a threshold byte after: +0x08, +0x13) |
 | `TCSC` (10) | +0x03, +0x04 two terms; +0x05 the gain; +0x06 steps, +0x07 least, +0x08 greatest, +0x09 default of the level, percent |
-| `RACINGMODIFY` (29) | +0x00 u16 weight, per mille; +0x02 / +0x04 u16 front / rear tread, mm; +0x0C drag coefficient x 100; +0x0D / +0x0E / +0x0F front downforce's least, greatest, default; +0x10 .. the rear's; +0x13 / +0x14 s8 front / rear wheel offset, mm (the track is the tread less twice it); +0x15, +0x16 two bytes (the spec's +0x98, +0x99); +0x17 percent of the yaw inertia; +0x18 .. +0x1C a part that changes with speed (❓ a moving wing): its kind, the two speeds it changes at (km/h), a rate and its force |
+| `RACINGMODIFY` (29) | +0x00 u16 weight, per mille; +0x02 / +0x04 u16 front / rear tread, mm; +0x0C drag coefficient x 100; +0x0D / +0x0E / +0x0F front downforce's least, greatest, default; +0x10 .. the rear's; +0x13 / +0x14 s8 front / rear wheel offset, mm (the track is the tread less twice it); +0x15, +0x16 two bytes (the spec's +0x98, +0x99); +0x17 percent of the yaw inertia; +0x18 .. +0x1C a part that changes with speed (a spoiler or air brake that rises; its shapes: model.md, the car's callbacks 6 and 42-45): its kind, the two speeds it changes at (km/h), a rate and its force |
 | `LIGHTWEIGHT` (6) | +0x00 u16 weight, per mille; +0x05 percent of the yaw inertia |
 | `PORTPOLISH`, `DISPLACEMENT`, `COMPUTER`, `MUFFLER`, `INTERCOOLER`, `SUPERCHARGER` (7) | +0x00 u16 percent of the engine's high-speed factor, +0x02 u16 percent of its low-speed factor |
 | `ENGINEBALANCE` (9) | the same two; +0x07 added to every engine speed of the curve, +0x08 to the rev limit (x 100 rpm) |
@@ -114,7 +114,7 @@ names, 41 `CAR_VARIATION`, 42 `VARIATION`.
 | `TURBINEKIT` (18) | +0x04 / +0x06 u16 the two factors; +0x09 the boost cap (0: no turbo); +0x0A .. +0x0F the six boost settings; +0x10 added to the rev limit, +0x11 to the shift limit |
 | `FLYWHEEL` (7), `CLUTCH` (8) | percentages: +0x03 of the engine inertia, +0x04 of the engine friction, +0x05 / +0x06 of the front / rear wheel inertia; `CLUTCH` +0x07 the clutch's torque byte |
 | `PROPELLERSHAFT` (8) | percentages: +0x03 of the engine friction, +0x04 / +0x05 of the wheel inertias, +0x06 / +0x07 of the shaft inertias |
-| `NOS` (8) | +0x00 u16 its capacity; +0x05 the default setting |
+| `NOS` (8) | +0x00 u16 its capacity; +0x05 the default setting, +0x06 / +0x07 the setting page's least and greatest (10 .. 50, 70 or 100 on the US disc); the setting stays on the car's sheet when the kit is taken off, and is read only while a kit is fitted |
 | `FRONTTIRE` (59), `REARTIRE` (57) | parts {row, table}: +0x00 the `TIRESIZE` row, +0x08 three `TIRECOMPOUND` rows and +0x20 three `TIREFORCEVOL` rows (for paved, loose and wet surfaces); the last byte (front +0x3A, rear +0x38) the tire's kind, 0 .. 12 |
 | `TIRESIZE` (4) | +0x00 aspect / 5, +0x02 rim (tenths of an inch; below 61: inches), +0x03 width / 5 mm |
 | `TIRECOMPOUND` (90) | +0x00 the wear rate, +0x01 grip x 100 (100 for the economy tire `gt4_ec` to 190 for `gt4_rq`), +0x02 the load curve (4 loads, 4 values), +0x0A the slip angle range of curve A, degrees, +0x0B curve A (8 + 8), +0x1B curve B (6 + 6), then for the slip ratio below zero +0x27 its axis, +0x2D curve C, +0x39 curve D, and above zero +0x3F, +0x45, +0x51 (6 each; the six bytes at +0x33 and +0x4B are not read); +0x57 three bytes |
@@ -138,7 +138,7 @@ accessors' addresses are the US program's, v1.01). Code: `src/gt4r/menu/game_nat
 | | +0x0E, +0x0F, +0x10 u8 | Country, maker, tuner: numbers of the program's lists (below) |
 | | +0x11 u8 | Category, modulo 100 (0 normal, 1 racing, 2 tuning, 3 concept); 100 and over ❓ |
 | | +0x12 u8 | Flags: bit 0 not for sale, bit 2 not allowed in races, bit 5 a test car |
-| | +0x14 u8 | The kind of open top |
+| | +0x14 u8 | The kind of open top (0x448968): 0 a closed car, 1 a convertible with a closed and an open body, 2 an open car (Arcade refuses it in battles and gives it two cars); which body a race draws: [model.md](model.md) "Cars: `CAR4`" |
 | `ENGINE` (113) | +0x00 to +0x14, six u32 | Texts of `UnistrDB`: displacement, layout, valve gear, aspiration, the engine speeds of the power and of the torque |
 | | +0x1A u16, +0x1C u16 | Power in PS; torque in kgf.m x 100 |
 | `DRIVETRAIN` (21) | +0x10 u8 | 0 FR, 1 FF, 2 4WD, 3 MR, 4 RR |
@@ -147,6 +147,7 @@ accessors' addresses are the US program's, v1.01). Code: `src/gt4r/menu/game_nat
 | `COURSE` (110 x 22) | +0x10 u8 | The surface: 0 dry, 1 wet, 2 dirt, 3 snow (0x1B2F10) |
 | | +0x11 u8 | The most cars on it (0x1B3030) |
 | `ARCADEINFO_NORMAL` (721 x 65) | 8 x {u32 row, u32 table}, 1 byte | Entries 0 .. 5: the car's Arcade events, rows of `RACE`: entry [difficulty 0 to 2] on a dry course, [3 + difficulty] otherwise (`GetRaceCode` 0x12E150; the level 2 when 3 or more). Entries 6, 7: the car's dirt and snow versions, `ENEMY_CARS` rows (`GetDirtCarCode` 0x12F8B8, `GetSnowCarCode` 0x12FBB0, `ShiftCarCode` 0x12F3E0 by the course's surface; `IsDirtRunnable` 0x12E498: entry 6 not all 0xFF). +0x40: `IsTireNormal` (0x12E388). The natives read the row through 0x448AD0 (the label as a GENERIC_CAR or ENEMY_CARS row, 0x447BB8; the copy puts +0x40 before entries 6 and 7, 0x448B48); a car without a row answers 0 or nothing |
+| `ALLOW_ENTRY` (58 x 480) | 60 x {u32 row, u32 table} | A one-make event's cars, `GENERIC_CAR` rows; a slot of all 0xFF is empty. `getAllowedCarList` (0x1A2BB0) reads all 60 slots and skips the empty ones: they are not the list's end. On the US disc 14 lists have gaps; `reg_jp_mazda_roadster` (the NR-A Roadster Cup, `jp_mazda_roadster_0500` .. `0505`) starts with one and holds 11 MX-5 Miatas, `reg_eureuro_hatch` 40 cars over gaps |
 | `DEFAULT_PARTS` | the pairs of table 12, 10, 6 | The car's `ENGINE`, `DRIVETRAIN`, `CHASSIS` rows |
 | `CHASSIS` | +0x08, +0x0A u16 | The length and height the menus write, mm (0x446038, 0x446068); the width is of another part ❓ |
 
@@ -174,7 +175,7 @@ follows a 0x10-byte header, so the methods' offsets are the row's + 0x10.
 | `RACE` (151) | What |
 |---|---|
 | +0x00 u32, +0x04 u32 | The course: a `COURSE` row and its table (34) |
-| +0x08, +0x0C | A part {row, table}, mostly -1 (❓ a set car: the tables 0x2D seen are not a list's) |
+| +0x08, +0x0C | The cars allowed: an `ALLOW_ENTRY` row and its table (0x2D); -1 none (`getAllowedCarList`, below) |
 | +0x10 u32 | 532 or 533 on the rows seen ❓ |
 | +0x14 u32 | Kept by the race as a u16 ❓ |
 | +0x18 u16 | `getLimitTime` ❓ unit |
@@ -276,7 +277,7 @@ Code: `mod_cars.*` (the files: docs/PLAYING.md "Mod cars"; the menus' lists: `sr
 - `[opponent] races`: an `ENEMY_CARS` row of the car as sold (its `GENERIC_CAR` set, no settings: the pools' own cars have
   none) at the end of each named race's pool (`RACES/<35, row>`, `SpecDb::race_file`), which the race draws from as it draws
   the disc's.
-- An exported disc car (`car_export.*`, the Car database's Export): a records file of every row the car names (from its
+- An exported disc car (`car_export.*`, the Car database's Export car): a records file of every row the car names (from its
   `GENERIC_CAR` row: its sets, the parts they and its `CARS/` file name, tire sizes, compounds and force rows, the engine's
   texts, `ENEMY_CARS` and `DEFAULT_PARAM` rows of its Arcade versions, the `RACE` rows by label, its names and paints in
   every language, its `ARCADEINFO_NORMAL` and `TUNER_LIST` rows), the texts they name and its `CARS/` file. A disc without
@@ -287,3 +288,27 @@ Code: `mod_cars.*` (the files: docs/PLAYING.md "Mod cars"; the menus' lists: `sr
 - A mod installed while the game runs: its cars are worked out on the tables as they are then (their ids kept clear of the
   cars in) and added to every table, list and pool already read (`SpecDb::add_mod_cars`); the menus add them to the makers'
   lists they have read (`menu::refresh_mod_cars`).
+
+## Mod wheels
+
+Code: `mod_wheels.*` (the files: docs/PLAYING.md "Mod wheels"; the shop's lists: `src/gt4r/menu/mod_wheel_lists.cpp`).
+
+- **`WHEEL` (29)**: three bytes a row, zero on every row of the US disc (702 rows). Its labels are the wheel makers' wheels
+  (`bbs_001w`, `brdg001w`, ...) and car makers' own (`acra0001`, ...: a car model's name, its stock rim). The rims are the files
+  `wheel/lod/<label>` and `wheel/menu/<label>` (docs/formats/model.md "Fitted wheels"); the disc has them for 1,159 names, every
+  car model's stock rim among them, so most cars' stock rims have no row.
+- **The wheel shop** (gtmode's WheelShopRoot) lists the labels of the script module `GTmodeProject::WheelData`:
+  `<maker>_carlist` / `<maker>_carnum` for the wheel makers of its makers' page (bbs, bridgestone, dunlop, enkei, falken, oz, rays,
+  speedline, yokohama) and `used<NN>_carlist` / `_carnum`, NN from 00 (29 lists on the US disc), car makers' wheels, one list a
+  period (Today's Specials). Every wheel costs Cr. 500 (the page's script). A wheel maker's wheel is named by the text
+  `WheelName` of its label; a car maker's by its label: the first two letters in capitals, then four digits, the number of
+  characters 4 to 8 plus the codes of characters 2 and 3 (`acra0001`: 1 + 'r' + 'a' = 212, "AC0212"). Its tile is
+  `image/piece/wheel_mini/<label>.png`.
+- **A mod wheel** gets a row of zeros, its id `mod_row_id(label, "WHEEL", 0)` (a save keeps the fitted wheel's code), its
+  label on its maker's list (the brand's key, or its first word's), else on a list of its brand's own (`<key>_carlist`) with a
+  button for it after the disc's on WheelMakerRoot's Pane (named by the key, three to a row 191 apart and 66 down, the `used`
+  bar moved under them; the Pane made a ScrollWindow > clip > space that follows the focus), its logo
+  `image/gtmode/gtauto/logo/<key>.png` the mod's `[brand] logo`, else the name in a TextFace. The text `WheelName` of its label:
+  a car's stock wheels' (`<rim>_stock`, the rim a car model's) the car's name, else the label in capitals. Its tile: the mod's tile, else its disc rim's, else one drawn from the first texture of its showroom rim (the face; most
+  car models' stock rims have no tile on the disc). The file layer serves its rims as `wheel/lod/<label>` and `wheel/menu/<label>`
+  (`Vfs::set_wheel_dirs`), a disc rim (`disc:<rim>`) read from the disc's.

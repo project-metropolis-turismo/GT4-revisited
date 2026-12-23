@@ -7,11 +7,13 @@
 #include "gt4r/formats/course/runway.h"
 #include "gt4r/race/aspec_points.h"
 #include "gt4r/race/race_flow.h"
+#include "gt4r/race/sections.h"
 #include "gt4r/race/car_pose.h"
 #include "gt4r/race/drive_camera.h"
 #include "gt4r/race/start_camera.h"
 #include "gt4r/race/start_rule.h"
 #include "gt4r/race/replay_script.h"
+#include "gt4r/race/race_log.h"
 #include "gt4r/race/replay_file.h"
 #include "gt4r/race/gadgets.h"
 #include "gt4r/race/gadget_bodies.h"
@@ -21,6 +23,7 @@
 #include "gt4r/menu/race_natives.h"
 
 #include <cmath>
+#include <limits>
 
 using namespace gt4r;
 
@@ -134,6 +137,20 @@ TEST(race_flow_crossing_time) {
     CHECK(started && rolling.steps_since_start() >= 0);
 }
 
+TEST(race_flow_mission_line_moments) {
+    // A mission with other cars keeps no lap times, but each lap's crossing of the line is still timed (its gaps' moments).
+    Field f({4.0f, 5.0f}, 2);
+    race::FlowSetup s;
+    s.start = race::StartType::None, s.laps = 2, s.lap_length = kLap, s.test_kind = 3, s.mission = true;
+    race::RaceFlow flow(s, f.cars);
+    for (int i = 0; i < 300 && flow.car(0).laps_done < 1; ++i) f.step(), flow.step(f.cars);
+    CHECK(flow.car(0).laps_done == 1 && flow.car(1).laps_done == 1);
+    CHECK(flow.car(0).last_lap_ms < 0 && flow.car(0).best_lap_ms < 0);
+    // 1002 m at 4 m a step and at 5 m: 250.5 and 200.4 steps.
+    CHECK(flow.car(0).line_ms == race::clock_ms(250 * race::kClockPerStep + race::kClockPerStep / 2));
+    CHECK(flow.car(1).line_ms == race::clock_ms(200 * race::kClockPerStep + race::kClockPerStep * 2 / 5));
+}
+
 TEST(race_flow_rolling_clock) {
     // A rolling start: the clock stands until the first car takes the line, then runs; the player's own
     // crossing is his start signal, later; his first lap is timed from the clock's start.
@@ -162,8 +179,9 @@ TEST(race_result_board) {
     s.start = race::StartType::None, s.laps = 1, s.lap_length = kLap;
     race::RaceFlow flow(s, f.cars);
     race::ResultBoard board;
-    board.begin(3, 0, "Lap", "Laps");
-    CHECK(board.rows().size() == 3 && board.rows()[0].car == -1);
+    board.begin(3, 0, {"Lap", "Laps", "Running..."});
+    // Every row starts as a running car's: no car, the running word, marked for the page.
+    CHECK(board.rows().size() == 3 && board.rows()[0].car == -1 && board.rows()[2].time == "Running..." && board.take_changed(2));
     bool page = false;
     for (int i = 0; i < 2000 && !flow.everyone_finished(); ++i) {
         f.step();
@@ -171,9 +189,9 @@ TEST(race_result_board) {
         if (!ev.finished.empty()) board.finished(flow, ev.finished), page = true;
         if (page) {
             board.follow(flow);
-            // While car 2 and 0 run, their rows follow the order with no time.
+            // While car 2 and 0 run, their rows follow the order with the running word for a time.
             if (!flow.car(2).finished) {
-                CHECK(board.rows()[1].car == 2 && board.rows()[1].time.empty() && !board.rows()[1].fixed);
+                CHECK(board.rows()[1].car == 2 && board.rows()[1].time == "Running..." && !board.rows()[1].fixed);
                 CHECK(board.rows()[2].car == 0 && board.player_row() == 2);
             }
         }
@@ -193,12 +211,19 @@ TEST(race_result_board) {
     s.laps = 3;
     race::RaceFlow f2(s, g.cars);
     race::ResultBoard b2;
-    b2.begin(2, 0, "Lap", "Laps");
+    b2.begin(2, 0);
     for (int i = 0; i < 5000 && !f2.everyone_finished(); ++i) {
         g.step();
         const auto ev = f2.step(g.cars);
         if (!ev.finished.empty()) b2.finished(f2, ev.finished);
     }
+    CHECK(b2.rows()[1].time == "+2Laps");
+    // Words given after the rows are made: the running rows take the running word, the finished keep their times.
+    race::ResultBoard b3;
+    b3.begin(2, 0);
+    b3.set_words({"Lap", "Laps", "Running..."});
+    CHECK(b3.rows()[0].time == "Running..." && b3.rows()[1].time == "Running...");
+    b2.set_words({"Lap", "Laps", "Running..."});
     CHECK(b2.rows()[1].time == "+2Laps");
 }
 
@@ -252,6 +277,19 @@ TEST(race_start_motion_disc) {
                 cam.step(), ++steps;
             }
             CHECK(steps == 540 && std::abs(clips[0] - 420) <= 1 && clips[1] == 60 && std::abs(clips[2] - 60) <= 1);
+            // The replay's: every clip, the long one too, at the followed car, wherever start place 0 is.
+            race::StartCamera at_car, away;
+            course::Runway::Place far;
+            far.pos = {300, 0, -200}, far.heading = 1.0f;
+            at_car.begin(&replay, true, 600, grid, car), away.begin(&replay, true, 600, far, car);
+            steps = 0;
+            race::ViewPose p1, p2;
+            while (at_car.active()) {
+                CHECK(at_car.pose(p1) && away.pose(p2));
+                CHECK(std::fabs(p1.eye.x - p2.eye.x) < 1e-3f && std::fabs(p1.eye.y - p2.eye.y) < 1e-3f && std::fabs(p1.eye.z - p2.eye.z) < 1e-3f);
+                at_car.step(), away.step(), ++steps;
+            }
+            CHECK(steps == 660);
         }
     }
     if (!courses) SKIP("no Gran Turismo 4 disc");
@@ -400,9 +438,46 @@ TEST(strobe_pause_movie_taps_disc) {
     if (!movies) SKIP("no Gran Turismo 4 disc");
 }
 
+// The pause rows' words: their fields' whole boxes in whole units, no margin inside (the program's 0x479CA0), the box's
+// top 10.9 above the row's center (strobe.md "A row": y -10.9 .. 12.7), its middle across on the row's.
+TEST(strobe_pause_row_text_boxes_disc) {
+    if (test::reference_discs().empty()) SKIP("set GT4R_DISC");
+    size_t movies = 0;
+    for (const auto& disc : test::reference_discs()) {
+        const gt3r::Volume::Entry* e = disc->volume().find("menu/common/pause.strb");
+        if (!e) continue;
+        ++movies;
+        auto movie = std::make_shared<const race::StrobeMovie>(race::StrobeMovie::parse(disc->volume().read(*e)));
+        auto host = [&](const std::string& name, const std::vector<race::StrobePlayer::Value>&) {
+            std::string n = name;
+            for (char& c : n) c = char(std::toupper(static_cast<unsigned char>(c)));
+            return n == "SCREENSETTINGENABLE" ? race::StrobePlayer::Value::number(1) : race::StrobePlayer::Value{};
+        };
+        race::StrobePlayer p(movie, host);
+        p.advance(20.0f / 30);
+        float row[4];
+        CHECK(p.button_box("DEFAULT", row));
+        const float cx = (row[0] + row[2]) / 2, cy = (row[1] + row[3]) / 2;
+        size_t rows = 0;
+        for (const race::StrobePlayer::Draw& d : p.draw_list()) {
+            if (!d.text) continue;
+            const std::array<float, 4> b = race::text_field_box(d);
+            for (float v : b) CHECK(v == std::trunc(v));
+            if (std::fabs(b[1] + 10.9f - cy) > 1.5f) continue; // (the CONTINUE row's)
+            ++rows;
+            CHECK(b[1] == std::trunc(cy - 10.9f));
+            CHECK(std::fabs(b[0] + b[2] / 2 - cx) <= 1);
+            CHECK(std::fabs(b[3] - 23) <= 1); // (-10.9 .. 12.7)
+        }
+        CHECK(rows >= 1);
+    }
+    if (!movies) SKIP("no Gran Turismo 4 disc");
+}
+
 // The PIT STOP menu: its rows from OK (DEFAULT) down, round to OK; a press on OK switches the
 // menu off (no row has the focus while its row plays, a second press does nothing) and makes the
-// choice (EXIT) once.
+// choice (EXIT) once. The choice comes back row by row before EXIT (RETURNVAL), each row by its
+// number from the top (0 front tires .. 3 driving mode), not by the name DEFAULTVAL asks with.
 TEST(strobe_pit_menu_disc) {
     if (test::reference_discs().empty()) SKIP("set GT4R_DISC");
     size_t movies = 0;
@@ -412,12 +487,14 @@ TEST(strobe_pit_menu_disc) {
         ++movies;
         auto movie = std::make_shared<const race::StrobeMovie>(race::StrobeMovie::parse(disc->volume().read(*e)));
         int exits = 0;
-        auto host = [&](const std::string& name, const std::vector<race::StrobePlayer::Value>&) {
+        std::vector<std::string> defaults, returned;
+        auto host = [&](const std::string& name, const std::vector<race::StrobePlayer::Value>& args) {
             using V = race::StrobePlayer::Value;
             std::string n = name;
             for (char& c : n) c = char(std::toupper(static_cast<unsigned char>(c)));
             if (n == "NITEM") return V::number(2);
-            if (n == "DEFAULTVAL") return V::number(0);
+            if (n == "DEFAULTVAL") return defaults.push_back(args.empty() ? std::string() : args[0].to_string()), V::number(0);
+            if (n == "RETURNVAL" && !args.empty()) returned.push_back(args[0].to_string());
             if (n == "ITEM") return V::string("x");
             if (n == "EXIT") ++exits;
             return V{};
@@ -441,6 +518,8 @@ TEST(strobe_pit_menu_disc) {
         p.key(0x20);
         for (int k = 0; k < 30; ++k) p.advance(1.0f / 30);
         CHECK(exits == 1);
+        CHECK((defaults == std::vector<std::string>{"FTIRE", "RTIRE", "FEED", "DMODE"}));
+        CHECK((returned == std::vector<std::string>{"0", "1", "2", "3"}));
     }
     if (!movies) SKIP("no Gran Turismo 4 disc");
 }
@@ -492,6 +571,34 @@ TEST(strobe_result_movie_disc) {
         for (const race::StrobePlayer::Draw& d : p.draw_list())
             if (d.external.rfind("_EXT_CARICON", 0) == 0) ++icons;
         CHECK(icons == 6);
+        // Drawn between frames: while the rows come on, a 60 Hz display shows a new picture more often than the
+        // movie's 12 frames a second, on the same frames as the stepped player.
+        {
+            race::StrobePlayer stepped(movie, host), smooth(movie, host);
+            smooth.smooth(true);
+            stepped.advance(3.3f), smooth.advance(3.3f);
+            auto look = [](const race::StrobePlayer& q) {
+                std::string s;
+                for (const race::StrobePlayer::Draw& d : q.draw_list()) {
+                    char b[160];
+                    std::snprintf(b, sizeof b, "%.2f %.2f %.2f %.2f %.1f %.1f %.3f|", d.m[0], d.m[1], d.m[2], d.m[3], d.m[4], d.m[5], d.mul[3]);
+                    s += b;
+                }
+                return s;
+            };
+            int changes_stepped = 0, changes_smooth = 0;
+            std::string was_stepped = look(stepped), was_smooth = look(smooth);
+            for (int i = 0; i < 60; ++i) {
+                stepped.advance(1.0f / 60), smooth.advance(1.0f / 60);
+                CHECK(stepped.frame() == smooth.frame());
+                const std::string a = look(stepped), b = look(smooth);
+                changes_stepped += a != was_stepped, changes_smooth += b != was_smooth;
+                was_stepped = a, was_smooth = b;
+            }
+            if (std::getenv("GT4R_TEST_VERBOSE")) std::printf("  pictures in 1 s: stepped %d, smooth %d\n", changes_stepped, changes_smooth);
+            CHECK(changes_stepped <= 13);
+            CHECK(changes_smooth > changes_stepped * 2);
+        }
         // Accept leaves the page.
         p.key(0x20);
         for (int i = 0; i < 90 && !exit; ++i) p.advance(1.0f / 30);
@@ -602,38 +709,90 @@ TEST(race_replay_file) {
     race::ReplayFile f;
     f.course = "tsukuba", f.sequence = "single_race", f.race = "", f.laps = 2;
     f.cars = {{"_117_coupe_68", 3}, {"nsx_r_02", 0}};
-    for (int s = 0; s < 120; ++s) {
-        std::vector<race::CarState> st(2);
-        for (int c = 0; c < 2; ++c) {
-            st[size_t(c)].position = {float(s) * 0.5f, 1, float(c)};
-            st[size_t(c)].speed = float(s), st[size_t(c)].gear = c + 1, st[size_t(c)].lap = s / 60;
-            st[size_t(c)].wheels[2].spin = float(s) * 0.1f, st[size_t(c)].wheels[3].surface = 7;
-            st[size_t(c)].brake_lamps = s % 2;
-            st[size_t(c)].ground_drop = 0.1f + 0.01f * float(c);
-        }
-        f.steps.push_back(st);
-    }
+    f.other.emplace_back(race::ReplayFile::kWorldRecord, Bytes{1, 2, 3, 4});
     const Bytes b = f.encode();
     CHECK(race::ReplayFile::is_replay(b));
+    CHECK(std::string(reinterpret_cast<const char*>(b.data()), 8) == "GT4RRPL2");
     const race::ReplayFile g = race::ReplayFile::decode(b);
     CHECK(g.course == "tsukuba" && g.sequence == "single_race" && g.laps == 2 && g.cars.size() == 2 && g.cars[0].paint == 3 && g.cars[1].label == "nsx_r_02");
-    CHECK(g.steps.size() == 120);
-    CHECK(g.steps[119][1].position.x == 59.5f && g.steps[119][1].gear == 2 && g.steps[119][0].lap == 1 && g.steps[61][0].brake_lamps);
-    CHECK(g.steps[50][0].wheels[2].spin == f.steps[50][0].wheels[2].spin && g.steps[50][1].wheels[3].surface == 7);
-    CHECK(g.steps[0][0].ground_drop == 0.1f && g.steps[119][1].ground_drop == 0.11f && g.other.empty()); // (the figures' section)
-    CHECK(g.steps[50][0].wheels[1].smoke < 0); // (no wheel's smoke and dust: no section, none read)
-    // The wheels' smoke and dust (the DUST section), a byte a wheel.
-    for (int s = 0; s < 120; ++s)
-        for (race::CarState& c : f.steps[size_t(s)])
-            for (int w = 0; w < 4; ++w) c.wheels[w].smoke = w == 3 ? -1.0f : float(s % 5) * 0.25f;
-    const race::ReplayFile d = race::ReplayFile::decode(f.encode());
-    CHECK(std::fabs(d.steps[7][1].wheels[0].smoke - 0.5f) < 0.005f && d.steps[9][0].wheels[2].smoke == 1.0f);
-    CHECK(d.steps[10][0].wheels[1].smoke == 0.0f && d.steps[10][0].wheels[3].smoke < 0 && d.other.empty());
+    CHECK(g.world_record() && *g.world_record() == (Bytes{1, 2, 3, 4}) && !g.recording());
     // A cut file.
     bool threw = false;
     try {
         race::ReplayFile::decode(ByteSpan(b).first(b.size() / 2));
     } catch (const std::exception&) {
+        threw = true;
+    }
+    CHECK(threw);
+    // A file of the states' layout: known as a replay, refused as too old.
+    Bytes old = b;
+    old[7] = '1';
+    CHECK(race::ReplayFile::is_replay(old));
+    bool too_old = false;
+    try {
+        race::ReplayFile::decode(old);
+    } catch (const race::ReplayTooOld&) {
+        too_old = true;
+    }
+    CHECK(too_old);
+}
+
+// A race's log (race/race_log.h): the steps' inputs, only the changed ones written, read back bit for bit with their pad
+// frames; the operations between them in their order with their bytes.
+TEST(race_log_round_trip) {
+    race::LogWriter w;
+    race::PadRecord pad;
+    for (size_t k = 0; k < pad.bytes.size(); ++k) pad.bytes[k] = u8(k * 7);
+    std::vector<std::vector<race::CarInput>> steps;
+    for (int s = 0; s < 50; ++s) {
+        std::vector<race::CarInput> in(3);
+        in[0].steer = float(s % 7) * 0.1f - 0.3f, in[0].throttle = s > 10 ? 1.0f : 0.0f, in[0].shift_up = s == 20;
+        in[0].pad = &pad;
+        pad.bytes[0] = u8(s / 5);
+        in[2].computer = true, in[2].steer_angle = s < 25 ? std::numeric_limits<float>::quiet_NaN() : 0.25f, in[2].shift_lock = 3;
+        w.step(in, s < 5, true, u32(s < 5 ? 5 - s : 0));
+        steps.push_back(in);
+        if (s == 30) {
+            race::ByteWriter b;
+            b.s32v(1), b.s32v(-4);
+            w.op(race::LogOp::SetCrossings, b);
+        }
+    }
+    CHECK(w.steps() == 50);
+    race::LogReader r(w.bytes());
+    int s = 0, crossings = 0;
+    pad.bytes[0] = 0;
+    while (!r.done()) {
+        race::ByteReader p;
+        const race::LogOp op = r.next(p);
+        if (op == race::LogOp::SetCrossings) {
+            CHECK(s == 31 && p.s32v() == 1 && p.s32v() == -4);
+            ++crossings;
+            continue;
+        }
+        CHECK(op == race::LogOp::Step);
+        const race::LoggedStep& st = r.step(p);
+        CHECK(st.inputs.size() == 3 && st.hold == (s < 5) && st.player_by_computer && st.hold_left == u32(s < 5 ? 5 - s : 0));
+        CHECK(st.inputs[0].steer == steps[size_t(s)][0].steer && st.inputs[0].throttle == steps[size_t(s)][0].throttle);
+        CHECK(st.inputs[0].shift_up == (s == 20) && st.inputs[0].pad && st.inputs[0].pad->bytes[0] == u8(s / 5) && st.inputs[0].pad->bytes[5] == 35);
+        CHECK(!st.inputs[1].pad && st.inputs[1].throttle == 0 && !st.inputs[1].computer);
+        CHECK(st.inputs[2].computer && st.inputs[2].shift_lock == 3 && (s < 25 ? std::isnan(st.inputs[2].steer_angle) : st.inputs[2].steer_angle == 0.25f));
+        ++s;
+    }
+    CHECK(s == 50 && crossings == 1);
+    // Unchanged inputs are not written again: a log of a still race is a few bytes a step.
+    race::LogWriter still;
+    std::vector<race::CarInput> none(6);
+    for (int k = 0; k < 100; ++k) still.step(none, false, true, 0);
+    CHECK(still.bytes().size() < 100 * 16);
+    // A cut log.
+    bool threw = false;
+    try {
+        race::LogReader cut(ByteSpan(w.bytes()).first(w.bytes().size() - 3));
+        race::ByteReader p;
+        while (!cut.done())
+            if (cut.next(p) == race::LogOp::Step) cut.step(p);
+    } catch (const FormatError&) {
         threw = true;
     }
     CHECK(threw);
@@ -913,4 +1072,71 @@ TEST(race_flow_goal_places_and_laps) {
     for (int i = 0; i < 4000 && !first.car(0).finished; ++i) g.step(), first.step(g.cars);
     CHECK(first.car(0).finished && !first.car(1).finished && first.place(0) == 1);
     CHECK(first.car(0).last_lap_ms < 0);
+}
+
+TEST(race_best_run_record) {
+    race::BestRunRecord best;
+    // First attempt (1'50.000): no prior best to compare against.
+    best.begin_run();
+    CHECK(!best.section_diff(0, 35000).has_value());
+    best.record_section(0, 35000);
+    CHECK(!best.section_diff(1, 72000).has_value());
+    best.record_section(1, 72000);
+    CHECK(!best.finish_diff(110000).has_value());
+    CHECK(best.finish(110000));
+    CHECK(best.total_ms == 110000 && best.sections.size() == 2 && best.sections[0] == 35000 && best.sections[1] == 72000);
+
+    // Second attempt (1'49.000): improves at T1, T2, and finish (-0'01.000), becoming the new best.
+    best.begin_run();
+    CHECK(best.section_diff(0, 34500) == -500);
+    best.record_section(0, 34500);
+    CHECK(best.section_diff(1, 71200) == -800);
+    best.record_section(1, 71200);
+    CHECK(best.finish_diff(109000) == -1000);
+    CHECK(best.finish(109000));
+    CHECK(best.total_ms == 109000 && best.sections[0] == 34500 && best.sections[1] == 71200);
+
+    // Third attempt (1'52.000): slower run shows positive diffs and keeps the 1'49.000 record intact.
+    best.begin_run();
+    CHECK(best.section_diff(0, 35100) == 600);
+    best.record_section(0, 35100);
+    CHECK(best.finish_diff(112000) == 3000);
+    CHECK(!best.finish(112000));
+    CHECK(best.total_ms == 109000 && best.sections[0] == 34500 && best.sections[1] == 71200);
+
+    // Out-of-range section (>= 16) is ignored, and clear_all resets the visit's best.
+    best.record_section(race::BestRunRecord::kMaxSections, 10000);
+    CHECK(!best.section_diff(race::BestRunRecord::kMaxSections, 10000).has_value());
+    best.load(95000, {30000, 62000});
+    CHECK(best.total_ms == 95000 && best.section_diff(1, 61500) == -500);
+    best.clear_all();
+    CHECK(best.total_ms == -1 && best.sections.empty() && !best.finish_diff(95000).has_value());
+}
+
+TEST(race_session_best_lap_splits) {
+    // Free Qualify and Practice (DynamicsConductorFreePractice 0x3F5028 / 0x3F5150, 0x3C0C60 / 0x3C0CC8):
+    // no gap before any car completes a lap; once a lap finishes, its lap time and section times become the
+    // session's reference, and only a faster completed lap replaces both.
+    race::SessionBestLap best;
+    CHECK(!best.section_gap(0, 20000) && !best.lap_gap(60000));
+    // Car 1 (an opponent rolling out ahead of the player's pit start) records section times and finishes lap 1.
+    best.section_crossed(1, 0, 20000);
+    best.section_crossed(1, 1, 42000);
+    CHECK(!best.section_gap(0, 21000)); // still no completed lap yet
+    CHECK(best.lap_finished(1, 65000));
+    // Car 0 (the player on its first timed lap) sees signed gaps to car 1's best lap, never a wall-clock offset.
+    CHECK(best.section_gap(0, 20500) == 500);
+    CHECK(best.section_gap(1, 41200) == -800);
+    best.section_crossed(0, 0, 20500);
+    best.section_crossed(0, 1, 41200);
+    // Player beats the session best: lap gap is computed against the previous best before lap_finished updates it.
+    CHECK(best.lap_gap(64000) == -1000);
+    CHECK(best.lap_finished(0, 64000));
+    // Now the player's lap (20500 / 41200 / 64000) is the reference; a slower lap by car 1 does not replace it.
+    best.section_crossed(1, 0, 19500);
+    best.section_crossed(1, 1, 43000);
+    CHECK(!best.lap_finished(1, 66000));
+    CHECK(best.section_gap(0, 20500) == 0 && best.section_gap(1, 41200) == 0 && best.lap_gap(64000) == 0);
+    best.reset();
+    CHECK(!best.section_gap(0, 20500) && !best.lap_gap(64000));
 }

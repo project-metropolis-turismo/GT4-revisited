@@ -7,6 +7,7 @@
 #include "gt4r/save/codec.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 
 namespace gt4r::save {
@@ -86,7 +87,7 @@ constexpr size_t kDisplayWord = 0x1140;
 const std::pair<const char*, size_t> kPictureSettings[] = {{"race_color_correction", 0x1184}, {"replay_color_correction", 0x1194}};
 // The screen's figures (monitor_size's tables, 0x436D60): Option +0x24, 0x2C bytes.
 constexpr size_t kMonitorParams = 0x24, kMonitorSize = 0x2C;
-const char* const kZones[] = {"UNDEF", "JP", "US", "UK", "EU", "KR"};
+const char* const kZones[] = {"UNDEF", "JP", "US", "UK", "EU", "KR", "CN"}; // (CN: the Simplified Chinese program, 0x625A08 in SCCS-60002)
 // The options kept as names, by their numbers: the language (0x6AE3F8) at Option +0x0C, and the
 // options MOption gives by name, each through its table of names (0x437758: the tables at
 // 0x6A5998 on; the accessors 0x436810 on read the field and look its number up).
@@ -277,10 +278,10 @@ Bytes write_game(const GameState& s, const Codes& codes) {
     put_text(b, kChampionship, 0x20, s.suspended_racecode);
     b[kChampionship + 0x20] = u8(s.suspended), b[kChampionship + 0x21] = u8(s.suspended_session);
     if (s.championship_rest.size() == 0x66) std::memcpy(b.data() + kChampionship + 0x22, s.championship_rest.data(), 0x66);
-    // A championship left in the middle (0x119BD8): its race count, then its six entrants
-    // (u64 the car's code, s32 the paint, s32 the points).
+    // A championship left in the middle (0x119BD8): its last race's number from 0 (the series' +0x174, which 0x3EF0E8 makes
+    // the label's race count - 1), then its six entrants (u64 the car's code, s32 the paint, s32 the points).
     if (s.suspended && s.series.label == s.suspended_racecode) {
-        b[kChampionship + 0x22] = u8(s.series.race_count);
+        b[kChampionship + 0x22] = u8(std::max(0, s.series.race_count - 1));
         for (size_t k = 0; k < 6; ++k) {
             const GameState::Series::Entrant e = k < s.series.entrants.size() ? s.series.entrants[k] : GameState::Series::Entrant{};
             const size_t o = kChampionship + 0x28 + 0x10 * k;
@@ -337,7 +338,7 @@ Bytes write_game(const GameState& s, const Codes& codes) {
     {
         const std::string zone = s.option_text("game_zone");
         u32 z = 0;
-        for (u32 i = 0; i < 6; ++i)
+        for (u32 i = 0; i < std::size(kZones); ++i)
             if (zone == kZones[i]) z = i;
         put32(b, kGameZone, z);
     }
@@ -376,7 +377,7 @@ void fill_header(Bytes& b) {
 
 Layout layout_of_product(const std::string& product) {
     const std::string p = product.size() > 2 && product[0] == 'B' ? product.substr(2) : product;
-    return p == "SCPS-17001" ? Layout::Japan : Layout::Us;
+    return p == "SCPS-17001" || p == "SCAJ-30007" ? Layout::Japan : Layout::Us;
 }
 
 size_t payload_size(Layout l) { return l == Layout::Japan ? kJapanPayloadSize : kPayloadSize; }
@@ -472,6 +473,7 @@ bool read_game(ByteSpan p, GameState& s, const Codes& codes, std::vector<int>* r
     if (s.riding_car >= 0 && size_t(s.riding_car) < s.garage.size() && s.garage[size_t(s.riding_car)].missing())
         s.riding_missing = s.riding_car, s.riding_car = -1;
     for (size_t i = 0; i < s.race_units.size(); ++i) s.race_units[i] = get32(p, kRaceUnits + 4 * i);
+    s.mod_race_units.clear(); // (a save of its own: save/memory_card.h)
     s.course_record.assign(p.begin() + kCourseRecord, p.begin() + kCourseRecord + menu::kCourseUnit * menu::kCourseUnits);
     s.machine_record.assign(p.begin() + kMachineRecord, p.begin() + kMachineRecord + menu::kCourseUnit * menu::kMachineUnits);
     s.license_record.assign(p.begin() + kLicenseRecord, p.begin() + kLicenseRecord + menu::kLicenseUnit * menu::kLicenseUnits);
@@ -492,8 +494,14 @@ bool read_game(ByteSpan p, GameState& s, const Codes& codes, std::vector<int>* r
     s.suspended_racecode = get_text(p, kChampionship, 0x20), s.suspended = p[kChampionship + 0x20], s.suspended_session = p[kChampionship + 0x21];
     s.championship_rest.assign(p.begin() + kChampionship + 0x22, p.begin() + kChampionship + 0x88);
     s.series = {};
+    // A championship kept without a race code has nothing to take up: it is read as closed.
+    if (s.suspended && s.suspended_racecode.empty()) s.suspended = false, s.suspended_session = 0;
     if (s.suspended) {
-        s.series.label = s.suspended_racecode, s.series.races_run = s.suspended_session, s.series.race_count = p[kChampionship + 0x22];
+        // (The race count from the label, as 0x3EF0E8 makes it: its third and fourth digits from the end. The byte the record
+        // keeps is the last race's number from 0; a save holding the count there reads the same.)
+        const std::string& l = s.suspended_racecode;
+        const int count = l.size() >= 6 && std::isdigit(u8(l[l.size() - 4])) && std::isdigit(u8(l[l.size() - 3])) ? (l[l.size() - 4] - '0') * 10 + (l[l.size() - 3] - '0') : 0;
+        s.series.label = s.suspended_racecode, s.series.races_run = s.suspended_session, s.series.race_count = count > 0 ? count : p[kChampionship + 0x22] + 1;
         for (size_t k = 0; k < 6; ++k) {
             const size_t o = kChampionship + 0x28 + 0x10 * k;
             s.series.entrants.push_back({get64(p, o), s32(get32(p, o + 8)), s32(get32(p, o + 12))});
@@ -509,7 +517,7 @@ bool read_game(ByteSpan p, GameState& s, const Codes& codes, std::vector<int>* r
     for (const auto& [name, at] : kLanNames) s.options[name] = get_text(p, kLan + at, 0x40);
     for (const auto& [name, at] : kLanNumbers) s.options[name] = s32(get32(p, kLan + at));
     for (const OptionField& f : kOptionNumbers) s.options[f.name] = s32(get32(p, option(f.at)));
-    if (const u32 z = get32(p, kGameZone); z > 0 && z < 6) s.options["game_zone"] = std::string(kZones[z]);
+    if (const u32 z = get32(p, kGameZone); z > 0 && z < std::size(kZones)) s.options["game_zone"] = std::string(kZones[z]);
     for (const auto& [name, bit] : kDisplayBits) s.options[name] = s32((get32(p, option(kDisplayWord)) & bit) != 0);
     s.monitor_params.assign(p.begin() + option(kMonitorParams), p.begin() + option(kMonitorParams) + kMonitorSize);
     if (std::all_of(s.monitor_params.begin(), s.monitor_params.end(), [](u8 c) { return c == 0; })) s.monitor_params.clear();

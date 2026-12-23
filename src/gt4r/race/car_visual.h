@@ -6,13 +6,21 @@
 // docs/formats/model.md "Wheels as the game places them", "A car in a race".
 
 #include "gt4r/base/types.h"
+#include "gt4r/formats/model/car_model.h"
+#include "formats/model/car_model.h"
 #include "gt4r/race/car_light.h"
 #include "gt4r/race/car_spec.h"
 #include "gt4r/race/drive_camera.h"
+#include "gt4r/race/exhaust_flames.h"
 #include "gt4r/race/driver_figure.h"
 #include "gt4r/race/mod_car_body.h"
+#include "gt4r/race/picture_scale.h"
+#include "gt4r/race/reflection_streaks.h"
 #include "gt4r/race/simulation.h"
+#include "race/hood_camera.h"
 #include "race/lamp_glows.h"
+#include "race/occluder.h"
+#include "race/wheel_fx.h"
 #include "gt4r/formats/model/model_script.h"
 #include "render/gpu_model.h"
 #include "render/view3d.h"
@@ -32,12 +40,84 @@ int lamp_power(float power, float factor);
 // A wheel's level of detail in Prologue (0x412918): by its size on screen, 0 .. 3.
 int prologue_wheel_detail(float proj_x, float bound_radius, float depth);
 
+// Whether a car's own body (`body`, in the body's frame) hides both faces of a rim (`disc`, in the wheel's frame; `rim_to_body`
+// takes that frame to the body's) from the eye (`eye`, in the body's frame): no sight line from the eye reaches the face's centre
+// or the points on two rings of it (a twelfth of a turn apart at 0.95 of the radius, a sixth at a half). A spinning showroom
+// rim hidden so is drawn once, without its spin blur's copies, which would not show (the chase and roof views' own car).
+// The body alone stands in the way: a point the tire covers counts as seen. No body or no disc: not hidden. `body` is made of
+// body_cover's meshes.
+bool rim_hidden(const gt3r::race::Occluder& body, const gt3r::race::RimDisc& disc, const render::Mat4& rim_to_body, const render::Vec3& eye);
+
+// What of a body's nearest level hides a thing behind it: its triangles without the blended ones (glass) and without the
+// see-through parts of the cut-out ones' pictures (those split along the cut, what is left of it counted as see-through). Some race cars' bodies run flat over their wheels, the opening
+// cut out by the picture (the Audi R8's rear, the Bentley Speed 8's four).
+std::vector<gt3r::scene::Mesh> body_cover(const gt3r::scene::Model& body);
+
+// A disc car's race body (its body set's model 0, in paint `paint`) and its first wheel's rim at one level of detail, as a race
+// builds them before the course weighs their reflections: meshes named "body" and "wheel". The disc's materials are measured
+// with it (test_glb_body_looks). Throws FormatError, also for a car file in Gran Turismo 3's layout (Prologue's).
+gt3r::scene::Model race_body_and_rim(ByteSpan car_file, u32 paint, int lod);
+
+// How a plain glTF body's surfaces (no "gt3r" draw state: materials known by their names) are lit and reflect: the states
+// Gran Turismo 4's race bodies most often have for each kind of surface (test_glb_body_looks, US disc, 807 cars). Paint has
+// a highlight (specular 1, exponent 8) and half a reflection, glass half a reflection, rims 76 / 255; the engine's defaults
+// are Gran Turismo 3's.
+gt3r::GlbRoleLooks own_body_looks();
+
+// Showroom wheels for a car file in Gran Turismo 3's layout (Prologue's): each wheel's nearest rim and tire from its showroom
+// file (`menu_file`, car/menu/<model>), and the race rim they stand in for, in meters about the hub's center (a right
+// wheel's outer face towards +x). Empty models when `menu_file` is no such file. Throws FormatError.
+struct Gt3NearWheels {
+    std::array<gt3r::scene::Model, 4> rim, tire, race_rim;
+};
+Gt3NearWheels gt3_near_wheels(ByteSpan car_file, ByteSpan menu_file, const gt3r::WheelSpec& spec, const std::string& name);
+// A rim or tire of gt3_near_wheels moved from about the hub's center in meters (a right wheel turned half round about y) to the
+// wheel's frame: units of the rim's radius, the outer face at x = 0 (the tire's `width` in meters).
+void gt3_hub_to_wheel(gt3r::scene::Model& m, bool right, float width, float rim_radius);
+// The bonnet camera's seats on a body (engine race/hood_camera.h), from its nearest level.
+gt3r::race::HoodCameraProfile hood_camera_profile(const gt3r::scene::Model& body, float wheelbase);
+
+// A wheel's brake parts and rotor glow in draw order: the car's program draws the opaque rotor
+// and caliper back, then the additive rotor glow (no depth write), then the caliper's blended
+// face (also no depth write) over the glow. Emitting the glow first and joining the brake parts
+// into one in-order run puts the opaque parts' depth first, then the glow, then the caliper.
+inline void add_brake_items(std::vector<render::DrawItem>& items, const render::GpuModel* brake, const render::GpuModel* glow,
+                            float glow_alpha, const render::Mat4& frame, int lod) {
+    const bool have_glow = glow_alpha > 0 && glow != nullptr;
+    if (have_glow) {
+        render::DrawItem it{glow, frame, lod};
+        add_before_multiply(it, glow_alpha);
+        it.in_order = true;
+        items.push_back(it);
+    }
+    if (brake) {
+        render::DrawItem it{brake, frame, lod};
+        it.in_order = true;
+        it.in_order_join = have_glow;
+        items.push_back(it);
+    }
+}
+
 class CarVisual {
 public:
     struct Options {
         u32 paint = 0;      // Pat0 paint
         int lamp_level = 0; // 0 lights off, 1 on (a night course)
         ByteSpan wing;      // a fitted wing's model set (wing/lod/<label>); empty: none
+        // A fitted wheel's model set (wheel/lod/<label>, wheel/menu/<label>: a WHEEL row's label), drawn in place of the
+        // car file's own wheel set (the same four models and texture sets). Empty: the car's own.
+        ByteSpan wheel;
+        // Showroom wheels in races ([video] showroom_wheels, ours): the nearest level's wheels and tires are the showroom
+        // model's (`showroom_car`, car/menu/<model>: its wheel set and tire sets), a fitted wheel's `showroom_wheel`
+        // (wheel/menu/<label>) in place of its wheel set; the farther level keeps the race's. A fitted wheel without a
+        // showroom file keeps the race's wheel set. Prologue's cars take the rim and tire of theirs (Gran Turismo 3's
+        // layout, gt3_near_wheels). A spinning showroom rim is blurred by turned copies of itself
+        // (render::DrawItem::spin_turn). Empty `showroom_car`: the race's wheels at every level.
+        ByteSpan showroom_car;
+        ByteSpan showroom_wheel;
+        // The showroom rim keeps its own picture's colors (Developer tools' Car wheel texture choice, settings/wheel_choice.h); else it takes the race wheel's
+        // (race/rim_texture_transfer.h).
+        bool showroom_rim_own_colors = false;
         // The driver: a character file's set for a car without its own (driver_figure.h
         // character_driver_file). Empty: the car's own set alone / no figure.
         ByteSpan driver_set;
@@ -47,11 +127,18 @@ public:
         // C0 >= 0: the draw's factors written on those passes instead (a race: the course's Env0 +0x34 and
         // +0x34 x +0x30, 0x397CE0), for a draw whose own factors stay C0 = 1, C1 = 0.
         float reflection_c0 = -1, reflection_c1 = 0;
+        // The reflection passes weighted by the frame alpha, as the GS's ALPHA 0x58 reads it (gtm1::Options::frame_alpha_reflection):
+        // per pixel, where the GPU context has a stencil (render::GpuContext::stencil()), which the renderer needs for it.
+        bool frame_alpha = false;
         bool driver = false; // draw the driver
         // A Gran Turismo 3 car file's brake parts (Prologue's cars): the disc's race/brake.bin. Empty: none drawn.
         ByteSpan brake_parts;
         // A mod car's body (mod_car_body.h): the model's stretched, or one of its own in its place. Null: the file's.
         std::shared_ptr<const ModCarBody> mod_body;
+        // Generate automatic LOD 1/2 for single-LOD high-poly glTF mod bodies ([video] generate_mod_lods).
+        bool generate_mod_lods = false;
+        // Work out the bonnet camera's seats from the body (hood_profile): a race's cars, which a custom camera may ride.
+        bool hood_profile = false;
     };
     // `car_file`: car/lod/<model>; `pat`: the paint file next to it when the car file has none
     // inside. Throws FormatError.
@@ -72,26 +159,50 @@ public:
     // The shadow's look on this course (the environment block's values).
     struct Shadow {
         bool on = false;
+        // Also make a depth-only copy of the thrown shape (shadow_depth_model): the menus' car stage draws each throw of
+        // it once where it covers, as the original's mask does.
+        bool depth_pass = false;
         float rgb[3] = {0, 0, 0};
         float alpha = 0.5f;
         float light_factor = 1;      // on the alpha of the shadow the light throws
         float headlamps = 0;         // the strength of the headlamps' light on the road (0: none)
         render::Vec3 shear{0, 0, 0}; // course-space shift per metre of height: where the light throws it
+        // How much lower the thrown shape lies per meter of the body's height (0: flat). With a depth-only pass first, the
+        // body's highest surface over each point of the floor is then the one drawn there.
+        float height_drop = 0;
+        // How far above the plane through the ground under the wheels the shadows lie (metres): the race's 2 cm (0x451D18,
+        // the race's sponsor's virtual 16 0x3D7448); a menu's car face and the car-selection stage lay theirs at the
+        // wheels' contact points (0: the showroom's sponsor's virtual 16 0x459D60, the stage's floor plane 0x6956D8).
+        float lift = 0.02f;
     };
     void set_shadow(const Shadow& s);
     // Where the light throws the shadow (Shadow::shear), without making the shadows anew (a light
     // that moves: the menus' car stage).
     void set_shadow_shear(const render::Vec3& shear) { shadow_look_.shear = shear; }
+    // The thrown shape writing depth only (Shadow::depth_pass; null without it): drawn with the cast shadow's transform.
+    const render::GpuModel* shadow_depth_model() const { return shadow_depth_.get(); }
+    // The road the car drives on (null: none, as on the menus' stage). With it the shadows, the exhaust flames' glow and a
+    // wet road's reflection lie on the road under the wheels, a car in the air too; without it on the plane through the
+    // tires' lowest points. It must outlive the drawing.
+    void set_road(const course::Runway* road) { road_ = road; }
 
     // The view the level of detail is chosen for: its forward axis (unit, course space) and K, the
     // program's size factor of the view (0x456918: one unit's height on screen at depth 1 x 10 / 7).
     struct LodView {
         render::Vec3 forward{0, 0, -1};
         float k = 0;
+        float across = 1;     // the body's size is measured with k x this (Prologue's program measures across the picture: 0.75)
+        float limit = 220;    // the size above which the body is at level 0 (the course's Env0 +0x54, half of it for the followed car)
+        int forced = -1;      // the level the program gives every car in this view (2: the mirror, a wet road's reflection), or -1
+        bool nearest = false; // ours: level 0 at any size
     };
     // The body's level of detail for a state seen from `eye`: the program's rule with a view, else by
     // the distance alone (30 m); a level that does not draw the body shows the nearest that does (the 1886 Benz's).
     int level(const CarState& s, const render::Vec3& eye, const LodView* view = nullptr) const;
+    // The program's value for that choice: the size on screen of the level switch's sphere (a file without one: 3 m).
+    float screen_size(const CarState& s, const render::Vec3& eye, const LodView& view) const;
+    // The triangles add_items draws at a level, the driver's left out; a turning showroom wheel `copies` times.
+    size_t triangles(const CarState& s, int lod, int copies, float step = 1.0f / 60) const;
     // Appends the car's items for a state as seen from `eye`. `step`: the simulation's step in
     // seconds (the wheels show their turning picture by how far they turn in one).
     // `wheels` false: its wheels are off (the pit crew has them).
@@ -106,10 +217,19 @@ public:
         std::array<std::unique_ptr<render::GpuModel>, 2> band; // those shapes (per brake lamp state), made at the first change
     };
     // The game's values the script reads (CarModel +0x40, +0x48, +0x74, +0x78): the brake, the engine's speed (RaceCarModel
-    // vf22 0x451AB0: int(F +0x738); 0 in a showroom), the driver's two pedals (vf31; 0 when the cockpit gives none).
+    // vf22 0x451AB0: int(F +0x738); 0 in a showroom), the driver's two pedals (vf31; 0 when the cockpit gives none). And the
+    // flaps by wheel slot the callbacks 1-4 weigh their shapes by (CarModel +0x4C + 4 slot, RaceCarModel::vf3: CarState::flaps),
+    // and the speed part's values by slot the callbacks 6 and 42-45 do (CarModel +0x64 + 4 slot: CarState::speed_parts).
     struct MotionInput {
         float brake = 0, engine_rpm = 0, pedal_left = 0, pedal_right = 0;
         bool brake_lamps = false;
+        std::array<float, 4> flaps{};
+        std::array<float, 4> speed_parts{};
+        // The driver's (RaceCarModel::vf31 0x391068, a car with a driver; race::posture::model_block): the steering wheel's
+        // angle callback 8 turns by (CarModel +0x60, radians) and the lever's matrix callback 9 multiplies by (+0x578, row
+        // vectors; the identity until the driver moves it).
+        float steering_wheel = 0;
+        std::array<float, 16> lever{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     };
     // Null for a body without moving parts.
     std::unique_ptr<Motion> make_motion() const;
@@ -120,19 +240,39 @@ public:
     // `motion`: this car's moving parts (null: at rest, as a still draw).
     void add_items(std::vector<render::DrawItem>& items, const CarState& s, const render::Vec3& eye, float step = 1.0f / 60,
                    const LodView* view = nullptr, bool wheels = true, const Motion* motion = nullptr) const;
-    // A wheel away from the car: in a hub's frame, made as a left one (its outer face at -x).
+    // A wheel away from the car (the pit crew's): in a hub's frame, made as a left one (its outer face at -x); the showroom
+    // wheel where the car has one (Options::showroom_car), else the race wheel's nearest level.
     void add_loose_wheel(std::vector<render::DrawItem>& items, int wheel, const render::Mat4& hub) const;
     // The shadow under the car: after the course, before any car.
     // The car mirrored in the road under it (a wet road's reflection, the course's flag): the plane
-    // through the tires' contacts. False when the car is not on a road it can mirror in.
-    bool add_mirror_items(std::vector<render::DrawItem>& items, const CarState& s, const render::Vec3& eye, const Motion* motion = nullptr) const;
+    // through the ground under the four wheels, at level 2 as the program draws it, or with `nearest` at the nearest level.
+    // False when the car is not over a road it can mirror in.
+    bool add_mirror_items(std::vector<render::DrawItem>& items, const CarState& s, const render::Vec3& eye, const Motion* motion = nullptr,
+                          bool nearest = false) const;
     // That mirror (course space to course space).
     bool road_mirror(const CarState& s, render::Mat4& out) const;
-    // `light`: the light it stands in (null: the course's, in full).
-    void add_shadow_items(std::vector<render::DrawItem>& items, const CarState& s, const CarLight* light = nullptr) const;
+    // The view a race draws the shadows for: its eye and its projection's near plane (metres). The race's shadows are drawn
+    // with the projection's near and far planes kShadowDepthBias further out, which puts them in front of the ground under
+    // them by a part of their distance from the eye; drawn here at the same place on the picture, nearer the eye by
+    // near / (near + kShadowDepthBias).
+    struct ShadowView {
+        render::Vec3 eye;
+        float near = 0;
+    };
+    static constexpr float kShadowDepthBias = 0.008f;
+    // `light`: the light it stands in (null: the course's, in full). `view`: a race's view (null: no depth bias).
+    void add_shadow_items(std::vector<render::DrawItem>& items, const CarState& s, const CarLight* light = nullptr,
+                          const ShadowView* view = nullptr) const;
 
     // The model's frame in course space for a state: the body as drawn.
     render::Mat4 body_matrix(const CarState& s) const;
+    // The body's axes on the road under it (the plane through the ground under the four wheels: set_road), lifted `lift`
+    // (the shadows': Shadow::lift): where the shadows and the exhaust flames' glow are drawn. False when the car is not over a road.
+    bool ground_matrix(const CarState& s, render::Mat4& out, float lift = 0.02f) const;
+    // The car's exhaust ends (info +0x38), in the model's frame.
+    const std::vector<ExhaustEnd>& exhaust_ends() const { return exhausts_; }
+    // The places under the car that spark on the road (race_particles.h), in the model's frame.
+    const std::vector<render::Vec3>& spark_points() const { return spark_points_; }
     // The still figures' skeletons (the driver's, a co-driver's: in the figure's frame), and one set in place of a seat's
     // posture (a film's figure when it is developed).
     const posture::Skeleton* still_skeleton(size_t seat) const { return seat < still_.size() ? &still_[seat]->skeleton() : nullptr; }
@@ -142,6 +282,10 @@ public:
     // tail lamps, the brake lamps), in the model's frame. `head`, `brake`, `tail`: the course's
     // strengths for each list.
     const gt3r::race::CarLampSet& lamps() const { return lamps_; }
+    // The lamps the road reflection's streaks are drawn for (RaceCarModel::vf37 0x391470; none at lamp level 0): the lit
+    // list at full strength (a flashing lamp at its pattern's), the brake lamps while `brake_ramp` (the brake's four-frame
+    // ramp) is above 0 (a fading lamp at that strength, the others at 1 while `braking`), the tail lamps at 0.3. Into `out`.
+    void streak_lamps(float brake_ramp, bool braking, std::vector<StreakLamp>& out) const;
     void set_lamp_strengths(float head, float brake, float tail);
     // The course's factor on the lamps' directional power (Env0 +0x17A0).
     void set_lamp_type_factor(float factor);
@@ -160,9 +304,15 @@ public:
     void restart_animation();
     // The lamp level it was built with (0 off, 1 on: the course's night, or a car the race lights; RaceBase::vf38).
     int lamp_level() const { return lamp_level_; }
+    // The body's opaque triangles at its nearest level, in the model's frame (body_matrix): what hides the lamps' glows
+    // behind this car.
+    const gt3r::race::Occluder& occluder() const { return occluder_; }
     const CarSpec& spec() const { return spec_; }
     bool gt3_file() const { return gt3_file_; } // a Gran Turismo 3 car file (Prologue's)
     int lods() const { return lods_; }
+    // The bonnet camera's seats on the body (engine race/hood_camera.h), in the model's frame; not valid unless
+    // Options::hood_profile asked for them.
+    const gt3r::race::HoodCameraProfile& hood_profile() const { return hood_; }
     // The body's box in the model's frame.
     const render::Vec3& bounds_min() const { return min_; }
     const render::Vec3& bounds_max() const { return max_; }
@@ -177,27 +327,51 @@ private:
     std::array<std::unique_ptr<render::GpuModel>, 2> body_;        // [brake lamps lit]
     std::array<std::unique_ptr<render::GpuModel>, 4> brakes_;      // the brake parts per wheel
     std::array<std::unique_ptr<render::GpuModel>, 4> glows_;       // their glow: the added shapes, drawn at the heat's strength
+    // Prologue's cars with showroom wheels: the parts moved in behind a rim deeper than the race's (none: brakes_, glows_).
+    std::array<std::unique_ptr<render::GpuModel>, 4> showroom_brakes_, showroom_glows_;
+    // The suspension links (open-wheel cars) and their parts: the shapes the body's program draws in each link's frame.
+    std::vector<car::SuspensionLink> links_;
+    std::vector<std::unique_ptr<render::GpuModel>> link_parts_;
     float glow_gain_ = 0;
     std::array<std::array<std::unique_ptr<render::GpuModel>, 2>, 4> wheels_; // [wheel][turning]: tire and wheel
+    // Showroom wheels (Options::showroom_car): the nearest level's tire and wheel per wheel, and the masks of their spin
+    // blur's filter (render::DrawItem::spin_mask_shape) for the face on the -x side [0] and the +x side [1].
+    std::array<std::unique_ptr<render::GpuModel>, 4> showroom_wheels_;
+    std::array<std::array<std::unique_ptr<render::GpuModel>, 2>, 4> spin_masks_;
+    // Their rims' discs (in the wheel's frame): where rim_hidden looks for a sight line.
+    std::array<gt3r::race::RimDisc, 4> rim_discs_;
+    gt3r::race::Occluder rim_cover_; // body_cover: what may hide them (when distinct from occluder_)
+    bool has_rim_cover_ = false;
+    void build_rim_cover(const gt3r::scene::Model& body, int occluder_lod = 0); // (occluder_'s level of `body`)
     // The body's shape thrown flat along the light (model 1) and the shadow under the car (model 2):
     // as read, to recolor, and as drawn.
     // ... and the headlamps' light on the road (model 3), drawn when the course asks for it.
     std::array<gt3r::scene::Model, 3> shadow_src_;
     std::array<std::unique_ptr<render::GpuModel>, 3> shadow_;
+    std::unique_ptr<render::GpuModel> shadow_depth_;
     gt3r::race::CarLampSet lamps_;
     // The lamps' own colors and powers as the file has them, per list (head, tail, brake).
     std::vector<std::array<float, 3>> lamp_colors_[3];
     std::vector<float> lamp_powers_[3];
     render::GpuContext* ctx_ = nullptr;
+    gt3r::race::Occluder occluder_;
+    gt3r::race::HoodCameraProfile hood_;
+    const course::Runway* road_ = nullptr;
     // How a Gran Turismo 4 car's reflection passes are weighted (Options' fields).
     bool reflection_by_draw_ = false;
     float reflection_c0_ = -1, reflection_c1_ = 0;
     Shadow shadow_look_;
     std::vector<CameraMount> mounts_;
+    std::vector<ExhaustEnd> exhausts_;
+    std::vector<render::Vec3> spark_points_;
     render::Vec3 min_, max_;
     render::Vec3 lod_centre_{0, 0, 0}; // the body program's level switch (0x07): its centre and size
     float lod_size_ = 0;
     std::array<bool, 4> body_shown_{true, true, true, true}; // per level: the body draws shapes there
+    bool own_body_ = false; // a mod's body of its own (a glTF), not the model's
+    // Per wheel: whether the body's program draws it (calls 11 + wheel), and the program's matrix there (body frame).
+    std::array<bool, 4> wheel_drawn_{true, true, true, true};
+    std::array<render::Mat4, 4> wheel_program_{};
     bool far_wheel_face_ = true; // the body's far level draws its wheels as its own shapes (callback 46)
     // The driver's models, and the figures (a co-driver's too) of a car whose driver sits still.
     std::unique_ptr<DriverModels> driver_models_;
@@ -210,6 +384,7 @@ private:
     float wing_scale_ = 1;
     int wing_lods_ = 1;
     int lod_levels_ = 0;
+    int part_levels_ = 1; // the brake parts' and the links' levels
     int lods_ = 1;
     bool gt3_file_ = false; // a Gran Turismo 3 car file (Prologue's): its models' y = 0 is the road
     // The body's moving parts: its script, the shapes under a turn by a register (each a model of its own, drawn turned
@@ -235,7 +410,7 @@ private:
         std::vector<render::Mat4> still_turns; // the parts at rest (the still registers')
     };
     void split_band(gt3r::scene::Model& m, const std::vector<gt3r::scene::Model>& ends, Moving::Band& band);
-    std::vector<render::Mat4> part_matrices(const mdls::ScriptState& st) const;
+    std::vector<render::Mat4> part_matrices(const mdls::ScriptState& st, const MotionInput& in) const;
     std::unique_ptr<Moving> moving_;
     int lamp_level_ = 0;
     std::vector<std::pair<int, float>> lamp_flash_; // per lit-list lamp: its flashing pattern (0 none) and phase
@@ -244,5 +419,9 @@ private:
     // nearest levels of detail, seen from outside its outer face; their glow on those levels.
     bool gt3_brakes_shown(const CarState& s, int w, const render::Vec3& eye, const LodView* view, bool& parts) const;
 };
+
+// The ground under each wheel (course space): the road under the tire's lowest point (the highest surface at or below the
+// wheel's center), or that point where no road lies under it or `road` is null. `tire_radius`: front, rear.
+void wheel_ground(const CarState& s, const float (&tire_radius)[2], const course::Runway* road, render::Vec3 (&out)[4]);
 
 } // namespace gt4r::race

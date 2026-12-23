@@ -27,20 +27,23 @@ struct HudState {
     std::array<int, 3> signs{}; // the stability aid's, the brake's and the oil's signs: 0 out, 1 half lit, 2 lit, 3 blinking
     float gear_flash = 0;             // 1 as a new gear is taken with the clutch locked, falling to 0 in 0.15 s
     bool stepless = false;            // a stepless gearbox: forward "C"
-    bool driver_view = false;         // the in-car views' panel (and the bumper's), else the small one
+    bool driver_view = false;         // the car's own views' panel (in-car, roof, bumper), else the small one
     int place = 1;                    // 1 the leader
     int lap = 1, laps = 0;            // the lap being driven; the race's laps (0: no count)
     bool no_lap = false;              // no lap count at all
     s64 lap_ms = -1, best_ms = -1, last_ms = -1;
     struct Dot {
         float x = 0, z = 0;
+        u32 paint = 0; // ours: the car's paint's first colour (R the low byte; a mod list's own map)
     };
     std::vector<Dot> cars;            // every car's place on the course; the first is the player's
     std::vector<int> letters;         // a network race: each car's letter (0 "A" .. 5 "F", its entry), in place of the dots
     double time = 0;                  // seconds since the race began, for the pulsing marker
+    double run_time = 0;              // seconds of the physics' steps (the countdown's too): the hybrid panel's animations
     std::string message;              // the big middle message ("3", "START", "FINISH"); UTF-8
     float message_opacity = 0;
     std::string event;                // the line under the times ("L1/3   1'23.456")
+    bool event_notice = false;        // the line is a notice of the race's (shown in a replay with its display off too)
     float event_opacity = 0;
     std::string event_gap;            // a section time's gap to the car ahead at the split ("+0'05.800"), under the line
     float event_gap_opacity = 0;
@@ -59,20 +62,35 @@ struct HudState {
     float logo_opacity = 0;           // a replay's opening: the course's logo at the bottom right
     std::string caption_title, caption_artist; // a replay: the music's caption at the bottom left
     float caption_opacity = 0;
-    bool replay = false;              // a replay: its sign in place of the position, laps and times
+    bool replay = false;              // a replay (its opening card, caption, logo and mode's plate)
     bool replay_display = false;      // the replay's display on (else only the logo)
     std::string mode_text;            // a replay: its playback mode's plate
     float mode_opacity = 0;
     float replay_cover = 0, replay_shown = 1, mini_logo = 1; // a replay's opening: the black over the picture, the display after the card, the small logo after the caption
+    bool no_logo = false; // ours: the game's logo left out (a mod event's replay)
     bool replay_paused = false;       // a replay held still: "Press SELECT to resume" on a strip
     float opacity = 1;                // of the whole display
     // The panels' smaller parts.
     float lateral_g = 0;              // the G meter's value in g: the sideways push felt (+ right: the point to the right)
     float throttle = 0, brake = 0;    // the pedals, 0..1
     int suggested_gear = -1;          // the gear the car's driver would take for the corner ahead (-1 none)
-    float trip_m = 0;                 // metres the car ran this race (the trip meter)
+    bool suggested_blink = false;     // the driver is braking for it (D +0x41): the suggested gear blinks
+    bool shift_lamp = false;          // the engine past the gearbox's up-shift revolutions: the shift lamp blinks
+    float trip_m = 0;                 // meters the car ran this race: the odometer's figure without one
+    std::optional<u32> odometer_m;    // the car's odometer (meters, its condition block's)
     float fuel = 1, tire_wear = 1;    // 0..1 left
     std::optional<float> nitrous;    // fraction left when the car has a kit
+    // The boost gauge of the driver's panel: the car has a turbocharger (P +0x230, the boost's cap, not 0), and its intake
+    // pressure (F +0x508: 1 at full throttle without boost, 1 + the boost under it).
+    bool turbo = false;
+    float boost = 0;
+    // A hybrid's panel (RacePriusPanel, panel layout 4) in place of the meters: a car with the hybrid one-speed box (gearbox kind 3)
+    // outside replays. Its box's flags (sim::rules::HybridState) and store 0 .. 1, the mileage (km per liter), the fuel burnt
+    // (liters), the stability lamp (0 off, 1 at half, 3 blinking) and the handbrake past 0.25.
+    bool hybrid = false;
+    u8 hybrid_flags = 0, hybrid_lamp = 0;
+    float hybrid_store = 0, hybrid_mileage = 0, hybrid_fuel = 0;
+    bool hybrid_brake = false;
     // The tire diagram, drawn only in a race that wears its tires (RaceTireWearDisplay's flag):
     // each wheel's color by its wear level (front left, front right, rear left, rear right), and
     // B-spec's pit command waiting ("P" lit, the box saying "Pit Stop").
@@ -91,16 +109,19 @@ struct HudState {
     bool help = true;                 // the help strip along the bottom
     std::string strip_name;           // Select Car: the followed car's name on the strip, over the help line
     float strip_name_opacity = 0;
+    std::string car_name;             // a replay: the followed car's name on the text line, after the car changed
+    float car_name_opacity = 0;
     // A license test (the race's kind 3): no place, the three target times with their trophies in place
     // of the last lap (ms; <= 0 none).
     bool license = false;
     s64 targets[3] = {-1, -1, -1};
+    float targets_opacity = 1; // the target times' own fader: they show through a standing start's opening and the display's fade out
     int cones = 0, cones_total = 0; // a test that counts cones: those knocked down, of how many (0: it counts none)
     // A two-player half (0 the whole picture's display): 1 one above the other, 2 side by side; which of the two.
     int split = 0, half = 0;
     bool event_gap_lead = false; // the gap is a lead (blue), not behind (red)
     // The display's parts the options leave on (race_display_*).
-    bool show_map = true, show_time = true, show_lap = true, show_position = true, show_meter = true;
+    bool show_map = true, show_time = true, show_lap = true, show_position = true, show_meter = true, show_car_name = true;
     // Ours, touch screens: the on-screen controls showing (UI units of the game's picture); the meters at the bottom right move
     // left just clear of them (App::touch_control_bounds).
     std::vector<SDL_FRect> touch_controls;
@@ -124,6 +145,9 @@ public:
     bool mph() const;
     // The speed in mph (else km/h): the options' unit (unit_velocity); the disc's region by default.
     void set_mph(bool on);
+    // Ours: the display's blues (its pictures, words and shapes bluer than red: blue, light blue, cyan) drawn in this grey times
+    // their brightness (0 as they are; a mod list's "GT4 grey" display). Before the display's first draw.
+    void set_grey(float level);
     // The menus' language (the options' `language`: Europe's player's choice): its pictures' pack
     // (race_display/gt4/<language>/display.gpb) and words (rtext/race<language>.rt2) where the disc has them.
     void set_language(App& app, const std::string& language);
@@ -174,6 +198,8 @@ public:
     // The pointer's hovers and taps (UI units) on a movie's buttons drawn on the canvas (StrobePlayer::point):
     // a hover or a tap on a button focuses it, a tap on the focused one chooses it. True when one was tapped.
     static bool point_movie(const App& app, race::StrobePlayer& player);
+    // Whether one of a movie's buttons drawn on the canvas is under (x, y), UI units.
+    static bool movie_button_at(const race::StrobePlayer& player, float x, float y);
     // The event line's place on the canvas in the display `s` draws (false: none).
     bool event_line_at(const HudState& s, float& x, float& y) const;
 

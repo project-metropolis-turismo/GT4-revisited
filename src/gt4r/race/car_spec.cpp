@@ -50,10 +50,11 @@ CarSpec read_car_spec(db::SpecDb& db, const std::string& car) {
         } else {
             ok = false;
         }
-        if (modify.size() >= 0x15 && rd16(modify, 0x02 + 2 * size_t(axle))) {
+        if (modify.size() >= 0x15) {
+            // (A tread of 0: one wheel in the middle, the three-wheelers' front.)
             const float tread = float(rd16(modify, 0x02 + 2 * size_t(axle))) * 0.001f;
             const float offset = float(std::int8_t(modify[0x13 + size_t(axle)])) * 0.001f;
-            s.half_track[axle] = (tread - 2 * offset) * 0.5f;
+            s.half_track[axle] = std::max(0.0f, (tread - 2 * offset) * 0.5f);
         } else if (chassis.size() >= 0x16 && rd16(chassis, 0x12 + 2 * size_t(axle))) {
             // The width across the tires' outer faces, less a tire's width.
             s.half_track[axle] = (float(rd16(chassis, 0x12 + 2 * size_t(axle))) * 0.001f - s.tire_width[axle]) * 0.5f;
@@ -133,6 +134,21 @@ std::array<u32, 4> paint_chip(db::SpecDb& db, const std::string& car, u32 paint)
         if (!(out[0] & 0x1000000u)) out[0] = u32(r[0x24]) | u32(r[0x25]) << 8 | u32(r[0x26]) << 16 | 0x1000000u; // (Prologue's: one color)
     }
     return out;
+}
+
+int open_top_kind(db::SpecDb& db, const std::string& car) {
+    const db::Labels* cars = db.labels("GENERIC_CAR");
+    const db::Table* rows = db.table("GENERIC_CAR");
+    if (!cars || !rows) return 0;
+    const std::optional<u32> id = cars->id(car);
+    if (!id) return 0;
+    const ByteSpan r = rows->row(*id);
+    return r.size() > 0x14 ? r[0x14] : 0;
+}
+
+bool open_body(int kind, size_t cars, bool dirt_course, bool split_screen) {
+    if (kind >= 2) return true;
+    return kind == 1 && cars < 3 && !dirt_course && !split_screen;
 }
 
 RailCar rail_car(const CarSpec& spec) {

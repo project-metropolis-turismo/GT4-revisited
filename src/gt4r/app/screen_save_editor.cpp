@@ -7,6 +7,7 @@
 // GT4R_SAVE_EDITOR="open=<path>", for scripted runs: that save opened at once (a card image, a save's folder).
 
 #include "gt4r/app/app.h"
+#include "gt4r/app/car_icon.h"
 #include "gt4r/app/editor_popups.h"
 #include "gt4r/app/page.h"
 #include "gt4r/menu/save_editor.h"
@@ -94,48 +95,6 @@ struct Page {
     std::string car{}; // the page's car, shown when the row has none
 };
 
-// The cars' pictures of the disc (piece/car_pict/<label>.img), the last one drawn kept.
-class CarPictures {
-public:
-    ~CarPictures() {
-        if (texture_) SDL_DestroyTexture(texture_);
-    }
-    // Drawn `w` wide at (x, y); the height drawn (0: the disc has none).
-    float draw(App& app, const std::string& label, float x, float y, float w) {
-        if (label != label_) load(app, label);
-        if (!texture_) return 0;
-        const float h = w * 3 / 4; // (a 4:3 picture whatever its texels, as the menus show it)
-        const SDL_FRect at{x, y, w, h};
-        SDL_RenderTexture(app.renderer(), texture_, nullptr, &at);
-        return h;
-    }
-
-private:
-    std::string label_;
-    SDL_Texture* texture_ = nullptr;
-    void load(App& app, const std::string& label) {
-        label_ = label;
-        if (texture_) SDL_DestroyTexture(texture_);
-        texture_ = nullptr;
-        if (label.empty()) return;
-        try {
-            const std::optional<Bytes> data = app.vfs()->read("piece/car_pict/" + label + ".img");
-            if (!data || !gt3r::Tex1::is_tex1(*data)) return;
-            const gt3r::Tex1 set = gt3r::Tex1::parse(*data);
-            if (set.textures.empty()) return;
-            gt3r::GsMemory gs;
-            set.upload(*data, gs);
-            const gt3r::Tex1::Image img = set.decode(gs, 0);
-            texture_ = SDL_CreateTexture(app.renderer(), SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img.width), int(img.height));
-            if (!texture_) return;
-            SDL_UpdateTexture(texture_, nullptr, img.rgba.data(), int(img.width) * 4);
-            SDL_SetTextureBlendMode(texture_, SDL_BLENDMODE_BLEND);
-        } catch (const std::exception&) {
-            // (no picture)
-        }
-    }
-};
-
 class SaveEditorScreen : public Screen {
 public:
     SaveEditorScreen(App& app, std::string card) : app_(app), prologue_(app.disc() && app.disc()->info().game == Game::Prologue) {
@@ -209,7 +168,7 @@ public:
         else render_pages(ui);
         if (picker_.active) {
             picker_.render(ui, hits_);
-            if (const std::string& label = picker_.items[size_t(picker_.sel)].picture; !label.empty()) pictures_.draw(app_, label, picker_.picture.x, picker_.picture.y, picker_.picture.w);
+            if (const std::string& label = picker_.items[size_t(picker_.sel)].picture; !label.empty()) pictures_.draw(app_, label, picker_.picture.x, picker_.picture.y);
         }
         if (pad_.active) pad_.render(ui, hits_);
         if (text_.active) text_.render(ui, hits_);
@@ -226,7 +185,7 @@ private:
     HitList hits_;
     DragScroll drag_;
     int typed_wait_ = 0;
-    CarPictures pictures_;
+    CarIcon pictures_;
     ChoicePopup picker_;
     NumberPopup pad_;
     TextPopup text_;
@@ -253,19 +212,12 @@ private:
                 else if (!popup) list_sel_ = std::clamp(list_sel_ - steps / 2, 0, int(list_.size()) + 1);
                 continue;
             }
-            if (a.kind == K::Back) {
-                if (confirm_.active) confirm_.active = false;
-                else if (pad_.active) pad_.active = false;
-                else if (text_.active) text_.active = false;
-                else if (picker_.active) picker_.active = false;
-                else if (editing()) back();
-                else app.pop();
-                continue;
-            }
+            // (The right button and the header's "< Back" are the pad's Triangle this frame: App::iterate.)
+            if (a.kind == K::Back) continue;
             if (a.kind != K::Hover && a.kind != K::Click) continue;
             const bool click = a.kind == K::Click;
             if (!h) {
-                if (click && picker_.active) picker_.active = false; // (beside the list)
+                if (click && picker_.active && !app.on_back_button(a.x, a.y)) picker_.close(); // (beside the list)
                 continue;
             }
             switch (h->id) {
@@ -682,7 +634,7 @@ private:
         }
         if (!picker_.active) {
             const std::string& car = p.sel >= 0 && p.sel < n && !rows_[size_t(p.sel)].car.empty() ? rows_[size_t(p.sel)].car : p.car;
-            if (!car.empty()) pictures_.draw(app_, car, px, y + 4, 140);
+            if (!car.empty()) pictures_.draw(app_, car, px, y + 4);
         }
         if (!prologue_) {
             y = kListY + 12 * kRowH;
@@ -792,15 +744,17 @@ private:
                                                                                                                                   }},
                                                                                                                                  {"Keep it", [] {}}});
     }
-    void pick_maker() {
+    // Adding a car: its maker, the car, its paint; Triangle in each goes back to the list before, on the one chosen there.
+    void pick_maker(int at = 0) {
         std::map<std::string, int> makers;
         for (const SaveEditor::CarKind& k : editor_->cars()) ++makers[k.maker];
         std::vector<ChoicePopup::Item> items{{"Every maker", with_commas(s64(editor_->cars().size()))}};
         std::vector<std::string> names{""};
         for (const auto& [m, n] : makers) items.push_back({m, with_commas(n)}), names.push_back(m);
-        picker_.open("Add a car: whose?", std::move(items), 0, [this, names](int i) { pick_car(names[size_t(i)]); });
+        picker_.open("Add a car: whose?", std::move(items), at, [this, names](int i) { pick_car(names[size_t(i)], i); });
     }
-    void pick_car(const std::string& maker) {
+    // `maker_at`: the maker's place in pick_maker's list (back to it).
+    void pick_car(const std::string& maker, int maker_at, int at = 0) {
         std::vector<ChoicePopup::Item> items;
         std::vector<std::string> labels;
         std::vector<const SaveEditor::CarKind*> cars;
@@ -812,7 +766,11 @@ private:
             it.label = k->name, it.note = k->price ? credits(k->price) : "", it.picture = k->label;
             items.push_back(std::move(it)), labels.push_back(k->label);
         }
-        picker_.open("Add a car: which?", std::move(items), 0, [this, labels](int i) { pick_paint(labels[size_t(i)], 0, "Add it in which paint?", [this, label = labels[size_t(i)]](int paint) { add_car(label, paint); }); });
+        picker_.open("Add a car: which?", std::move(items), at, [this, maker, maker_at, labels](int i) {
+            pick_paint(labels[size_t(i)], 0, "Add it in which paint?", [this, label = labels[size_t(i)]](int paint) { add_car(label, paint); });
+            if (picker_.active) picker_.back = [this, maker, maker_at, i] { pick_car(maker, maker_at, i); };
+        });
+        if (picker_.active) picker_.back = [this, maker_at] { pick_maker(maker_at); };
     }
     void pick_paint(const std::string& label, int now, const std::string& title, std::function<void(int)> f) {
         std::vector<ChoicePopup::Item> items;

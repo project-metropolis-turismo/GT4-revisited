@@ -37,6 +37,7 @@ public:
     };
     // `set`: the model set (a course's slot 1); `decode`: the options its still models are decoded
     // with; `color_scale`: the factor on its stored colors.
+    // On a thread with a DeferredUploads installed the set-up scripts are not run: restart() is the caller's to defer.
     AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1::Options& decode);
     AnimatedModels() = default;
 
@@ -52,11 +53,24 @@ public:
     // A step of the race: the time moves on and the per-step scripts run. `cars`: what the
     // people of a course ask about (the nearest car, how soon one arrives).
     void tick(float seconds, std::span<const CarState> cars);
-    // The models as they are now, a mesh each (Mesh::node its number in the set): the draw
-    // scripts run, then each model's key shape blended by its weight.
+    // Once per drawn frame: the draw scripts run, and what each model's program reads of the
+    // registers (its key shape, weights and moves) is kept for build.
+    void pose(std::span<const CarState> cars);
+    // The models as pose left them, a mesh each (Mesh::node its number in the set): each model's
+    // key shape blended by its weight. `wanted`: by model number, the ones to make (empty: all).
+    void build(std::vector<gt3r::scene::Mesh>& out, std::span<const u8> wanted) const;
+    // pose, then build all of them.
     std::vector<gt3r::scene::Mesh> meshes(std::span<const CarState> cars);
 
     const mdls::ScriptState& state() const { return state_; }
+    // Where the scripts are (their registers and time), to be put back (ours: the free photo mode animates each picture
+    // on from the moment shown, then puts the moment back).
+    struct Saved {
+        mdls::ScriptState state;
+        double time = 0;
+    };
+    Saved saved() const { return {state_, time_}; }
+    void restore(const Saved& s) { state_ = s.state, time_ = s.time; }
 
 private:
     struct Animated {
@@ -68,12 +82,21 @@ private:
         std::array<float, 16> pivot{}, pivot_inverse{}; // the program's matrix at its first move, and its inverse
         std::vector<Key> keys;                  // one per case of the switch (one without a switch)
     };
+    // What pose read for a model: its key (-1: nothing drawn), weight, each layer's case and
+    // weight, and the matrix of its moves.
+    struct Pose {
+        int key = -1;
+        float weight = 0;
+        std::vector<std::pair<int, float>> layers;
+        std::array<float, 16> move{};
+    };
     float ask(u32 id, std::span<const u32> cells, std::span<const CarState> cars) const;
     std::array<float, 16> move_matrix(std::span<const Move> moves) const;
 
     mdls::Script script_;
     mdls::ScriptState state_;
     std::vector<Animated> models_;
+    std::vector<Pose> poses_; // one per models_ entry
     gt3r::scene::Model textures_;
     int time_cell_ = -1, step_cell_ = -1;
     double time_ = 0;

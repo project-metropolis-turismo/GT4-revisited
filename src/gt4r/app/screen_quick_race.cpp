@@ -4,13 +4,20 @@
 //
 // Pages: the event lists, an event list's events, then the setup (car, color, gearbox; Arcade: difficulty and laps; a license test:
 // the test or a free run) and Start. The race runs on menus of its own (a new game's, booted for it, holding every license, so
-// that an event asking for one offers A-spec; the player's options read from the data folder and never written back): the event's own race sequence as Gran Turismo mode starts it (the event page's
+// that an event asking for one offers A-spec; the player's options read from the data folder and never written back; the first view the last race's, [cameras] last_view): the event's own race sequence as Gran Turismo mode starts it (the event page's
 // 0x... entry: race_code, no course, no opponents chosen; `solo_event`, `license`, `mission`), Arcade's single race as Arcade's
 // GameRoot.doGame sets it up (its set_enemy_cars run in Arcade's own script, then every entry through MCarData.ShiftCarCode),
 // with the pages the race sequence shows before and after the race. The race's results go into that new game only. Leaving the
 // race comes back here. Replays saved from it go to the data folder's replays as any race's.
 //
 // The last choices are kept in config.ini [quickrace] (`event`, `car`, `paint`, `mt`, `level`, `laps`, `run`).
+//
+// The mods' events (formats/db/mod_quick_events.h): each list's chapters, each event raced as a custom race on its course with its
+// opponents and laps and the player's choice of car. An event won (the player first across the line) is kept in config.ini
+// [quickrace_mod_events] under `<list file>#<event id>`. A list with a garage: its Garage page holds its car challenges (a
+// free run in the car, ended at the first lap under the time), each open from the start or once a chapter's events are all
+// won; a car won goes into the garage ([quickrace_mod_garage] `<list file>` = label:paint, ..., the challenge kept as
+// `<list file>#car:<label>`), in place of a car the player picks when it is full; the list's events take only its cars.
 //
 // Scripted runs (tests, pictures):
 //   GT4R_QUICKRACE="event=am_sunday_0001,car=ka_01,paint=1,mt=1,start"
@@ -27,10 +34,16 @@
 // in [quickrace_race<n>]; the last in [quickrace_custom].
 
 #include "gt4r/app/app.h"
+#include "gt4r/app/picture_font.h"
 #include "gt4r/app/car_picker.h"
 #include "gt4r/app/page.h"
 
+#include "audio/audio_engine.h"
 #include "base/log.h"
+#include "gt4r/audio/sound_driver.h"
+#include "gt4r/formats/db/mod_courses.h"
+#include "gt4r/formats/db/mod_quick_events.h"
+#include "gt4r/race/style_count.h"
 #include "gt4r/formats/db/race_events.h"
 #include "gt4r/formats/db/race_labels.h"
 #include "gt4r/menu/game.h"
@@ -38,14 +51,20 @@
 #include "gt4r/menu/race_natives.h"
 #include "gt4r/menu/runtime.h"
 #include "gt4r/menu/save_editor.h"
+#include "gt4r/race/drive_camera.h"
+#include "gt4r/save/host_files.h"
 #include "gt4r/script/vm.h"
 
 #include "app/text_keyboard.h"
 
 #include <algorithm>
+#include <ctime>
+#include <functional>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
+#include <optional>
 #include <set>
 
 namespace gt4r {
@@ -54,7 +73,7 @@ namespace {
 
 using script::Value;
 
-enum class Kind { Event, License, Mission, Arcade };
+enum class Kind { Event, License, Mission, Arcade, ModEvent, CarChallenge };
 
 struct QuickEvent {
     std::string id;       // [quickrace] event: the race's label, or "arcade:<course>"
@@ -64,6 +83,9 @@ struct QuickEvent {
     std::string course_name;
     Kind kind = Kind::Event;
     int laps = 0, grid = 0; // the event row's (0: none)
+    int mod = -1;           // a mod event's index in the mod events; a car challenge's in its list's cars
+    int list = -1;          // a mod event's or car challenge's list (mod_lists_)
+    std::string chapter;    // a mod event's chapter id
 };
 
 struct Category {
@@ -106,6 +128,21 @@ int config_int(App& app, const char* key, int fallback) {
 // A custom race (config.ini: the last one in [quickrace_custom], saved ones in [quickrace_race<n>] with `name`).
 constexpr const char* kCustomSection = "quickrace_custom";
 constexpr const char* kSavedSection = "quickrace_race";
+constexpr const char* kModEventsSection = "quickrace_mod_events";
+constexpr const char* kModGarageSection = "quickrace_mod_garage";
+
+// A lap time, "m:ss.xx".
+std::string lap_text(long long ms) {
+    char b[32];
+    std::snprintf(b, sizeof b, "%lld:%02lld.%02lld", ms / 60000, ms / 1000 % 60, ms / 10 % 100);
+    return b;
+}
+
+std::string ordinal(int n) {
+    const int t = n % 100;
+    const char* s = (t >= 11 && t <= 13) ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th";
+    return std::to_string(n) + s;
+}
 constexpr int kMaxLaps = 99;
 
 struct CustomRace {
@@ -150,7 +187,11 @@ struct CustomRace {
 
 class QuickRaceScreen : public Screen {
 public:
-    explicit QuickRaceScreen(App& app) : app_(app) {
+    // `only_list`: a mod events list's file (a front page's): its garage and chapters alone, under the list's title.
+    // `garage`: open on the list's garage alone (Triangle there closes the screen).
+    explicit QuickRaceScreen(App& app, std::string only_list = {}, std::string music = {}, bool garage = false, const std::string& event = {},
+                             ModListGo go = ModListGo::Page, long long goal_ms = 0, bool joker = false, int head_start_s = 0)
+        : app_(app), music_(std::move(music)), joker_(joker && go == ModListGo::Race), head_start_s_(go == ModListGo::Race ? head_start_s : 0) {
         db::SpecDb* sdb = app.db();
         if (!sdb || !app.vfs()) throw FormatError("This disc's events are not read yet.");
         prologue_ = sdb->prologue();
@@ -166,6 +207,7 @@ public:
         level_ = config_int(app, "level", 0);
         laps_ = std::clamp(config_int(app, "laps", 0), 0, 99);
         free_run_ = config_get(app, "run") == "free";
+        if (const std::string a = config_get(app, "aids"); !a.empty()) aids_ = std::clamp(std::atoi(a.c_str()), 0, 2);
         const std::string last = config_get(app, "event");
         for (size_t i = 0; i < events_.size(); ++i)
             if (events_[i].id == last) event_ = int(i);
@@ -173,11 +215,69 @@ public:
         if (!cars_->find(custom_.car.label)) custom_.car = car_;
         read_saved();
         pages_.push_back({Page::Top});
+        for (const ModList& l : mod_lists_)
+            if (!only_list.empty() && l.file == only_list) only_group_ = "Mods' events: " + l.title, only_title_ = l.title;
+        if (garage && !only_group_.empty())
+            for (size_t i = 0; i < categories_.size(); ++i)
+                if (categories_[i].group == only_group_ && categories_[i].title == "Garage") {
+                    pages_.clear();
+                    pages_.push_back({Page::List, i, {}});
+                    break;
+                }
+        // One event's page alone (its chapter's page picked it): leaving it leaves the screen.
+        if (!event.empty())
+            for (size_t i = 0; i < events_.size(); ++i)
+                if (events_[i].kind == Kind::ModEvent && events_[i].id == "mod:" + only_list + "#" + event) {
+                    pages_.clear(), event_ = int(i);
+                    // (the player's target time, from the event's setup page, as its goal's time)
+                    if (goal_ms > 0 && events_[i].mod >= 0 && size_t(events_[i].mod) < mod_events_.size()) {
+                        db::ModEvent& me = mod_events_[size_t(events_[i].mod)];
+                        if (me.goal == db::ModEvent::Goal::Overtake) me.target_cars = int(goal_ms); // (an overtaking goal's: its cars)
+                        else if (me.goal == db::ModEvent::Goal::Win) me.target_place = int(goal_ms); // (a race's: its target place)
+                        else if (me.goal == db::ModEvent::Goal::Points) me.target_points = int(goal_ms); // (a championship's: its points)
+                        else allowed_ms_[events_[i].mod] = me.time_ms, me.time_ms = goal_ms;      // (its own, for its Kudos)
+                    }
+                    open_setup();
+                    direct_go_ = go; // (its race started at once, the screen left when it is over)
+                    break;
+                }
         script_from_env();
     }
 
-    void update(App& app, double) override {
+    void update(App& app, double dt) override {
+        // A front page's list: its music, again after a race.
+        if (!music_.empty() && !app.audio().music_playing() && !app.audio().play_music_file(music_, true, audio::stream_request(115.0f / 128.0f)))
+            LOG_WARN("Quick race: the music %s did not play", music_.c_str()), music_.clear();
         if (typing_) return edit(app);
+        // An event's race (or practice) asked for by its page: started at once, the screen left when it is over (a series
+        // kept for its standings).
+        // (a race asked for: a black page as the game's loading, kLoading seconds, then the race)
+        if (loading_) {
+            loading_t_ += float(dt);
+            if (loading_t_ < kLoading) return;
+            std::function<void()> go = std::move(loading_);
+            loading_ = nullptr;
+            return go();
+        }
+        if (direct_go_ != ModListGo::Page) {
+            if (!went_) {
+                went_ = true, practice_ = direct_go_ == ModListGo::Practice;
+                loading_t_ = 0, loading_ = [this, &app] { start(app); };
+                return;
+            }
+            if (error_.empty() && series_ && std::exchange(series_->pages, false)) return show_series_pages(app);
+            if (error_.empty() && series_ && series_->over && db::is_series(mod_events_[size_t(events_[size_t(series_->event)].mod)]) &&
+                mod_events_[size_t(events_[size_t(series_->event)].mod)].goal == db::ModEvent::Goal::Points) { // (not finished: its Kudos)
+                series_.reset(), app.pop();
+                if (!result_event_.empty()) app.push(make_mod_results_screen(app, result_list_, music_, result_event_));
+                return;
+            }
+            if (error_.empty() && (pages_.empty() || pages_.back().kind != Page::Series)) {
+                app.pop();
+                if (!result_event_.empty()) app.push(make_mod_results_screen(app, result_list_, music_, result_event_));
+                return;
+            }
+        }
         if (!error_.empty() && app.menu().pressed(PadButton::Cross)) error_.clear();
         if (script_start_) {
             script_start_ = false;
@@ -194,6 +294,8 @@ public:
             return;
         }
         Page& p = pages_.back();
+        if (p.kind == Page::Setup) build_ahead(app);
+        if (p.kind == Page::Custom) app.course_ahead().want(app.vfs(), app.gpu(), custom_.course);
         build(p);
         p.rows.update(app);
         if (go_) {
@@ -202,8 +304,9 @@ public:
             return;
         }
         if (app.menu().pressed(PadButton::Triangle)) {
+            if (p.kind == Page::Series) series_.reset();
             if (pages_.size() > 1) pages_.pop_back();
-            else app.pop();
+            else app.course_ahead().drop(), app.pop();
         }
     }
 
@@ -215,13 +318,19 @@ public:
     }
 
     void render(App& app, Ui& ui) override {
+        // An event's race asked for by its page: nothing of this screen shows while the race loads or once it is over (black,
+        // as a loading), but its error or a series' standings.
+        if (direct_go_ != ModListGo::Page && error_.empty() && (pages_.empty() || pages_.back().kind != Page::Series)) {
+            if (loading_) draw_loading(app, ui);
+            return;
+        }
         Page& p = pages_.back();
         build(p);
         if (typing_ && keys_.is_open()) {
             page_header(app, ui, "QUICK RACE", "Save the custom race");
             return keys_.draw(ui, typed_text_);
         }
-        page_header(app, ui, "QUICK RACE", title(p));
+        page_header(app, ui, only_title_.empty() ? std::string("QUICK RACE") : only_title_, title(p));
         p.rows.render(ui, {20, 28, 410, 17 * 18 + 1});
         float y = 34;
         const auto line = [&](const std::string& t, Color c = colors::kText) {
@@ -231,8 +340,17 @@ public:
         if (e) {
             line(e->name);
             line(e->course_name, colors::kDim);
-            if (e->kind == Kind::Event && e->laps > 0) line(std::to_string(e->laps) + (e->laps == 1 ? " lap" : " laps"), colors::kDim);
-            if (e->kind == Kind::Event && e->grid > 1) line(std::to_string(e->grid - 1) + " opponents", colors::kDim);
+            const bool rows = e->kind == Kind::Event || e->kind == Kind::ModEvent;
+            const int races = e->kind == Kind::ModEvent ? db::series_races(mod_events_[size_t(e->mod)]) : 1;
+            if (races > 1) line(std::to_string(races) + " races", colors::kDim);
+            else if (rows && e->laps > 0) line(std::to_string(e->laps) + (e->laps == 1 ? " lap" : " laps"), colors::kDim);
+            if (rows && e->grid > 1) line(std::to_string(e->grid - 1) + (e->grid == 2 ? " opponent" : " opponents"), colors::kDim);
+            if (e->kind == Kind::ModEvent) line(mod_passed(*e) ? "Won" : "Goal: " + goal_text(mod_events_[size_t(e->mod)]), colors::kDim);
+            if (e->kind == Kind::CarChallenge) {
+                const db::ModCarChallenge& c = mod_lists_[size_t(e->list)].cars[size_t(e->mod)];
+                line("A lap under " + lap_text(c.target_ms) + ", as many laps as it takes", colors::kDim);
+                line(challenge_state(*e), colors::kDim);
+            }
             y += 8;
         }
         if (p.kind == Page::Custom) {
@@ -246,7 +364,35 @@ public:
         } else if (p.kind == Page::Top)
             line("Any event of the game with any car. Nothing is unlocked and nothing is saved to your game.", colors::kDim);
         if (p.kind == Page::Setup) {
-            line("The event's entry rules are not asked for. The results are not kept in your game.", colors::kDim);
+            const Kind k = event_ >= 0 ? events_[size_t(event_)].kind : Kind::Event;
+            if (k == Kind::CarChallenge)
+                line("Beat the time on any lap: the car is yours once a lap is under it. Kept by GT4 Revisited (config.ini), not in your game.", colors::kDim);
+            else if (k == Kind::ModEvent && mod_lists_[size_t(events_[size_t(event_)].list)].slots > 0)
+                line("Raced in a car of your garage. A win is kept by GT4 Revisited (config.ini), not in your game.", colors::kDim);
+            else if (k == Kind::ModEvent)
+                line("Any car may enter. A win is kept by GT4 Revisited (config.ini), not in your game.", colors::kDim);
+            else
+                line("The event's entry rules are not asked for. The results are not kept in your game.", colors::kDim);
+        }
+        if (p.kind == Page::Series && series_) {
+            const Series& sr = *series_;
+            const db::ModEvent& m = mod_events_[size_t(events_[size_t(sr.event)].mod)];
+            line("Goal: " + goal_text(m), colors::kDim);
+            y += 4;
+            if (m.goal == db::ModEvent::Goal::Time) {
+                line("Time so far: " + lap_text(sr.time_ms), colors::kText);
+                line("Time left: " + lap_text(std::max(0LL, m.time_ms - sr.time_ms)), colors::kDim);
+            } else {
+                line("Standings", colors::kText);
+                std::vector<size_t> order(sr.points.size());
+                for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+                std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return sr.points[a] > sr.points[b]; });
+                for (size_t k = 0; k < order.size(); ++k)
+                    line(std::to_string(k + 1) + ". " + sr.names[order[k]] + ": " + std::to_string(sr.points[order[k]]),
+                         order[k] == 0 ? colors::kAccent : colors::kDim);
+            }
+            y += 8;
+            line(sr.over ? std::string("The series is over.") : "Triangle leaves the series: it is not won.", colors::kDim);
         }
         if (!error_.empty()) y += 8, line(error_, colors::kBad);
         const std::string hint = p.rows.hint();
@@ -255,7 +401,7 @@ public:
 
 private:
     struct Page {
-        enum Kind { Top, List, Setup, Custom, Courses } kind = Top;
+        enum Kind { Top, List, Setup, Custom, Courses, Series } kind = Top;
         size_t category = 0;
         PageRows rows;
     };
@@ -268,14 +414,14 @@ private:
         script::Vm& vm = probe_->vm();
         std::map<std::string, std::string> names;
         for (const db::CourseEntry& c : app.db()->courses())
-            if (!c.name.empty() && latin_text(c.name)) names[c.label] = c.name;
+            if (!c.name.empty() && can_show(c.name)) names[c.label] = c.name;
         Category cat{"Single Race", "Arcade", {}};
         if (const std::vector<Value>* crs = vm.attribute(vm.lookup("main::prologue::ArcadeCourseList"), "crs_list").items())
             for (const Value& c : *crs) {
                 QuickEvent q;
                 q.kind = Kind::Arcade, q.course = vm.attribute(c, "code").to_string();
                 if (q.course.empty() || !app.vfs()->exists("crs/" + q.course)) continue;
-                std::string name = names.count(q.course) ? names[q.course] : q.course; // (the label, where the disc's name is not Latin)
+                std::string name = names.count(q.course) ? names[q.course] : q.course; // (the label, where the disc's name cannot be shown)
                 if (!name.empty()) name[0] = char(std::toupper(static_cast<unsigned char>(name[0])));
                 q.id = "arcade:" + q.course, q.name = q.course_name = name;
                 q.grid = std::max(1, int(vm.attribute(c, "max_entry").as_float()));
@@ -297,11 +443,11 @@ private:
         const db::RaceEvents rows(*app.db(), read);
         const std::string region = app.disc() ? app.disc()->info().region : std::string("us");
         std::map<std::string, std::string> course_names;
-        // (names the app's pages cannot show, the Japanese disc's, are made of the database's American names or the labels)
+        // (names the app's pages cannot show are made of the database's American names or the labels)
         for (const menu::SaveEditor::Course& c : editor.courses())
-            if (latin_text(c.name)) course_names[c.label] = c.name;
+            if (can_show(c.name)) course_names[c.label] = c.name;
         for (const db::CourseEntry& c : app.db()->courses())
-            if (!course_names.count(c.label) && !c.name.empty() && latin_text(c.name)) course_names[c.label] = c.name;
+            if (!course_names.count(c.label) && !c.name.empty() && can_show(c.name)) course_names[c.label] = c.name;
         const auto course_name = [&](const std::string& label) {
             const auto it = course_names.find(label);
             return it != course_names.end() ? it->second : label;
@@ -314,16 +460,16 @@ private:
         const auto add = [&](Category& cat, QuickEvent q) {
             if (const std::optional<db::RaceEvent> e = row(q.race)) {
                 q.course = e->course, q.laps = e->laps, q.grid = e->grid;
-                if (q.course_name.empty() || !latin_text(q.course_name)) q.course_name = course_name(e->course);
+                if (q.course_name.empty() || !can_show(q.course_name)) q.course_name = course_name(e->course);
             }
-            if (!latin_text(q.name)) q.name = cat.title + " " + std::to_string(cat.events.size() + 1) + ": " + q.course_name;
+            if (!can_show(q.name)) q.name = cat.title + " " + std::to_string(cat.events.size() + 1) + ": " + q.course_name;
             if (q.course.empty() || !app.vfs()->exists("crs/" + q.course)) return; // (an event without a course of the disc's)
             cat.events.push_back(events_.size());
             events_.push_back(std::move(q));
         };
         // Gran Turismo mode's event lists, each race of an event.
         for (const menu::SaveEditor::EventList& l : editor.events()) {
-            Category cat{latin_text(l.title) ? l.title : "Events " + std::to_string(categories_.size() + 1), "Gran Turismo mode", {}};
+            Category cat{can_show(l.title) ? l.title : "Events " + std::to_string(categories_.size() + 1), "Gran Turismo mode", {}};
             for (const menu::SaveEditor::Event& e : l.events)
                 for (size_t r = 0; r < e.races.size(); ++r) {
                     QuickEvent q;
@@ -336,7 +482,7 @@ private:
         // The license tests.
         for (const menu::SaveEditor::License& l : editor.licenses()) {
             std::string license = l.name;
-            if (!latin_text(license)) { // ("l0b" .. : the license's letters)
+            if (!can_show(license)) { // ("l0b" .. : the license's letters)
                 license = l.category.size() > 2 ? l.category.substr(2) : l.category;
                 for (char& ch : license) ch = char(std::toupper(static_cast<unsigned char>(ch)));
                 license += " License";
@@ -372,7 +518,169 @@ private:
             }
             if (!cat.events.empty()) categories_.push_back(std::move(cat));
         }
+        // The mods' courses (formats/db/mod_courses.h): Arcade's single race on each, as on a disc course.
+        {
+            Category cat{"Single Race", "Mods' courses", {}};
+            for (const db::ModCourseDef& c : app.db() ? app.db()->mod_courses().courses() : std::vector<db::ModCourseDef>{}) {
+                if (!app.vfs()->exists("crs/" + c.label)) continue;
+                QuickEvent q;
+                q.kind = Kind::Arcade, q.id = "arcade:" + c.label, q.course = c.label, q.name = q.course_name = c.name;
+                cat.events.push_back(events_.size());
+                events_.push_back(std::move(q));
+            }
+            if (!cat.events.empty()) categories_.push_back(std::move(cat));
+        }
+        read_mod_events(app, course_name);
         LOG_INFO("Quick race: %zu events in %zu lists", events_.size(), categories_.size());
+    }
+
+    // The mods' events: a list's chapters, each a page of its events. An event whose course or opponents' cars are missing is
+    // left out (the log says which).
+    template <class Name> void read_mod_events(App& app, const Name& course_name) {
+        gt3r::Vfs* vfs = app.vfs();
+        std::vector<std::string> warnings;
+        const std::vector<db::ModEventList> lists = db::read_mod_events(
+            [vfs](const std::string& dir) { return vfs->list_dir(dir); },
+            [vfs](const std::string& path) -> std::optional<std::string> {
+                const std::optional<Bytes> b = vfs->read(path);
+                if (!b) return std::nullopt;
+                return std::string(b->begin(), b->end());
+            },
+            &warnings);
+        for (const std::string& w : warnings) LOG_WARN("Mod events: %s", w.c_str());
+        for (const db::ModEventList& l : lists) {
+            const int li = int(mod_lists_.size());
+            mod_lists_.push_back({l.file, l.title, l.garage_slots, l.cars, l.chapters, l.kudos, l.car_cpf, l.home ? l.home->help_font : std::string(),
+                                  l.race_hud ? std::make_shared<const db::ModRaceHud>(*l.race_hud) : nullptr,
+                                  std::make_shared<const db::ModEventList>(l)});
+            const std::string group = "Mods' events: " + l.title;
+            Category garage{"Garage", group, {}};
+            for (size_t k = 0; k < l.cars.size(); ++k) {
+                const db::ModCarChallenge& c = l.cars[k];
+                const std::string missing = !vfs->exists("crs/" + c.course) ? "the course " + c.course : !cars_->find(c.label) ? "the car " + c.label : "";
+                if (!missing.empty()) {
+                    LOG_WARN("Mod events: %s, the %s challenge left out: no %s", l.file.c_str(), c.label.c_str(), missing.c_str());
+                    continue;
+                }
+                QuickEvent q;
+                q.kind = Kind::CarChallenge, q.id = "mod:" + l.file + "#car:" + c.label, q.course = c.course, q.course_name = course_name(c.course);
+                q.name = cars_->name(c.label), q.grid = 1, q.mod = int(k), q.list = li;
+                garage.events.push_back(events_.size());
+                events_.push_back(std::move(q));
+            }
+            if (!garage.events.empty()) categories_.push_back(std::move(garage));
+            for (const db::ModEventChapter& c : l.chapters) {
+                Category cat{c.name, group, {}};
+                for (const db::ModEvent& e : c.events) {
+                    std::string missing;
+                    if (!vfs->exists("crs/" + e.course)) missing = "the course " + e.course;
+                    for (const db::ModEventRace& r : e.more)
+                        if (missing.empty() && !vfs->exists("crs/" + r.course)) missing = "the course " + r.course;
+                    for (const db::ModEventCar& o : e.opponents)
+                        if (missing.empty() && !cars_->find(o.label)) missing = "the car " + o.label;
+                    if (!missing.empty()) {
+                        LOG_WARN("Mod events: %s, %s left out: no %s", l.file.c_str(), e.id.c_str(), missing.c_str());
+                        continue;
+                    }
+                    QuickEvent q;
+                    q.kind = Kind::ModEvent, q.id = "mod:" + l.file + "#" + e.id, q.course = e.course, q.course_name = course_name(e.course);
+                    q.name = e.name.empty() ? q.course_name : e.name;
+                    q.laps = e.laps, q.grid = int(e.opponents.size()) + 1, q.mod = int(mod_events_.size()), q.list = li, q.chapter = c.id;
+                    mod_events_.push_back(e);
+                    cat.events.push_back(events_.size());
+                    events_.push_back(std::move(q));
+                }
+                if (!cat.events.empty()) categories_.push_back(std::move(cat));
+            }
+        }
+    }
+    // A mod event won before (config.ini [quickrace_mod_events]).
+    bool mod_passed(const QuickEvent& e) const { return app_.config().get(kModEventsSection, mod_key(e)).value_or("") == "won"; }
+    static std::string mod_key(const QuickEvent& e) { return e.id.substr(4); } // ("mod:" off)
+    // An event of list `list` won (its key "<list file>#<id>"), saved; a chapter it makes won (each of its events won) is
+    // kept for the results page to say (<list file>#chapter_won: its place from 1).
+    void mark_won(int list, const std::string& key) {
+        if (list < 0 || size_t(list) >= mod_lists_.size()) return;
+        const ModList& l = mod_lists_[size_t(list)];
+        const std::string id = key.substr(key.find('#') + 1);
+        const auto all_won = [&](const db::ModEventChapter& ch) {
+            return !ch.events.empty() && std::all_of(ch.events.begin(), ch.events.end(), [&](const db::ModEvent& ev) { return won(l.file + "#" + ev.id); });
+        };
+        for (size_t c = 0; c < l.chapters.size(); ++c)
+            for (const db::ModEvent& ev : l.chapters[c].events)
+                if (ev.id == id) {
+                    const bool before = all_won(l.chapters[c]);
+                    app_.config().set(kModEventsSection, key, "won");
+                    if (!before && all_won(l.chapters[c])) app_.config().set(kModEventsSection, l.file + "#chapter_won", std::to_string(c + 1));
+                    return app_.save_config();
+                }
+        app_.config().set(kModEventsSection, key, "won"), app_.save_config();
+    }
+    bool won(const std::string& key) const { return app_.config().get(kModEventsSection, key).value_or("") == "won"; }
+    // A list's garage, as config.ini keeps it (cars the catalog no longer has left out).
+    std::vector<PickedCar> garage_of(int list) const {
+        std::vector<PickedCar> out;
+        const std::string v = app_.config().get(kModGarageSection, mod_lists_[size_t(list)].file).value_or("");
+        for (std::string_view item : gt3r::split(v, ',')) {
+            const std::string t(gt3r::trim(item));
+            const size_t colon = t.find(':');
+            PickedCar c{t.substr(0, colon), colon == std::string::npos ? 0 : std::atoi(t.c_str() + colon + 1)};
+            if (!c.label.empty() && cars_->find(c.label)) out.push_back(c);
+        }
+        return out;
+    }
+    void set_garage(int list, const std::vector<PickedCar>& cars) {
+        std::string v;
+        for (const PickedCar& c : cars) v += (v.empty() ? "" : ",") + c.label + ":" + std::to_string(c.paint);
+        app_.config().set(kModGarageSection, mod_lists_[size_t(list)].file, v);
+        app_.save_config();
+    }
+    // A chapter of a list won: every event of it listed here won.
+    bool chapter_won(int list, const std::string& id) const {
+        for (const QuickEvent& e : events_)
+            if (e.kind == Kind::ModEvent && e.list == list && e.chapter == id && !mod_passed(e)) return false;
+        return true;
+    }
+    std::string chapter_name(int list, const std::string& id) const {
+        for (const db::ModEventChapter& c : mod_lists_[size_t(list)].chapters)
+            if (c.id == id) return c.name;
+        return id;
+    }
+    // A car challenge opened: at the start, by its chapter won, or by its event's special race won.
+    bool challenge_open(const QuickEvent& e) const {
+        const auto& l = mod_lists_[size_t(e.list)];
+        const db::ModCarChallenge& c = l.cars[size_t(e.mod)];
+        if (c.open.empty()) return true;
+        if (std::any_of(l.chapters.begin(), l.chapters.end(), [&](const db::ModEventChapter& ch) { return ch.id == c.open; }))
+            return chapter_won(e.list, c.open);
+        return app_.config().get(kModEventsSection, l.file + "#special:" + c.open).has_value();
+    }
+    // An event's special race judged on its race's Kudos (`total`) in `car`: won once (`<list>#special:<id>`), the race's
+    // verdict kept for its page after the Kudos (`<list>#special_race` = id, 1 passed | 0 failed | - not valid: the car
+    // or the hours not the special's).
+    void judge_special(const std::string& file, const db::ModEvent& m, const std::string& car, float total) {
+        if (practice_ || !(m.special > 0) || app_.config().get(kModEventsSection, file + "#special:" + m.id)) return;
+        const bool valid = (m.special_car.empty() || m.special_car == car) && db::special_hours_hold(m, (long long)std::time(nullptr));
+        const bool passed = valid && total + 0.0001f >= m.special;
+        if (passed) app_.config().set(kModEventsSection, file + "#special:" + m.id, "1");
+        app_.config().set(kModEventsSection, file + "#special_race", m.id + "," + (passed ? "1" : valid ? "0" : "-"));
+        LOG_INFO("Quick race: special race %s: %s", m.id.c_str(), passed ? "passed" : valid ? "failed" : "not valid");
+    }
+    bool in_garage(int list, const std::string& label) const {
+        const std::vector<PickedCar> g = garage_of(list);
+        return std::any_of(g.begin(), g.end(), [&](const PickedCar& c) { return c.label == label; });
+    }
+    std::string challenge_state(const QuickEvent& e) const {
+        const db::ModCarChallenge& c = mod_lists_[size_t(e.list)].cars[size_t(e.mod)];
+        if (in_garage(e.list, c.label)) return "In your garage";
+        if (won(mod_key(e))) return "Won";
+        if (!challenge_open(e)) {
+            const auto& chs = mod_lists_[size_t(e.list)].chapters;
+            if (std::any_of(chs.begin(), chs.end(), [&](const db::ModEventChapter& ch) { return ch.id == c.open; }))
+                return "Opens once " + chapter_name(e.list, c.open) + " is won";
+            return "Opens with a special race";
+        }
+        return "Open";
     }
 
     // ---- Pages ---------------------------------------------------------------------------------------------------------
@@ -381,6 +689,7 @@ private:
         if (p.kind == Page::Setup && event_ >= 0) return events_[size_t(event_)].name;
         if (p.kind == Page::Custom) return custom_.name.empty() ? std::string("Custom race") : "Custom race: " + custom_.name;
         if (p.kind == Page::Courses) return "Custom race: the course";
+        if (p.kind == Page::Series && series_) return events_[size_t(series_->event)].name;
         return "Choose an event";
     }
     const QuickEvent* shown_event(const Page& p) const {
@@ -395,6 +704,20 @@ private:
     void build(Page& p) {
         PageRows& r = p.rows;
         r.rows.clear();
+        if (p.kind == Page::Top && !only_group_.empty()) { // (a front page's list: its garage and chapters alone)
+            for (size_t i = 0; i < categories_.size(); ++i)
+                if (categories_[i].group == only_group_)
+                    r.action(categories_[i].title, std::to_string(categories_[i].events.size()), "list its events", [this, i] {
+                        go_ = [this, i] {
+                            Page n{Page::List, i, {}};
+                            const std::vector<size_t>& list = categories_[i].events;
+                            for (size_t k = 0; k < list.size(); ++k)
+                                if (int(list[k]) == event_) n.rows.selected = int(k), n.rows.scroll.first = std::max(0, int(k) - 8);
+                            pages_.push_back(std::move(n));
+                        };
+                    });
+            return;
+        }
         if (p.kind == Page::Top) {
             if (!prologue_) r.heading("Custom race");
             if (!prologue_) r.action("Custom race", custom_.name.empty() ? course_name(custom_.course) : custom_.name, "set it up", [this] {
@@ -425,7 +748,12 @@ private:
         if (p.kind == Page::List) {
             for (size_t k : categories_[p.category].events) {
                 const QuickEvent& e = events_[k];
-                r.action(e.name, e.kind == Kind::Arcade || e.name.find(e.course_name) != std::string::npos ? std::string() : e.course_name, "set it up", [this, k] {
+                const std::string shown = e.kind == Kind::CarChallenge ? (in_garage(e.list, mod_lists_[size_t(e.list)].cars[size_t(e.mod)].label) ? std::string("In garage")
+                                                                          : !challenge_open(e) ? std::string("Locked")
+                                                                                               : lap_text(mod_lists_[size_t(e.list)].cars[size_t(e.mod)].target_ms))
+                                          : e.kind == Kind::ModEvent ? (mod_passed(e) ? std::string("Won") : std::string())
+                                          : e.kind == Kind::Arcade || e.name.find(e.course_name) != std::string::npos ? std::string() : e.course_name;
+                r.action(e.name, shown, "set it up", [this, k] {
                     go_ = [this, k] { event_ = int(k), open_setup(); };
                 });
             }
@@ -445,10 +773,27 @@ private:
             build_custom(r);
             return;
         }
+        if (p.kind == Page::Series) {
+            build_series(r);
+            return;
+        }
         // The setup.
         if (event_ < 0) return;
         const QuickEvent& e = events_[size_t(event_)];
         r.info("Course", e.course_name);
+        if (e.kind == Kind::CarChallenge) return build_challenge(r, e);
+        const bool garage_list = e.kind == Kind::ModEvent && mod_lists_[size_t(e.list)].slots > 0;
+        std::vector<PickedCar> garage;
+        if (garage_list) {
+            garage = garage_of(e.list);
+            if (garage_pick_ < 0) garage_pick_ = drive_pick(e.list, garage);
+            if (garage.empty()) r.info("Car", "None yet: win one in the Garage");
+            else {
+                std::vector<std::string> names;
+                for (const PickedCar& c : garage) names.push_back(cars_->name(c.label) + ", " + paint_name(c));
+                r.choice("Car", names, size_t(std::clamp(garage_pick_, 0, int(names.size()) - 1)), [this](size_t i) { garage_pick_ = int(i); });
+            }
+        } else
         r.action("Car", cars_->name(car_.label), "choose another", [this] {
             go_ = [this] {
                 CarPickerOptions o;
@@ -457,13 +802,14 @@ private:
                 app_.push(make_car_picker(app_, cars_, o, [this](const PickedCar& c) { car_ = c, keep(); }));
             };
         });
-        {
+        if (!garage_list) {
             const std::vector<CarCatalog::Paint>& paints = cars_->paints(car_.label);
             std::vector<std::string> names;
             for (const CarCatalog::Paint& c : paints) names.push_back(c.name);
             r.choice("Color", names, size_t(std::clamp(car_.paint, 0, int(names.size()) - 1)), [this](size_t i) { car_.paint = int(i), keep(); });
         }
         r.choice("Transmission", {"Automatic", "Manual"}, manual_ ? 1 : 0, [this](size_t i) { manual_ = i == 1, keep(); });
+        if (e.kind == Kind::ModEvent) aids_row(r);
         if (e.kind == Kind::Arcade && prologue_) {
             r.choice("Difficulty", {"1", "2", "3"}, size_t(std::clamp(level_, 0, 2)), [this](size_t i) { level_ = int(i), keep(); });
             std::vector<std::string> laps{"The race's"};
@@ -481,10 +827,65 @@ private:
         } else if (e.kind == Kind::License) {
             r.choice("Run", {"The test", "A free run on its course"}, free_run_ ? 1 : 0, [this](size_t i) { free_run_ = i == 1, keep(); });
         } else {
-            if (e.laps > 0) r.info("Laps", std::to_string(e.laps));
+            if (e.kind == Kind::ModEvent && db::series_races(mod_events_[size_t(e.mod)]) > 1) {
+                const db::ModEvent& m = mod_events_[size_t(e.mod)];
+                for (int i = 0; i < db::series_races(m); ++i) {
+                    const db::ModEventRace rc = series_race(m, i);
+                    r.info("Race " + std::to_string(i + 1), course_name(rc.course) + ", " + std::to_string(rc.laps) + (rc.laps == 1 ? " lap" : " laps"));
+                }
+            } else if (e.laps > 0)
+                r.info("Laps", std::to_string(e.laps));
             if (e.grid > 1) r.info("Opponents", std::to_string(e.grid - 1));
+            if (e.kind == Kind::ModEvent) {
+                if (e.mod >= 0 && e.mod < int(mod_events_.size()))
+                    for (size_t k = 0; k < mod_events_[size_t(e.mod)].opponents.size(); ++k) {
+                        const db::ModEventCar& o = mod_events_[size_t(e.mod)].opponents[k];
+                        r.info("Opponent " + std::to_string(k + 1), cars_->name(o.label) + ", " + paint_name({o.label, o.paint}));
+                    }
+                r.info("Goal", goal_text(mod_events_[size_t(e.mod)]));
+                const auto last = mod_last_.find(e.id);
+                r.info("Result", last != mod_last_.end() ? last->second : mod_passed(e) ? std::string("Won before") : std::string("Not won yet"));
+            }
         }
-        r.action("Start", "", "start the race", [this] { go_ = [this] { start(app_); }; });
+        if (garage_list && garage.empty()) return;
+        const bool series = e.kind == Kind::ModEvent && db::is_series(mod_events_[size_t(e.mod)]);
+        r.action("Start", "", series ? "start the first race" : "start the race", [this] { go_ = [this] { start(app_); }; });
+    }
+
+    // The driving aids of a mod event or car challenge, as Arcade's quick tune has them (QuickTuneDrivingAssist): none, the traction
+    // control, or it and the stability control (the race's TCS is on whenever the ASM is). None unless chosen: the request's
+    // assist_asm, assist_tcs and RaceStart::aids (a free run takes no aids of the request).
+    void aids_row(PageRows& r) {
+        r.choice("Driving aids", {"None", "Traction control", "Traction and stability"}, size_t(aids_), [this](size_t i) { aids_ = int(i), keep(); });
+    }
+
+    // A car challenge's page: the car and its color, the lap to beat, the garage, and the car it replaces when full.
+    void build_challenge(PageRows& r, const QuickEvent& e) {
+        const ModList& l = mod_lists_[size_t(e.list)];
+        const db::ModCarChallenge& c = l.cars[size_t(e.mod)];
+        r.info("Car", cars_->name(c.label));
+        {
+            std::vector<std::string> names;
+            for (const CarCatalog::Paint& p : cars_->paints(c.label)) names.push_back(p.name);
+            if (challenge_paint_ < 0) challenge_paint_ = c.paint;
+            if (!names.empty()) r.choice("Color", names, size_t(std::clamp(challenge_paint_, 0, int(names.size()) - 1)), [this](size_t i) { challenge_paint_ = int(i); });
+        }
+        r.choice("Transmission", {"Automatic", "Manual"}, manual_ ? 1 : 0, [this](size_t i) { manual_ = i == 1, keep(); });
+        aids_row(r);
+        r.info("Lap to beat", lap_text(c.target_ms));
+        r.info("Laps", "As many as it takes");
+        const std::vector<PickedCar> g = garage_of(e.list);
+        const bool owned = in_garage(e.list, c.label);
+        if (l.slots > 0) r.info("Garage", std::to_string(g.size()) + " of " + std::to_string(l.slots) + (l.slots == 1 ? " car" : " cars"));
+        const auto last = mod_last_.find(e.id);
+        r.info("Result", last != mod_last_.end() ? last->second : challenge_state(e));
+        if (!challenge_open(e)) return;
+        if (!owned && l.slots > 0 && int(g.size()) >= l.slots) {
+            std::vector<std::string> names;
+            for (const PickedCar& p : g) names.push_back(cars_->name(p.label));
+            r.choice("Replaces", names, size_t(std::clamp(replace_, 0, int(names.size()) - 1)), [this](size_t i) { replace_ = int(i); });
+        }
+        r.action("Start", "", "start the challenge", [this] { go_ = [this] { start(app_); }; });
     }
 
     // ---- The custom race ------------------------------------------------------------------------------------------------
@@ -679,32 +1080,105 @@ private:
     }
 
     // Arcade's single race (its race row sample_entry_6: its start, tires and drivers) with the custom race's cars and places.
-    void start_custom(App& app) {
-        if (custom_.course.empty() || !cars_->find(custom_.car.label)) return;
+    void start_custom(App& app) { start_grid(app, custom_, {}); }
+
+    // A mod event's goal, as its page says it.
+    static std::string goal_text(const db::ModEvent& m) {
+        const std::string t = lap_text(m.time_ms), laps = std::to_string(m.laps) + (m.laps == 1 ? " lap" : " laps");
+        switch (m.goal) {
+        case db::ModEvent::Goal::Lap: return "A lap under " + t + " in " + laps;
+        case db::ModEvent::Goal::Average: return "An average lap under " + t + " over " + laps;
+        case db::ModEvent::Goal::Time: return db::series_races(m) > 1 ? "All the races in under " + t : "The " + laps + " in under " + t;
+        case db::ModEvent::Goal::Points: return "At least " + std::to_string(m.points) + " points";
+        case db::ModEvent::Goal::Overtake: return "Overtake " + std::to_string(m.target_cars > 0 ? m.target_cars : m.cars) + " cars in " + t;
+        case db::ModEvent::Goal::Win: break;
+        }
+        return db::series_races(m) > 1 ? std::string("The most points") : std::string("Finish first");
+    }
+    // Whether a run met a mod event's goal, and what to say of it.
+    // The car of the list's garage its garage page made the one to drive ([quickrace_mod_garage] `<list file>#drive`),
+    // else the first.
+    int drive_pick(int list, const std::vector<PickedCar>& garage) const {
+        const std::string d = app_.config().get(kModGarageSection, mod_lists_[size_t(list)].file + "#drive").value_or("");
+        const auto it = std::find_if(garage.begin(), garage.end(), [&](const PickedCar& c) { return c.label == d.substr(0, d.find(':')); });
+        return it == garage.end() ? 0 : int(it - garage.begin());
+    }
+
+    static std::pair<bool, std::string> judge(const db::ModEvent& m, const menu::RaceResult& r) {
+        if (!r.finished) return {false, "Not finished"};
+        switch (m.goal) {
+        case db::ModEvent::Goal::Lap: {
+            const bool ok = r.best_lap_ms > 0 && r.best_lap_ms <= m.time_ms;
+            return {ok, (r.best_lap_ms > 0 ? "Best lap " + lap_text(r.best_lap_ms) : std::string("No lap")) + (ok ? ": won" : ": not won")};
+        }
+        case db::ModEvent::Goal::Average: {
+            const long long avg = m.laps > 0 ? (long long)r.time_ms / m.laps : 0;
+            const bool ok = avg > 0 && avg <= m.time_ms;
+            return {ok, "Average " + lap_text(avg) + (ok ? ": won" : ": not won")};
+        }
+        case db::ModEvent::Goal::Time: {
+            const bool ok = r.time_ms <= m.time_ms;
+            return {ok, ok ? "In " + lap_text(r.time_ms) + ": won" : std::string("Out of time: not won")};
+        }
+        case db::ModEvent::Goal::Overtake: {
+            const int n = std::max(0, r.overtakes), goal = m.target_cars > 0 ? m.target_cars : m.cars;
+            return {n >= goal, std::to_string(n) + " of " + std::to_string(goal) + " cars overtaken" + (n >= goal ? ": won" : ": not won")};
+        }
+        case db::ModEvent::Goal::Win:
+        case db::ModEvent::Goal::Points: break;
+        }
+        const bool ok = r.place < (m.goal == db::ModEvent::Goal::Win && m.target_place > 0 ? m.target_place : 1); // (its target place or better)
+        return {ok, ordinal(r.place + 1) + (ok ? ": won" : ": not won")};
+    }
+
+    // The race's Kudos so far for the own display: its style and penalties counted as its result will count them (the clean
+    // race's bonus only at its end), a joker's doubled. Taken by the next start_grid.
+    static std::function<std::optional<float>()> kudos_so_far(const db::ModEventList::Kudos& rules, const db::ModEvent& m, db::KudosRace k,
+                                                             std::shared_ptr<const race::StyleCount> style, bool joker) {
+        if (!style) return nullptr;
+        k.finished = true, k.won = true;
+        return [rules, m, k, style, joker]() -> std::optional<float> {
+            db::KudosRace r = k;
+            // (a slide under way counted as it climbs, not only once it ends)
+            r.slides = style->live_slides(), r.slide_points = style->live_slide_points(), r.penalty_points = style->penalty_points();
+            const db::KudosParts p = db::event_kudos_parts(rules, m, r);
+            const float v = p.style + (r.penalty_points > 0 ? p.penalty : 0);
+            return joker ? 2 * v : v;
+        };
+    }
+    std::function<std::optional<float>()> next_kudos_so_far_; // (the next mod race's: kudos_so_far)
+
+    // A race of the custom race's kind: `custom`'s course, laps, cars and the player's place; `on_result` given each run's result.
+    void start_grid(App& app, CustomRace custom, std::function<void(const menu::RaceResult&)> on_result, s64 time_limit_ms = 0,
+                    std::function<void(const race::CarState&, float)> on_step = {}, const db::ModEvent* fly = nullptr,
+                    std::shared_ptr<const race::StyleCount> style = nullptr) {
+        if (custom.course.empty() || !cars_->find(custom.car.label)) return;
+        app.course_ahead().want(app.vfs(), app.gpu(), custom.course);
         try {
             std::unique_ptr<menu::Runtime> rt = new_menus(app);
             rt->start_project("arcade");
             menu::GameState& g = rt->game();
             menu::RaceRequest& q = g.race;
             q = menu::RaceRequest{};
-            q.sequence = "single_race", q.race = "sample_entry_6", q.course = custom_.course, q.laps = std::clamp(custom_.laps, 1, kMaxLaps);
-            q.car = custom_.car.label, q.paint = custom_.car.paint, q.manual = manual_ ? 1 : 0, q.garage_slot = -1;
+            q.sequence = "single_race", q.race = "sample_entry_6", q.course = custom.course, q.laps = std::clamp(custom.laps, 1, kMaxLaps);
+            q.car = custom.car.label, q.paint = custom.car.paint, q.manual = manual_ ? 1 : 0, q.garage_slot = -1;
             q.assist_asm = g.option_int("assist_asm", 0), q.assist_tcs = g.option_int("assist_tcs", 0);
-            const int n = std::min(int(custom_.opponents.size()), field_size(custom_.course) - 1);
+            if (mod_aids_) q.assist_asm = aids_ == 2, q.assist_tcs = aids_ >= 1; // (a mod event's own row)
+            const int n = std::min(int(custom.opponents.size()), field_size(custom.course) - 1);
             q.max_entry = n + 1, q.overwrite_enemy_num = 0;
             script::Vm& vm = rt->vm();
             const Value game = vm.lookup("main::game");
             const Value shift = vm.lookup("main::menu::MCarData::ShiftCarCode");
             // The entry table as Arcade's doGame leaves it: every entry through ShiftCarCode (the dirt and snow versions).
             for (int i = 0; i <= n; ++i) {
-                const PickedCar& c = i == 0 ? custom_.car : custom_.opponents[size_t(i - 1)];
-                const Value car = call(vm, shift, {Value::string(c.label), Value::string(custom_.course)});
+                const PickedCar& c = i == 0 ? custom.car : custom.opponents[size_t(i - 1)];
+                const Value car = call(vm, shift, {Value::string(c.label), Value::string(custom.course)});
                 call(vm, vm.attribute(game, "setEntryCarCode"), {Value::integer(i), car, Value::integer(c.paint)});
             }
             q.overwrite_enemy_num = n;
-            const Value type = call(vm, "main::menu::MCourseData::GetType", {Value::string(custom_.course)});
+            const Value type = call(vm, "main::menu::MCourseData::GetType", {Value::string(custom.course)});
             const bool loose = type.as_string() == "dirt" || type.as_string() == "snow";
-            const bool normal = call(vm, "main::menu::MCarData::IsTireNormal", {Value::string(custom_.car.label)}).truthy();
+            const bool normal = call(vm, "main::menu::MCarData::IsTireNormal", {Value::string(custom.car.label)}).truthy();
             q.tire = loose ? 11 : normal ? 4 : 1 + 6;
             g.major_menu_project = "arcade", g.next_sequence = "single_race", g.next_menu_project = "arcade";
             g.options["automatic_gear"] = s32(manual_ ? 0 : 1);
@@ -712,8 +1186,50 @@ private:
             RaceStart s;
             s.course = q.course, s.car = q.car, s.paint = q.paint, s.cars = n + 1, s.laps = q.laps;
             s.menus = rt.get(), s.sequence = "single_race";
-            custom_.place = std::min(custom_.place, n);
-            s.grid_slots = custom_.grid_slots();
+            custom.place = std::min(custom.place, n);
+            s.grid_slots = custom.grid_slots();
+            if (mod_aids_) s.aids = aids_;
+            s.on_result = std::move(on_result), s.time_limit_ms = time_limit_ms, s.on_player_step = std::move(on_step);
+            s.alone = n == 0;
+            if (fly) { // (a mod event: its course's flythrough first, under its place and the time there)
+                s.flythrough = true, s.flythrough_utc = fly->utc;
+                for (const ModList& l : mod_lists_)
+                    for (const db::ModEventChapter& c : l.chapters)
+                        for (const db::ModEvent& ev : c.events)
+                            if (&ev == fly || ev.id == fly->id) {
+                                s.flythrough_font = l.help_font;
+                                if (l.kudos && style) s.pop_picture = l.kudos->pop_picture, s.pop_slide = l.kudos->pop_slide, s.pop_hit = l.kudos->pop_hit;
+                                // Its own display (the list's options: by default), the target on it, the car's odometer.
+                                const std::string hud = app.config().get("quickrace_mod_options", l.file + "#hud").value_or("own");
+                                if (l.race_hud) s.pause_hud = l.race_hud, s.mod_list = l.list; // (its pause in any case)
+                                if (hud == "gt4_grey") s.hud_grey = l.race_hud ? l.race_hud->grey : 0.75f;
+                                if (l.race_hud && hud == "own") {
+                                    s.own_hud = l.race_hud, s.mod_list = l.list;
+                                    if (fly->goal == db::ModEvent::Goal::Lap || fly->goal == db::ModEvent::Goal::Time || fly->goal == db::ModEvent::Goal::Average)
+                                        s.hud_target_ms = fly->time_ms;
+                                    // (a race with other cars to race, not traffic: the place and the gaps to them)
+                                    s.hud_rivals = !custom.opponents.empty() && fly->traffic_kmh <= 0 && fly->goal != db::ModEvent::Goal::Time &&
+                                                   fly->goal != db::ModEvent::Goal::Overtake;
+                                    s.hud_versus = s.hud_rivals && custom.opponents.size() == 1 && fly->more.empty();
+                                    const std::string key = l.file + "#odometer:" + custom.car.label;
+                                    s.odometer_m = std::max(0.0, std::strtod(app.config().get(kModEventsSection, key).value_or("0").c_str(), nullptr));
+                                    App* a = &app;
+                                    const double before = s.odometer_m;
+                                    s.on_trip = [a, key, before](double m) {
+                                        char b[48];
+                                        std::snprintf(b, sizeof b, "%.1f", before + m);
+                                        a->config().set(kModEventsSection, key, b), a->save_config();
+                                    };
+                                }
+                            }
+                s.style_shown = std::move(style);
+                if (head_start_s_ != 0 && custom.opponents.size() == 1 && fly->more.empty()) s.head_start_s = float(head_start_s_);
+                s.ghost = custom.opponents.empty() && custom.laps > 1; // (alone against the clock: the best lap's ghost)
+                if (!custom.opponents.empty()) s.traffic_kmh = fly->traffic_kmh, s.traffic_corner = fly->traffic_corner;
+                if (fly->goal == db::ModEvent::Goal::Overtake) s.overtake_target = fly->target_cars > 0 ? fly->target_cars : fly->cars;
+                s.kudos_so_far = std::move(next_kudos_so_far_), next_kudos_so_far_ = nullptr;
+                s.flythrough_caption = !fly->area.empty() ? fly->area : !fly->where.empty() ? fly->where : fly->name;
+            }
             LOG_INFO("Quick race: custom race at %s, %d laps, %s and %d opponents, the player %d", q.course.c_str(), q.laps, q.car.c_str(), n, s.grid_slots[0] + 1);
             std::unique_ptr<Screen> race = make_race_screen(app, s);
             race_menus_ = std::move(rt);
@@ -726,6 +1242,7 @@ private:
     }
 
     void open_setup() {
+        challenge_paint_ = -1, replace_ = 0, garage_pick_ = -1; // (-1: the car the garage page set, else the first)
         Page n{Page::Setup, 0, {}};
         pages_.push_back(std::move(n));
         keep();
@@ -737,6 +1254,7 @@ private:
         c.set(kSection, "car", car_.label), c.set(kSection, "paint", std::to_string(car_.paint));
         c.set(kSection, "mt", manual_ ? "1" : "0"), c.set(kSection, "level", std::to_string(level_)), c.set(kSection, "laps", std::to_string(laps_));
         c.set(kSection, "run", free_run_ ? "free" : "test");
+        c.set(kSection, "aids", std::to_string(aids_));
         app_.save_config();
     }
 
@@ -747,13 +1265,10 @@ private:
         rt->boot();
         menu::hold_every_license(*rt); // (nothing to unlock: an event that asks for a license offers A-spec)
         // The player's options (the view, the units, the sound's volumes) as the data folder keeps them, read only.
-        if (std::FILE* f = std::fopen((app.save_dir() + "/gt4r-options.txt").c_str(), "rb")) {
-            std::string t;
-            char buf[4096];
-            for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) t.append(buf, n);
-            std::fclose(f);
-            rt->game().options_from_text(t);
-        }
+        if (const std::optional<std::string> t = host::read_text(app.save_dir() + "gt4r-options.txt")) rt->game().options_from_text(*t);
+        // The first view: the one the last race was left in ([cameras] last_view, kept by every race), as in the player's game.
+        if (const std::string last = app.config().get("cameras", "last_view").value_or(""); !last.empty())
+            rt->game().options["view_type"] = std::string(race::DriveCamera::option(std::atoi(last.c_str())));
         return rt;
     }
 
@@ -827,14 +1342,26 @@ private:
         if (level == 1) race += "_h";
         if (level == 2) race += "_p";
         q.race = race, q.course = e.course, q.max_entry = e.grid, q.paint = car_.paint;
-        q.car = dirt ? vm.lookup("main::prologue::DIRT_PREFIX").to_string() + car_.label : car_.label;
+        const std::string car = dirt ? vm.lookup("main::prologue::DIRT_PREFIX").to_string() + car_.label : car_.label;
+        vm.member(vm.lookup("main::game"), "car_code")->set(vm, Value::string(car)); // (the dirt version's row kept beside its car)
         rt.game().options["difficulty"] = s32(level);
         if (laps_ > 0) q.laps = laps_;
     }
 
-    void start(App& app) {
+    // The event's course read and built while the rest goes on; not a license test's or a mission's, which has its road section's
+    // own cones.
+    void build_ahead(App& app) {
         if (event_ < 0) return;
         const QuickEvent& e = events_[size_t(event_)];
+        if (e.kind == Kind::Mission || (e.kind == Kind::License && !free_run_)) return;
+        app.course_ahead().want(app.vfs(), app.gpu(), e.course);
+    }
+
+    void start(App& app) {
+        if (event_ < 0) return;
+        build_ahead(app);
+        const QuickEvent& e = events_[size_t(event_)];
+        if (e.kind == Kind::ModEvent) return start_mod_event(app, e);
         try {
             std::unique_ptr<menu::Runtime> rt = new_menus(app);
             menu::GameState& g = rt->game();
@@ -853,6 +1380,14 @@ private:
                 else sequence = "license", q.race = e.race, q.course = e.course, q.max_entry = std::max(1, e.grid);
                 break;
             case Kind::Mission: sequence = "mission", q.race = e.race, q.course = e.course, q.max_entry = std::max(1, e.grid); break;
+            case Kind::ModEvent: return; // (start_mod_event)
+            case Kind::CarChallenge: {
+                const db::ModCarChallenge& c = mod_lists_[size_t(e.list)].cars[size_t(e.mod)];
+                q.car = c.label, q.paint = std::max(0, challenge_paint_ < 0 ? c.paint : challenge_paint_);
+                q.assist_asm = aids_ == 2, q.assist_tcs = aids_ >= 1;
+                sequence = "freerun", q.course = e.course, q.max_entry = 1;
+                break;
+            }
             case Kind::Arcade:
                 sequence = "single_race";
                 if (prologue_) prologue_setup(*rt, e);
@@ -866,6 +1401,27 @@ private:
             RaceStart s;
             s.course = q.course, s.car = q.car, s.paint = q.paint, s.cars = std::max(1, q.max_entry), s.laps = q.laps > 0 ? q.laps : 3;
             s.menus = rt.get(), s.sequence = sequence;
+            if (e.kind == Kind::CarChallenge) {
+                const db::ModCarChallenge& c = mod_lists_[size_t(e.list)].cars[size_t(e.mod)];
+                s.target_lap_ms = c.target_ms, s.aids = aids_;
+                s.on_result = [this, id = e.id, key = mod_key(e), list = e.list, car = PickedCar{q.car, q.paint}, replace = replace_](const menu::RaceResult& r) {
+                    if (r.watched) return;
+                    if (!r.finished) {
+                        mod_last_[id] = "Not won";
+                        return;
+                    }
+                    app_.config().set(kModEventsSection, key, "won");
+                    std::vector<PickedCar> g = garage_of(list);
+                    const int slots = mod_lists_[size_t(list)].slots;
+                    if (slots > 0 && std::none_of(g.begin(), g.end(), [&](const PickedCar& p) { return p.label == car.label; })) {
+                        if (int(g.size()) < slots) g.push_back(car);
+                        else if (!g.empty()) g[size_t(std::clamp(replace, 0, int(g.size()) - 1))] = car;
+                    }
+                    set_garage(list, g); // (saves the config)
+                    mod_last_[id] = slots > 0 ? "Won: in your garage" : "Won";
+                    LOG_INFO("Quick race: car challenge %s won", id.c_str());
+                };
+            }
             LOG_INFO("Quick race: %s (%s) at %s with %s, paint %d, %d cars", e.name.c_str(), sequence.c_str(), q.course.c_str(), q.car.c_str(), q.paint, s.cars);
             std::unique_ptr<Screen> race = make_race_screen(app, s);
             race_menus_ = std::move(rt); // (they outlive the race screen: it runs its menus on them)
@@ -875,6 +1431,306 @@ private:
             error_ = std::string("The race could not be started: ") + ex.what();
             LOG_WARN("Quick race: %s", error_.c_str());
         }
+    }
+
+    // A mod event: a custom race with its course, laps, opponents and the player's place, the player's car and color; won
+    // when the player's car finishes first.
+    void start_mod_event(App& app, const QuickEvent& e) {
+        if (e.mod < 0 || e.mod >= int(mod_events_.size())) return;
+        const db::ModEvent& m = mod_events_[size_t(e.mod)];
+        CustomRace grid;
+        grid.course = m.course, grid.laps = m.laps, grid.place = m.place, grid.car = car_;
+        if (mod_lists_[size_t(e.list)].slots > 0) { // (a list with a garage: one of its cars)
+            const std::vector<PickedCar> g = garage_of(e.list);
+            if (g.empty()) return;
+            if (garage_pick_ < 0) garage_pick_ = drive_pick(e.list, g);
+            grid.car = g[size_t(std::clamp(garage_pick_, 0, int(g.size()) - 1))];
+        }
+        for (const db::ModEventCar& o : m.opponents) // (a paint past the car's last: its last)
+            grid.opponents.push_back({o.label, std::clamp(o.paint, 0, std::max(0, int(cars_->paints(o.label).size()) - 1))});
+        const int field = field_size(m.course) - 1;
+        if (int(grid.opponents.size()) > field) {
+            LOG_WARN("Quick race: %s has %zu opponents, the course races %d", e.id.c_str(), grid.opponents.size(), field);
+            grid.opponents.resize(size_t(std::max(0, field)));
+        }
+        const std::string id = e.id, key = mod_key(e);
+        if (practice_) { // (its first race alone, the result not kept)
+            grid.opponents.clear();
+            mod_aids_ = true;
+            struct Off {
+                bool& b;
+                ~Off() { b = false; }
+            } off{mod_aids_};
+            return start_grid(app, grid, [](const menu::RaceResult&) {});
+        }
+        if (db::is_series(m)) {
+            Series sr;
+            sr.event = int(&e - events_.data()), sr.grid = grid, sr.joker = joker_;
+            sr.points.assign(grid.opponents.size() + 1, 0);
+            sr.names.push_back("You (" + cars_->name(grid.car.label) + ")");
+            for (const PickedCar& o : grid.opponents) sr.names.push_back(cars_->name(o.label));
+            if (const ModList& list = mod_lists_[size_t(e.list)]; list.kudos) {
+                sr.kudos = kudos_race(list, m, e, grid);
+                sr.style = std::make_shared<race::StyleCount>(style_rules(*list.kudos));
+            }
+            series_ = std::move(sr);
+            if (pages_.back().kind != Page::Series) pages_.push_back({Page::Series});
+            return run_series_race(app);
+        }
+        mod_aids_ = true;
+        struct Off {
+            bool& b;
+            ~Off() { b = false; }
+        } off{mod_aids_};
+        // Its Kudos ([kudos]; a time goal's): its own time allowed, the target (the goal's time here), the car's CPF.
+        const ModList& list = mod_lists_[size_t(e.list)];
+        std::optional<db::KudosRace> kudos;
+        if (list.kudos) kudos = kudos_race(list, m, e, grid);
+        const std::string kudos_key = list.file + "#kudos:" + m.id;
+        const std::optional<db::ModEventList::Kudos> rules = list.kudos;
+        // The race's style and penalties, counted step by step (race/style_count.h, by the list's [kudos]).
+        std::shared_ptr<race::StyleCount> style;
+        if (kudos && rules) style = std::make_shared<race::StyleCount>(style_rules(*rules));
+        std::function<void(const race::CarState&, float)> on_step;
+        if (style) on_step = [style](const race::CarState& c, float dt) { style->step(c, dt); };
+        if (style && rules) next_kudos_so_far_ = kudos_so_far(*rules, m, *kudos, style, joker_);
+        start_grid(app, grid, [this, id, key, m, kudos, kudos_key, rules, style, joker = joker_, list_at = e.list, car = grid.car.label](const menu::RaceResult& r) {
+            if (r.watched) return;
+            const auto [won, said] = judge(m, r);
+            mod_last_[id] = said;
+            if (won) mark_won(list_at, key);
+            if (kudos && rules) {
+                db::KudosRace k = *kudos;
+                k.finished = r.finished, k.won = won;
+                k.result_ms = m.goal == db::ModEvent::Goal::Lap ? r.best_lap_ms
+                              : m.goal == db::ModEvent::Goal::Average ? (m.laps > 0 ? (long long)r.time_ms / m.laps : 0)
+                                                                      : (long long)r.time_ms;
+                k.place = r.place;
+                if (m.goal == db::ModEvent::Goal::Overtake) k.overtakes = std::max(0, r.overtakes), k.result_ms = k.overtakes;
+                keep_outcome(kudos_key, m, won, r.finished, k.result_ms, &r);
+                // (a race won: its margin, the next car's time less the player's, in tenths of a second)
+                if (won && r.order.size() > 1 && r.order[1].finished && r.order[1].time_ms > r.time_ms)
+                    k.margin_tenths = int((r.order[1].time_ms - r.time_ms) / 100);
+                if (style) {
+                    style->finish();
+                    k.slides = style->slides(), k.slide_points = style->slide_points(), k.penalty_points = style->penalty_points();
+                }
+                const db::KudosParts raw = db::event_kudos_parts(*rules, m, k), parts = joker ? db::with_joker(raw) : raw;
+                keep_parts(kudos_key, parts);
+                char b[32];
+                std::snprintf(b, sizeof b, "%.1f", double(parts.total));
+                app_.config().set(kModEventsSection, kudos_key, b); // (its last race's)
+                judge_special(mod_lists_[size_t(list_at)].file, m, car, parts.total);
+                settle_jokers(mod_lists_[size_t(list_at)], joker); // (saves the config)
+                mod_last_[id] += std::string(", Kudos ") + b + (joker ? " (joker)" : "");
+                LOG_INFO("Quick race: Kudos skill %.1f, style %.1f (%d slides, %d points), penalty %.1f (%d points)", double(parts.skill),
+                         double(parts.style), k.slides, k.slide_points, double(parts.penalty), k.penalty_points);
+            }
+            LOG_INFO("Quick race: mod event %s, %s", id.c_str(), mod_last_[id].c_str());
+        }, m.goal == db::ModEvent::Goal::Time || m.goal == db::ModEvent::Goal::Overtake ? s64(m.time_ms) : 0, on_step, &m, style);
+    }
+
+    // ---- A series: a mod event of several races (or of the points goal), run one after another --------------------------
+    // Its standings are kept here until the series is over or left; only a won series is kept (config.ini).
+    struct Series {
+        int event = -1;                 // events_
+        CustomRace grid;                // the cars and the player's place, as at the start
+        int next = 0;                   // the race to run next
+        std::vector<int> points;        // by entry: 0 the player
+        std::vector<std::string> names; // by entry
+        long long time_ms = 0;          // the races' time so far (the time goal)
+        std::vector<std::string> results; // what each race run gave the player
+        bool over = false, won = false;
+        std::string said;
+        std::optional<db::KudosRace> kudos;      // its Kudos' inputs ([kudos]), the style counted over all its races
+        std::shared_ptr<race::StyleCount> style;
+        bool joker = false; // (a joker played on it: its Kudos doubled)
+        // A championship run from its page (an event's race asked for at once): its pages after each round
+        // (make_mod_series_screen): each round's points by entry (-1 not in it), the last round's order, the standing.
+        std::vector<std::vector<int>> round_points;
+        std::vector<ModSeriesView::Finisher> last;
+        std::vector<int> standing;
+        bool pages = false; // (a round over: its pages to show)
+    };
+
+    static db::ModEventRace series_race(const db::ModEvent& m, int i) {
+        return i <= 0 ? db::ModEventRace{m.course, m.laps} : m.more[size_t(std::min(i, int(m.more.size())) - 1)];
+    }
+
+    void build_series(PageRows& r) {
+        if (!series_) return;
+        Series& sr = *series_;
+        const QuickEvent& e = events_[size_t(sr.event)];
+        const db::ModEvent& m = mod_events_[size_t(e.mod)];
+        const int n = db::series_races(m);
+        for (int i = 0; i < n; ++i) {
+            const db::ModEventRace rc = series_race(m, i);
+            std::string v = course_name(rc.course) + ", " + std::to_string(rc.laps) + (rc.laps == 1 ? " lap" : " laps");
+            if (i < int(sr.results.size())) v += ": " + sr.results[size_t(i)];
+            else if (sr.over) v += ": not run";
+            r.info("Race " + std::to_string(i + 1), v);
+        }
+        if (sr.over) {
+            r.info("Result", sr.said);
+            r.action("Done", "", "back to the event", [this] {
+                go_ = [this] {
+                    series_.reset();
+                    if (pages_.size() > 1) pages_.pop_back();
+                };
+            });
+            return;
+        }
+        if (sr.next > 0) r.info("Result", "Race " + std::to_string(sr.next) + " of " + std::to_string(n) + " run");
+        r.action(sr.next == 0 ? "Start" : "Next race", "Race " + std::to_string(sr.next + 1), "start it", [this] { go_ = [this] { run_series_race(app_); }; });
+        r.action("Leave the series", "", "it is not won", [this] {
+            go_ = [this] {
+                series_.reset();
+                if (pages_.size() > 1) pages_.pop_back();
+            };
+        });
+    }
+
+    // A championship's pages after its round: the result and standings, then its next round's introduction (the round run
+    // from there; back leaves the series and this screen) or, over, its Kudos (this screen left).
+    void show_series_pages(App& app) {
+        Series& sr = *series_;
+        const QuickEvent& e = events_[size_t(sr.event)];
+        const db::ModEvent& m = mod_events_[size_t(e.mod)];
+        ModSeriesView v;
+        v.event_id = m.id, v.round = int(sr.round_points.size()), v.rounds = db::series_races(m);
+        v.cars.push_back(sr.grid.car.label);
+        for (const PickedCar& o : sr.grid.opponents) v.cars.push_back(o.label);
+        v.order = sr.last, v.points = sr.round_points, v.standing = sr.standing;
+        v.target_points = m.target_points > 0 ? m.target_points : m.points;
+        v.over = sr.over, v.won = sr.won;
+        const std::string list = mod_lists_[size_t(e.list)].file;
+        if (sr.over) {
+            series_.reset();
+            app.pop();
+            return app.push(make_mod_series_screen(app, list, music_, std::move(v), {}, {}));
+        }
+        app.push(make_mod_series_screen(app, list, music_, std::move(v), [this] { loading_t_ = 0, loading_ = [this] { run_series_race(app_); }; }, [this] {
+            series_.reset();
+            app_.pop();
+        }));
+    }
+
+    void run_series_race(App& app) {
+        if (!series_ || series_->over) return;
+        Series& sr = *series_;
+        const QuickEvent& e = events_[size_t(sr.event)];
+        const db::ModEvent m = mod_events_[size_t(e.mod)];
+        const db::ModEventRace rc = series_race(m, sr.next);
+        CustomRace grid = sr.grid;
+        grid.course = rc.course, grid.laps = rc.laps;
+        const int field = field_size(rc.course) - 1; // (a course of fewer cars: the first opponents)
+        if (int(grid.opponents.size()) > field) grid.opponents.resize(size_t(std::max(0, field)));
+        const s64 limit = m.goal == db::ModEvent::Goal::Time ? s64(std::max(1LL, m.time_ms - sr.time_ms)) : 0;
+        mod_aids_ = true;
+        struct Off {
+            bool& b;
+            ~Off() { b = false; }
+        } off{mod_aids_};
+        const std::string id = e.id, key = mod_key(e);
+        std::function<void(const race::CarState&, float)> on_step;
+        if (sr.style) on_step = [style = sr.style](const race::CarState& c, float dt) { style->step(c, dt); };
+        if (sr.style && sr.kudos && mod_lists_[size_t(e.list)].kudos)
+            next_kudos_so_far_ = kudos_so_far(*mod_lists_[size_t(e.list)].kudos, m, *sr.kudos, sr.style, sr.joker);
+        start_grid(app, grid, [this, id, key, m](const menu::RaceResult& r) {
+            if (r.watched || !series_ || series_->over) return;
+            series_result(m, id, key, r);
+        }, limit, on_step, &mod_events_[size_t(e.mod)], sr.style);
+    }
+
+    // A series race's result: the points, the time, and the series won or lost once the races left cannot change it.
+    void series_result(const db::ModEvent& m, const std::string& id, const std::string& key, const menu::RaceResult& r) {
+        Series& sr = *series_;
+        const int n = db::series_races(m);
+        ++sr.next;
+        const auto end = [&](bool won, std::string said) {
+            sr.over = true, sr.won = won, sr.said = std::move(said);
+            mod_last_[id] = sr.said;
+            if (won) mark_won(events_[size_t(sr.event)].list, key);
+            // Its Kudos: its time, place or points; its style over all its races.
+            const QuickEvent& qe = events_[size_t(sr.event)];
+            const ModList& list = mod_lists_[size_t(qe.list)];
+            if (sr.kudos && list.kudos) {
+                db::KudosRace k = *sr.kudos;
+                k.finished = r.finished, k.won = won;
+                k.result_ms = sr.time_ms, k.points = sr.points.empty() ? 0 : sr.points[0];
+                k.place = 0;
+                for (size_t i = 1; i < sr.points.size(); ++i) k.place += sr.points[i] > k.points;
+                if (sr.style) {
+                    sr.style->finish();
+                    k.slides = sr.style->slides(), k.slide_points = sr.style->slide_points(), k.penalty_points = sr.style->penalty_points();
+                }
+                keep_outcome(list.file + "#kudos:" + m.id, m, k.won, k.finished, k.result_ms);
+                const db::KudosParts raw = db::event_kudos_parts(*list.kudos, m, k), parts = sr.joker ? db::with_joker(raw) : raw;
+                keep_parts(list.file + "#kudos:" + m.id, parts);
+                char b[32];
+                std::snprintf(b, sizeof b, "%.1f", double(parts.total));
+                app_.config().set(kModEventsSection, list.file + "#kudos:" + m.id, b);
+                judge_special(list.file, m, sr.grid.car.label, parts.total);
+                settle_jokers(list, sr.joker); // (saves the config)
+                mod_last_[id] = sr.said += std::string(", Kudos ") + b + (sr.joker ? " (joker)" : "");
+                LOG_INFO("Quick race: Kudos skill %.1f, style %.1f (%d slides, %d points), penalty %.1f (%d points)", double(parts.skill),
+                         double(parts.style), k.slides, k.slide_points, double(parts.penalty), k.penalty_points);
+            }
+            LOG_INFO("Quick race: series %s over after %d races: %s", id.c_str(), sr.next, sr.said.c_str());
+        };
+        // (a championship from its page: its round's result and standings for its pages; not finished, the Kudos at once)
+        if (direct_go_ == ModListGo::Race && m.goal == db::ModEvent::Goal::Points && r.finished) {
+            std::vector<int> got(sr.points.size(), -1);
+            sr.last.clear();
+            for (size_t k = 0; k < r.order.size(); ++k) {
+                const menu::RaceResult::Finisher& f = r.order[k];
+                if (f.entry < 0 || f.entry >= int(got.size())) continue;
+                got[size_t(f.entry)] = db::series_points(int(k));
+                const long long ms = f.finished && f.time_ms != menu::kNoTime ? (long long)f.time_ms : (long long)f.estimate_ms;
+                sr.last.push_back({f.entry, ms, got[size_t(f.entry)]});
+            }
+            sr.round_points.push_back(got);
+            std::vector<int> order = sr.standing;
+            if (order.empty()) // (the first round: its finishing order, then any car not in it)
+                for (const ModSeriesView::Finisher& f : sr.last) order.push_back(f.entry);
+            for (int i = 0; i < int(got.size()); ++i)
+                if (std::find(order.begin(), order.end(), i) == order.end()) order.push_back(i);
+            const auto total = [&](int e) {
+                int t = 0;
+                for (const std::vector<int>& p : sr.round_points)
+                    if (size_t(e) < p.size() && p[size_t(e)] > 0) t += p[size_t(e)];
+                return t;
+            };
+            std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return total(a) > total(b); });
+            sr.standing = order, sr.pages = true;
+        }
+        if (!r.finished) {
+            sr.results.push_back(m.goal == db::ModEvent::Goal::Time ? "out of time" : "not finished");
+            return end(false, m.goal == db::ModEvent::Goal::Time ? "Out of time: not won" : "Not finished: not won");
+        }
+        if (m.goal == db::ModEvent::Goal::Time) {
+            sr.time_ms += r.time_ms;
+            sr.results.push_back(lap_text(r.time_ms) + " (" + lap_text(sr.time_ms) + " in all)");
+            if (sr.next >= n) end(sr.time_ms <= m.time_ms, sr.time_ms <= m.time_ms ? "In " + lap_text(sr.time_ms) + ": won" : std::string("Out of time: not won"));
+            return;
+        }
+        // The points by finishing order; the entries a smaller course left out keep theirs.
+        int cars = 0;
+        for (size_t k = 0; k < r.order.size(); ++k) {
+            const int entry = r.order[k].entry;
+            if (entry < 0 || entry >= int(sr.points.size())) continue;
+            const int got = db::series_points(int(k));
+            sr.points[size_t(entry)] += got;
+            if (entry == 0) sr.results.push_back(ordinal(int(k) + 1) + ", " + std::to_string(got) + (got == 1 ? " point" : " points"));
+            ++cars;
+        }
+        if (int(sr.results.size()) < sr.next) sr.results.push_back(ordinal(r.place + 1));
+        const db::SeriesState st = db::series_state(m, sr.points, n - sr.next, std::max(cars, 2));
+        const std::string pts = std::to_string(sr.points[0]) + " points";
+        // (the points goal: every round run, as a championship's; the most points: over once decided)
+        if (m.goal == db::ModEvent::Goal::Points && sr.next < n) return;
+        if (st == db::SeriesState::Won) end(true, pts + ": won");
+        else if (st == db::SeriesState::Lost || sr.next >= n) end(false, pts + ": not won");
     }
 
     void script_from_env() {
@@ -949,6 +1805,152 @@ private:
     std::map<std::string, bool> has_races_;
     std::unique_ptr<menu::Runtime> probe_;      // menus for the natives' answers on the setup page
     std::unique_ptr<menu::Runtime> race_menus_; // the last race's
+    // The mods' events (QuickEvent::mod), and each one's last result this visit by its id.
+    std::vector<db::ModEvent> mod_events_;
+    std::map<int, long long> allowed_ms_; // by mod event: its own time allowed, its goal's time the player's target
+    std::map<std::string, std::string> mod_last_;
+    std::optional<Series> series_; // the series being run (Page::Series)
+    struct ModList {
+        std::string file, title;
+        int slots = 0;
+        std::vector<db::ModCarChallenge> cars;
+        std::vector<db::ModEventChapter> chapters;
+        std::optional<db::ModEventList::Kudos> kudos; // ([kudos]: its events' races are worth Kudos)
+        std::map<std::string, float> car_cpf;
+        std::string help_font; // ([home]'s: the flythrough's caption)
+        std::shared_ptr<const db::ModRaceHud> race_hud; // ([race_hud]: its own race display, as its options say)
+        std::shared_ptr<const db::ModEventList> list;   // (all of it: its menus' look for the race's pause)
+    };
+
+    // An event with a time goal: its race's outcome kept for the page before the Kudos (make_mod_results_screen):
+    // `<list>#outcome:<id>` = won | failed | abandoned, the time made, the goal's (ms). `kudos_key`: `<list>#kudos:<id>`.
+    // A race to win against other cars (one race, `r` its result): the player's place (from 1), the target's (1), then each
+    // car in finishing order, "entry:label:ms" with ';' between (its time; not finished, its estimate; 0 none).
+    void keep_outcome(const std::string& kudos_key, const db::ModEvent& m, bool won, bool finished, long long result_ms,
+                      const menu::RaceResult* r = nullptr) {
+        const size_t hash = kudos_key.rfind("#kudos:");
+        if (hash == std::string::npos) return;
+        const std::string key = kudos_key.substr(0, hash) + "#outcome:" + kudos_key.substr(hash + 7);
+        if (m.goal == db::ModEvent::Goal::Win && m.more.empty() && r && r->order.size() > 1) {
+            std::string rows;
+            for (const menu::RaceResult::Finisher& f : r->order) {
+                const long long ms = f.finished && f.time_ms != menu::kNoTime ? (long long)f.time_ms : (long long)f.estimate_ms;
+                rows += (rows.empty() ? "" : ";") + std::to_string(f.entry) + ":" + f.car + ":" + std::to_string(ms);
+            }
+            app_.config().set(kModEventsSection, key, std::string(won ? "won" : finished ? "failed" : "abandoned") + ", " + std::to_string(r->place + 1) + ", " +
+                                                          std::to_string(std::max(1, m.target_place)) + ", " + rows);
+            return;
+        }
+        if (m.goal != db::ModEvent::Goal::Lap && m.goal != db::ModEvent::Goal::Time && m.goal != db::ModEvent::Goal::Average &&
+            m.goal != db::ModEvent::Goal::Overtake)
+            return;
+        char b[96];
+        // (an overtaking goal's: the cars overtaken and the target)
+        const long long goal = m.goal == db::ModEvent::Goal::Overtake ? (m.target_cars > 0 ? m.target_cars : m.cars) : m.time_ms;
+        std::snprintf(b, sizeof b, "%s, %lld, %lld", won ? "won" : finished ? "failed" : "abandoned", result_ms, goal);
+        app_.config().set(kModEventsSection, key, b);
+    }
+
+    // A race's Kudos parts kept for the results page (make_mod_results_screen): `<list>#kudos_parts:<id>` = skill, style,
+    // penalty, total, the event's Kudos before it ("-": none), and the page asked for when the race's screen comes back.
+    void keep_parts(const std::string& kudos_key, const db::KudosParts& p) {
+        const std::string before = app_.config().get(kModEventsSection, kudos_key).value_or("-");
+        char b[96];
+        std::snprintf(b, sizeof b, "%.1f,%.1f,%.1f,%.1f,%s", double(p.skill), double(p.style), double(p.penalty), double(p.total), before.c_str());
+        const size_t hash = kudos_key.find("#kudos:");
+        if (hash == std::string::npos) return;
+        app_.config().set(kModEventsSection, kudos_key.substr(0, hash) + "#kudos_parts:" + kudos_key.substr(hash + 7), b);
+        result_list_ = kudos_key.substr(0, hash), result_event_ = kudos_key.substr(hash + 7);
+    }
+
+    // A race's Kudos given ([kudos] jokers_*): the joker played on it spent, then the jokers the list's Kudos (all its
+    // chapters') now bring given; how many is kept for the results page (<list>#jokers_new). Saves the config.
+    void settle_jokers(const ModList& list, bool joker) {
+        gt3r::IniDocument& c = app_.config();
+        if (list.kudos && list.kudos->jokers_every > 0) {
+            db::Jokers j = db::parse_jokers(*list.kudos, c.get(kModEventsSection, list.file + "#jokers").value_or(""));
+            if (joker && j.held > 0) --j.held;
+            float total = 0;
+            for (const db::ModEventChapter& ch : list.chapters)
+                for (const db::ModEvent& ev : ch.events)
+                    if (const std::optional<std::string> v = c.get(kModEventsSection, list.file + "#kudos:" + ev.id)) total += std::strtof(v->c_str(), nullptr);
+            const int given = db::give_jokers(*list.kudos, j, total);
+            c.set(kModEventsSection, list.file + "#jokers", db::jokers_text(j));
+            c.set(kModEventsSection, list.file + "#jokers_new", std::to_string(given));
+            if (joker || given) LOG_INFO("Quick race: jokers %d held%s, %d given (Kudos %.1f, the next at %.1f)", j.held, joker ? " (one spent)" : "",
+                                         given, double(total), double(j.next));
+        }
+        app_.save_config();
+    }
+
+    // How a race counts its style and penalties ([kudos]: race/style_count.h).
+    static race::StyleRules style_rules(const db::ModEventList::Kudos& k) {
+        race::StyleRules sr;
+        sr.slide_speed = k.slide_speed, sr.full_speed = k.full_speed, sr.slide_angle = k.slide_angle, sr.slide_rate = k.slide_rate;
+        sr.levels = k.slide_levels, sr.wall_hit = k.wall_hit, sr.hard_wall = k.hard_wall, sr.car_hit = k.car_hit;
+        sr.hit_gap = k.hit_gap, sr.wall_points = k.wall_points, sr.hard_points = k.hard_points, sr.car_points = k.car_points;
+        return sr;
+    }
+
+    // A mod event's race as its Kudos ([kudos]) read it before it is run: its time allowed and target (a time goal), the
+    // car's CPF, the opponents and their mean CPF (the list's [car_cpf], 1 without).
+    db::KudosRace kudos_race(const ModList& list, const db::ModEvent& m, const QuickEvent& e, const CustomRace& grid) const {
+        db::KudosRace k;
+        const auto own = allowed_ms_.find(e.mod);
+        k.allowed_ms = own != allowed_ms_.end() ? own->second : m.time_ms, k.target_ms = m.time_ms;
+        k.target_cars = m.target_cars > 0 ? m.target_cars : m.cars;
+        k.target_place = m.target_place > 0 ? m.target_place : 1;
+        k.target_points = m.target_points;
+        const auto cpf = [&](const std::string& label) {
+            const auto c = list.car_cpf.find(label);
+            return c != list.car_cpf.end() ? c->second : 1.0f;
+        };
+        k.cpf = cpf(grid.car.label);
+        k.opponents = int(grid.opponents.size());
+        if (k.opponents == 1 && m.more.empty()) k.head_start_s = head_start_s_;
+        if (k.opponents > 0) {
+            float sum = 0;
+            for (const PickedCar& o : grid.opponents) sum += cpf(o.label);
+            k.opponents_cpf = sum / float(k.opponents);
+        }
+        return k;
+    }
+
+    std::vector<ModList> mod_lists_;
+    std::string only_group_, only_title_; // a front page's list: its categories' group, its title
+    std::string music_;                    // its pages' music (a host path, "" none)
+    int challenge_paint_ = -1, replace_ = 0, garage_pick_ = 0; // a car challenge's page's choices; a garage list's event's car
+    int aids_ = 0;          // a mod event's or car challenge's driving aids: 0 none, 1 the TCS, 2 the TCS and ASM ([quickrace] aids)
+    bool mod_aids_ = false; // start_grid for a mod event (its aids_)
+    ModListGo direct_go_ = ModListGo::Page; // an event's page asked for its race (or practice) at once
+    // The loading's words ([home] loading, in its item_font) at the bottom right of the black page, grey.
+    void draw_loading(App& app, Ui& ui) {
+        const int at = series_ ? series_->event : event_;
+        if (at < 0 || size_t(at) >= events_.size() || events_[size_t(at)].list < 0) return;
+        const ModList& l = mod_lists_[size_t(events_[size_t(at)].list)];
+        if (!l.list || !l.list->home || l.list->home->loading.empty()) return;
+        const db::ModEventList::Home& h = *l.list->home;
+        if (!loading_font_tried_) {
+            loading_font_tried_ = true;
+            if (!h.item_font.empty() && app.vfs() && loading_font_.load(app.renderer(), *app.vfs(), h.item_font) && h.item_scale > 0)
+                loading_font_.set_scale(h.item_scale);
+        }
+        if (!loading_font_.ok()) return;
+        const float px = float(Ui::kHeight) / 480.0f, x0 = (ui.width() - 640 * px) / 2;
+        const float x = x0 + float(h.loading_right) * px - loading_font_.width(h.loading, px);
+        loading_font_.draw(app.renderer(), h.loading, x, float(h.loading_y) * px, px, {0.6f, 0.6f, 0.6f, 1});
+    }
+    PictureFont loading_font_;
+    bool loading_font_tried_ = false;
+
+    // A race waiting on the black page as the game's loading would (direct_go_'s, a championship's next round).
+    static constexpr float kLoading = 1.5f;
+    std::function<void()> loading_;
+    float loading_t_ = 0;
+    bool joker_ = false; // a joker played on that race (its Kudos doubled, spent with its result)
+    int head_start_s_ = 0; // that race's head start (one opponent; seconds, below 0 the player's)
+    bool went_ = false, practice_ = false; // (that race started; a practice: its first race alone, not counted)
+    std::string result_list_, result_event_; // (keep_parts: the results page to show once back)
     // The custom race.
     CustomRace custom_;
     std::vector<CustomRace> saved_;
@@ -972,5 +1974,9 @@ private:
 } // namespace
 
 std::unique_ptr<Screen> make_quick_race_screen(App& app) { return std::make_unique<QuickRaceScreen>(app); }
+std::unique_ptr<Screen> make_mod_list_screen(App& app, const std::string& list, const std::string& music, bool garage, const std::string& event,
+                                             ModListGo go, long long goal_ms, bool joker, int head_start_s) {
+    return std::make_unique<QuickRaceScreen>(app, list, music, garage, event, go, goal_ms, joker, head_start_s);
+}
 
 } // namespace gt4r

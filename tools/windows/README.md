@@ -8,6 +8,7 @@ anything longer than one line goes in a script file). Everything lives in one fo
 
 | Script | What it does |
 |---|---|
+| `update.ps1 [-Force] [-NoBuild] [-Clean]` | (on a PC with its own git clone, run from it) Pulls the checked-out branch and the engine submodule, lists what changed, configures `build` if needed (Visual Studio 2022, x64; CMake 3.21+ from the PATH or `py -m cmake`) and builds `gt4r` and `gt4tool` (Release). `-Force` throws away local changes and follows a branch rebased on the remote. |
 | `send.sh <user>@<pc> [root]` | (on the other machine) Sends the checked-out commit with any uncommitted changes, the engine submodule's commit, and these scripts. |
 | `build.ps1 [-Clean]` | Brings `<root>\src` up to the sent sources (only changed files get a new time, so the build stays incremental) and builds `gt4r`, `gt4tool`, `gt4r_diff` and `gt4r_tests` (Visual Studio generator, Release, static SDL) in `<root>\build`. Lists the warnings of our own code. |
 | `test.ps1 [-Discs] [-Filter name]` | Runs `gt4r_tests`: without discs, or with every `.iso` in `<root>\discs` as `GT4R_DISC`. Writes `<root>\tests.log` / `tests-discs.log` and prints the summary and every `FAIL` line. |

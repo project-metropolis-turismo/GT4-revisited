@@ -1,4 +1,5 @@
 #include "gt4r/sim/ai/drivers.h"
+#include "gt4r/formats/course/course_city.h"
 
 #include "base/ee_math.h"
 #include "gt4r/sim/ai/drivers_prologue.h"
@@ -15,6 +16,7 @@
 #include <stdexcept>
 #include <cstdio>
 #include <cstdlib>
+#include <type_traits>
 
 namespace gt4r::sim::ai {
 
@@ -83,6 +85,10 @@ struct Field::Driver {
     int kind = 0;           // F+0x467: the driver's kind (0 racing)
     ex::Driver ai;          // Prologue's driver record (the fields above follow it)
     bool event_done = false; // (the event's percents on a pad's car its driver took over)
+    // Ours: a traffic car (set_traffic): its speeds held under `traffic_cap`, its arcs' times `traffic_corner`, out of the
+    // rubber band.
+    bool traffic = false;
+    F traffic_cap, traffic_corner;
 };
 
 struct Field::PrologueDrivers {
@@ -105,7 +111,15 @@ struct Field::Near {
     F threat_gap{1000.0f}, threat_rate{-1000.0f};
 };
 
-std::optional<course::AiData> Field::read(Disc& disc, const std::string& course) {
+std::optional<course::AiData> Field::read(Disc& disc, const std::string& course, const gt3r::Vfs* vfs) {
+    if (vfs) {
+        if (const std::optional<Bytes> data = vfs->read("crs/" + course + ".ad")) {
+            if (!course::AiData::looks_like(*data)) return std::nullopt;
+            return course::AiData::parse(*data);
+        }
+        if (const std::optional<Bytes> file = course::read_course([&](const std::string& f) { return vfs->read(f); }, course); file && course::CourseFile::looks_like_course(*file))
+            if (std::optional<course::AiData> a = course::ai_from_course(course::CourseFile::parse(*file), *file)) return a;
+    }
     gt3r::Volume& vol = disc.volume();
     const gt3r::Volume::Entry* e = vol.find("crs/" + course + ".ad");
     if (!e) { // Prologue: the lines and sets in the course file (ai_line_course.h)
@@ -120,8 +134,9 @@ std::optional<course::AiData> Field::read(Disc& disc, const std::string& course)
     return course::AiData::parse(data);
 }
 
-std::unique_ptr<Field> Field::open(Disc& disc, const std::string& course, const Session& session, std::span<const size_t> computer, const Pace& pace) {
-    const std::optional<course::AiData> data = read(disc, course);
+std::unique_ptr<Field> Field::open(Disc& disc, const std::string& course, const Session& session, std::span<const size_t> computer, const Pace& pace,
+                                   const gt3r::Vfs* vfs) {
+    const std::optional<course::AiData> data = read(disc, course, vfs);
     if (!data) throw std::runtime_error("ai: no driver file crs/" + course + ".ad");
     const Program program = Program::load(disc);
     return std::make_unique<Field>(session, *data, program, computer, pace);
@@ -465,6 +480,67 @@ Field::Probe Field::probe_get(size_t car) const {
     return p;
 }
 
+// ---- the plan in the car's record ------------------------------------------------------------------------------
+
+namespace {
+
+constexpr size_t kPlanD = 0x14, kCarBytes = 0x10A0; // the driver object in the car's record, the record's size
+
+// Each member of a driver's plan with its place in the car's record: f(offset, bytes, member). (The steering's rate F +0x484 is
+// the car's own, sim::store_car_record's; the driver's kind F +0x467 stays the race's.)
+template <class P, class V>
+void plan_fields(P& p, V&& f) {
+    for (size_t k = 0; k < 5; ++k) f(kPlanD + 4 * k, 4, p.pd_last[k]);
+    f(kPlanD + 0x18, 2, p.cooldown), f(kPlanD + 0x1A, 1, p.start_flag), f(kPlanD + 0x1B, 1, p.state);
+    f(kPlanD + 0x1C, 1, p.line), f(kPlanD + 0x1D, 1, p.next), f(kPlanD + 0x1E, 1, p.mode), f(kPlanD + 0x1F, 1, p.next_kind);
+    f(kPlanD + 0x20, 1, p.pit), f(kPlanD + 0x21, 1, p.prev_line), f(kPlanD + 0x22, 2, p.arc_ticks);
+    f(kPlanD + 0x24, 4, p.v_cur), f(kPlanD + 0x28, 4, p.v_next), f(kPlanD + 0x2C, 4, p.blend);
+    f(kPlanD + 0x30, 4, p.steer), f(kPlanD + 0x34, 4, p.throttle), f(kPlanD + 0x38, 4, p.brake);
+    f(kPlanD + 0x3C, 2, p.shift_lock), f(kPlanD + 0x3E, 1, p.reverse);
+    f(kPlanD + 0x43, 1, p.status), f(kPlanD + 0x44, 4, p.contact);
+    for (size_t k = 0; k < 8; ++k) f(kPlanD + 0x48 + k, 1, p.zone[k]);
+    f(kPlanD + 0x51, 1, p.follow), f(kPlanD + 0x52, 1, p.stop_count), f(kPlanD + 0x53, 1, p.threat);
+    f(kPlanD + 0x54, 4, p.offset), f(kPlanD + 0x58, 4, p.gap_left), f(kPlanD + 0x5C, 4, p.gap_right);
+    f(kPlanD + 0x60, 4, p.threat_gap), f(kPlanD + 0x64, 4, p.threat_rate), f(kPlanD + 0x68, 2, p.rand);
+    f(kPlanD + 0x6A, 1, p.chain), f(kPlanD + 0x6B, 1, p.state_hold);
+    f(kPlanD + 0xB8, 4, p.corner_mult), f(kPlanD + 0xBC, 4, p.brake_mult), f(kPlanD + 0xC0, 4, p.alongside_mult);
+}
+
+} // namespace
+
+void Field::store_plan(size_t car, std::span<u8> record) const {
+    if (prologue_ || !driver(car) || record.size() < kCarBytes) return;
+    const Probe p = probe_get(car);
+    plan_fields(p, [&](size_t at, size_t bytes, const auto& m) {
+        using T = std::remove_cvref_t<decltype(m)>;
+        u32 v = 0;
+        if constexpr (std::is_same_v<T, F>) v = m.bits;
+        else v = u32(m);
+        for (size_t k = 0; k < bytes; ++k) record[at + k] = u8(v >> (8 * k));
+    });
+}
+
+void Field::load_plan(size_t car, std::span<const u8> record) {
+    if (prologue_ || !driver(car) || record.size() < kCarBytes) return;
+    drivers_[car]->s = lines_.wrap_lap(session_->state(car).course_v);
+    Probe p = probe_get(car);
+    plan_fields(p, [&](size_t at, size_t bytes, auto& m) {
+        using T = std::remove_cvref_t<decltype(m)>;
+        u32 v = 0;
+        for (size_t k = 0; k < bytes; ++k) v |= u32(record[at + k]) << (8 * k);
+        if constexpr (std::is_same_v<T, F>) m = F::raw(v);
+        else if constexpr (std::is_same_v<T, bool>) m = v != 0;
+        else m = T(v);
+    });
+    if (p.v_next.bits == 0 || lines_.resolve(p.line) != p.line || lines_.resolve(p.prev_line) != p.prev_line) {
+        start_line(car, 7);
+        return;
+    }
+    // (the signed bytes)
+    p.follow = gt3r::s8(p.follow), p.threat = gt3r::s8(p.threat), p.status = gt3r::s8(p.status);
+    probe_set(car, p);
+}
+
 F Field::probe_corner_speed(size_t car, int i) { return corner_speed(*drivers_.at(car), i); }
 F Field::probe_braking(size_t car) { return braking(*drivers_.at(car)); }
 
@@ -599,7 +675,7 @@ void Field::bookkeeping_shift(Driver& d) {
     int i = d.next == count ? 0 : d.next;
     if (pts[size_t(i)].speed_adjust == -128) i = (i + 1) % count;
     d.next_kind = pts[size_t(i)].kind;
-    d.v_next = d.next_kind == 0 ? c.p.top_speed : corner_speed(d, i);
+    d.v_next = traffic_speed(d, d.next_kind == 0 ? c.p.top_speed : corner_speed(d, i), d.next_kind != 0);
 }
 
 // 0x467AA8: the plan made again from the car's place on its line.
@@ -618,7 +694,7 @@ void Field::replan(Driver& d) {
     int cur = (n + count - 1) % count;
     if (pts[size_t(cur)].speed_adjust == -128) cur = (cur - 1 + count) % count;
     d.next_kind = pts[size_t(cur)].kind;
-    d.v_next = d.next_kind ? corner_speed(d, cur) : c.p.top_speed;
+    d.v_next = traffic_speed(d, d.next_kind ? corner_speed(d, cur) : c.p.top_speed, d.next_kind != 0);
     bookkeeping_shift(d);
 }
 
@@ -1102,6 +1178,25 @@ std::optional<F> Field::least_target(size_t car) const {
     return d->v_next < d->v_cur ? d->v_next : d->v_cur;
 }
 
+void Field::set_traffic(size_t car, F cap, F corner) {
+    Driver* d = car < drivers_.size() ? drivers_[car].get() : nullptr;
+    if (!d) return;
+    d->traffic = true, d->traffic_cap = cap, d->traffic_corner = corner;
+    replan(*d);
+}
+
+bool Field::traffic_car(size_t car) const {
+    const Driver* d = car < drivers_.size() ? drivers_[car].get() : nullptr;
+    return d && d->traffic;
+}
+
+// Ours: a speed of the plan as a traffic car takes it (set_traffic); the plan's own otherwise.
+F Field::traffic_speed(const Driver& d, F v, bool arc) const {
+    if (!d.traffic) return v;
+    if (arc) v = v * d.traffic_corner;
+    return d.traffic_cap < v ? d.traffic_cap : v;
+}
+
 void Field::set_bspec_skill(size_t car, F corner, F brake, F alongside) {
     Driver* d = car < drivers_.size() ? drivers_[car].get() : nullptr;
     if (!d) return;
@@ -1301,14 +1396,38 @@ void Field::proximity() {
     for (size_t i = 0; i < n; ++i)
         for (size_t j = i + 1; j < n; ++j) {
             const ex::Car &a = session_->record(i), &b = session_->record(j);
-            if (a.ghost || b.ghost) continue;
-            if ((drivers_[i] && drivers_[i]->line == CourseLines::kPitStop) || (drivers_[j] && drivers_[j]->line == CourseLines::kPitStop)) continue;
-            if ((a.x535 & 0x10) != (b.x535 & 0x10)) continue;
+            // A pair that is not near: v1.01's cars keep whom they follow, SCCS-60002 v1.00's (0x3F4090) let go.
+            const auto apart = [&] {
+                if (!session_->simplified_chinese()) return;
+                if (near_[i].follow == int(j)) near_[i].follow = -1;
+                if (near_[j].follow == int(i)) near_[j].follow = -1;
+            };
+            if (a.ghost || b.ghost) {
+                apart();
+                continue;
+            }
+            if ((drivers_[i] && drivers_[i]->line == CourseLines::kPitStop) || (drivers_[j] && drivers_[j]->line == CourseLines::kPitStop)) {
+                apart();
+                continue;
+            }
+            if ((a.x535 & 0x10) != (b.x535 & 0x10)) {
+                apart();
+                continue;
+            }
             const F dx = b.pos.x - a.pos.x, dy = b.pos.y - a.pos.y, dz = b.pos.z - a.pos.z;
             const F dist = gt3r::ee::sqrt(dx * dx + dy * dy + dz * dz);
-            if (F::raw(0x42C80000) < dist) continue;
-            if (dz < -(b.p.body_height + k::five)) continue;
-            if (a.p.body_height + k::five < dz) continue;
+            if (F::raw(0x42C80000) < dist) {
+                apart();
+                continue;
+            }
+            if (dz < -(b.p.body_height + k::five)) {
+                apart();
+                continue;
+            }
+            if (a.p.body_height + k::five < dz) {
+                apart();
+                continue;
+            }
             F ua, va, ub, vb;
             ua = ua + a.fwd.x * dx, va = va + a.lat.x * dx, ub = ub - b.fwd.x * dx, vb = vb - b.lat.x * dx;
             ua = ua + a.fwd.y * dy, va = va + a.lat.y * dy, ub = ub - b.fwd.y * dy, vb = vb - b.lat.y * dy;
@@ -1737,7 +1856,7 @@ void Field::rubber_band() {
     const F lap(lines_.lap()), one = kOne;
     auto scale = [&](size_t r, size_t car, F prev) {
         F s = one;
-        if (!cars.finished(car)) {
+        if (!cars.finished(car) && !traffic_car(car)) { // (ours: a traffic car keeps its pace)
             // 0x365910: the reference's lead in whole laps and metres, a lap taken over where the two disagree in sign.
             int laps = cars.state(r).lap - cars.state(car).lap;
             F gap = course_s(r) - course_s(car);

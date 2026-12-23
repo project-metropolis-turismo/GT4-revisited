@@ -594,10 +594,31 @@ call the harness makes (§9).
   brings its record's (+0x498 of it); a Gran Turismo mode race's opponents all 0.
 - **The wheels' emits (0x3668F0 / 0x3667A8, phase 19 after 0x344040).** Each wheel of the layout (a category 6 car: each of
   its two groups once, at the middle of the pair, by the wheel whose ground record +0x14 is larger) hands a 0x3C-byte
-  record to the course's smoke (0x395C70) and, on a triangle whose flags have bit 5, spray (0x395C98) pools: +0x00 the
-  wheel, +0x04 its surface, +0x08 the point, +0x14 heading + steer, +0x18 .. +0x28 the ground (+0x28 less its normal y x
-  0.05), +0x2C wheel +0xBC, +0x30 the slip ratio, +0x34 the hub's and +0x38 the rim's speed. Nothing of the car is written.
-  ❓ A triangle with bit 5: none met on the courses tried.
+  record to the course's smoke (0x395C70) and, on a triangle whose flags have bit 5, to its leaf maker (0x395C98): +0x00 the
+  wheel, +0x04 its surface, +0x08 the point (the hub's x and z, the car's +0x104 / +0x108 plus the wheel's +0x0C / +0x10, at
+  the wheel's ground height +0x8C: ours the hub's x and z on the road under it, for the smoke and the leaves), +0x14 heading +
+  steer, +0x18 .. +0x28 the ground (+0x28 less its normal y x 0.05), +0x2C wheel +0xBC, +0x30 the slip ratio, +0x34 the hub's
+  and +0x38 the rim's speed. Nothing of the car is written.
+  The courses with such triangles: `autumn`, `r_autumn` (1,312 each), `mini`, `r_mini` (372 each); Prologue's `mini`.
+- **The sparks and the leaves** (`race/race_particles.*`; the ParticleManager: Gran Turismo 4 0x3C1EC0, its step 0x3C2780, its
+  draw 0x3C2838; Prologue 0x3994B8, 0x399DB0, 0x399E68). One pool of 128 for both; a full pool makes no more. Drawn at the
+  picture's full size before the smoke, in the one-player view and the photos, not in a split screen's halves. The particles'
+  motion and draw are the shared engine's (`sim/exact/sparks.*`, `leaves.*`), with these numbers:
+  - Sparks (RaceCarModel::vf34 0x390980, Prologue's vf31 0x3A5690): a car at 100 km/h or more whose body is over a paved
+    road (materials 0, 1, 7, 9 and Gran Turismo 4's 10, 11, 12). Each spark point of its model (model.md, info +0x30) that is
+    below the road's plane throws 200 sparks a metre of depth, 5 to 20, from 5 cm above a plane they then bounce on: the
+    plane under the car's wheels in Gran Turismo 4 (0x390660), the road's in Prologue.
+  - A spark's numbers are Gran Turismo 3's but the largest half-width, 2 cm (3), the density, 300 (500), and Gran Turismo 4's
+    kick, 0.0085 (0.025, Prologue's too).
+  - Leaves (0x3C2160, Prologue 0x399790): for a wheel on ground with bit 5, (the rim's speed less the hub's) x a random 0.5 ..
+    0.95; from 2 m/s on one leaf a step. It starts with 0.85 of the car's velocity and that speed at 75 to 85 degrees from the
+    ground's normal, behind a spinning wheel and ahead of a locked one. One of eight shapes, 1 g, 10 to 14 cm across, a
+    plate that turns and falls in the air, gone below the ground.
+  - A leaf's light: the course's car light 0 by the road's light under the wheel that threw it, over the picture's scale (`Env0`
+    +0x38). 🔎 Prologue's, taken as the same.
+  - Here they follow the cars shown, so replays have them; their random numbers are their own, not the race's register. They
+    come with the tire smoke: the race's smoke setting off, there are none.
+  - A film keeps them (photo.md "Films", `PTCL`) and developing it puts them back.
 - **The course's smoke pool** (0x3E75E8 a puff, 0x3E7A58 the step from RacePS2Base::vf74, 0x3E8BA8 a puff's color) runs
   the shared engine's tire smoke rules (`TyreSmoke`): the kind by the surface from the table 0x6A3A00 (0, 0, 1, 2, 3, 4,
   5, then 0 to 11 and 5 from 12 on), none when the kind's opacity (Env0 +0x4D0 + 0x44 k + 0x0C) is under 0.01 or the
@@ -609,7 +630,11 @@ call the harness makes (§9).
   original's chase view off Tsukuba's first corner (reference `10-sound/tsukuba_start_chase_view_throttle_held.mp4`, the
   Ka at 31 mph on the dirt) shows a faint brown haze behind the car in a few frames only. Our wheels hand the pool the
   program's +0xBC (`WheelState::smoke`). ❓ The per-kind counter 0x3E75E8 keeps at the pool's +0x08 + 4 k (back to 0
-  past +0x40) has no reader found; the distance fade of a course with Env0 +0x10 bit 0x40000 is not read.
+  past +0x40) has no reader found.
+- **A puff's light and fade** (the same in Prologue: 0x39E818, 0x39FCC0). Its color is the kind's x (s + (1 - s) x a), s the
+  course's Env0 +0x910 and a the sun's light on the road under the wheel that made it (the emit's +0x18); it keeps it for its
+  life. On a course with Env0 +0x10 bit 18 (0x40000) its alpha is multiplied by the visibility of the course's fog at its depth
+  (course.md, Env0 +0x70 / +0x74), its color not fogged: 49 of Gran Turismo 4's courses, none of Prologue's.
 - **The spring rate (0x35D248)** is the axle's, but for a car of category 1 (none on the US disc) sitting down (car +0x788
   not 0): the wheels give up their springs in turn, seven steps apart, in an order by the car's index.
 - **Between phases 12 and 13**, 0x3F12B0 and 0x3F1368 run only while the race object's virtual 83 answers yes (0x3C0E78:
@@ -960,11 +985,14 @@ by the routines that address them).
 
 ### The releases
 
-Three Gran Turismo 4 programs are told apart, each by the raw code of the three routines above as it has them
-(`sim::release_of`): **SCUS-97328 v1.01** (NTSC-U/C), **SCES-51719 v1.00** (PAL) and **SCPS-17001 v1.05** (NTSC-J). Each
+Four Gran Turismo 4 programs are told apart, each by the raw code of the three routines above as it has them
+(`sim::release_of`): **SCUS-97328 v1.01** (NTSC-U/C), **SCES-51719 v1.00** (PAL), **SCPS-17001 v1.05** (NTSC-J) and **SCCS-60002 v1.00** (Simplified Chinese). Each
 is served its own tables: v1.01's with that release's own values written over them, every table still named by its
 v1.01 address (`program_tables.cpp`, `own_values`, `kGaps`, `kRates`; each release's tables pinned by a hash). Another GT4
-build is served v1.01's and its differences are logged. `gt4tool tables <disc>` shows the check, and
+build is served v1.01's and its differences are logged. **Korea's SCKA-30001 v1.00** is such a build: v1.01's code and data
+moved (its program 256 bytes shorter; 260 of v1.01's 27,794 routines changed, nearly all of them menu widgets, text
+drawing, the race display and the results), all 15 tables found by their routines and equal to v1.01's, so it races on
+v1.01's rules. `gt4tool tables <disc>` shows the check, and
 `gt4tool regions <disc> map` finds every v1.01 routine in a disc's program, for the code comparison below.
 
 - **Europe** has the same data layout as v1.01, with its code moved. Its program steps **50 times a second**: dt 1/50 in
@@ -1004,6 +1032,40 @@ build is served v1.01's and its differences are logged. `gt4tool tables <disc>` 
   classes). Europe's are read in full: the 50 Hz conversions (every changed constant or step count is v1.01's x 5/6 or
   x 6/5, rounded), field offsets, and the rules above. Japan's are read routine by routine, checked through Japan's own program
   (below), and listed under "Japan's rules" as they are ported.
+
+### The Simplified Chinese release's rules (SCCS-60002 v1.00)
+
+The Simplified Chinese program is a later build of v1.01's: 27,657 of v1.01's 27,795 routines are paired with one of its own, and about 35 of the
+5,800 in the race's part changed. Its tables are v1.01's values. Four of them are not in one piece there (`program_tables.cpp`,
+`kParts`): the race globals (0x623108, 0x623198), the car globals (0x623320, 0x62326C, 0x623524), the drivers' pace and on (0x623090,
+0x624DA8, 0x624DC8), the tire curve and materials (0x6250D8, 0x623138, 0x6250E8). It has no bytes for the special cars' rows
+(0x6205C8) nor the two-wheelers' lean (0x620730 on).
+
+What changed in the race, from the programs' code side by side:
+
+- ✔ **Which cars are near which** (0x3F4090, v1.01 0x3F4638): two cars that are not near (more than 100 m apart, one of them on
+  the pit lane, a ghost) let go of each other; v1.01's keep whom they follow. `rules::proximity`, `Field::proximity`.
+- The special cars (category 6) and the two-wheelers (wheel layout 1) have no code: their parts of the input (0x353238), the
+  tires (0x35C0A0), the body (0x3668F8, 0x366B38, 0x373EA8, 0x3747C0) and the converter (0x36B0B0) are gone. No car of the US,
+  Japanese or Simplified Chinese disc is one, so nothing here differs for them.
+- A four wheel drive system 9 (layout 11, 0x355560, with its own center coupling in the axle step 0x376CB0) is new. No car of
+  the Simplified Chinese disc has it (systems 0 .. 5), and it is not written here.
+- The converter gives a car of no track width (P +0x1C) no load transfer instead of dividing by it. No car has none.
+- The place on a driving line a car starts from (0x46A650, v1.01 0x46ADE8) is looked for at most 3 m further on (v1.01: until
+  found).
+
+❓ The interpreter has no address map for this program, so its races are not compared with ours step by step.
+
+### The Traditional Chinese release (SCAJ-30007 v1.01)
+
+Its program is another build of Japan's (SCPS-17001 v1.05), its data 0x80 bytes before: `Release::Japan` serves it
+(`traditional_chinese_build` tells it apart where a place in the program matters). With the two programs' instructions lined up, about a
+dozen places differ. None is a rule of the race: the language it starts in (0x102760), the network's set of frames, the streaming
+of pictures, a few routines compiled in another order. The search for a place on a driving line (0x45CD58, Japan's 0x45CE68) does
+not start its result at the car's own place; the result is written before it is read, so it is the same. The tables are Japan's,
+every byte.
+
+❓ The interpreter has no address map for this program, so its races are not compared with ours step by step.
 
 ### Japan's rules (SCPS-17001 v1.05)
 

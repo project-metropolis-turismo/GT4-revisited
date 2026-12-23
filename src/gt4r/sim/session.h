@@ -134,6 +134,12 @@ public:
     // A car's crossings of the line as its race counts them (F + 0x4AC: the rolling start's pace and the pad's lap read it).
     void set_crossings(size_t car, int n);
     int crossings(size_t car) const; // as set, else by the session's own laps
+    // Whether set_crossings, set_back_crossings, set_rank or count_rolling would change anything now (false: the call leaves
+    // the session as it is; a race's log leaves such a call out).
+    bool crossings_change(size_t car, int n) const;
+    bool back_crossings_change(size_t car, u8 n) const { return car < cars_.size() && (back_.size() < cars_.size() || back_[car] != n); }
+    bool rank_change(size_t car, int place) const;
+    bool rolling_counts(size_t car) const;
     // A car's backward crossings of the line not yet taken back (F + 0x4B0, the lap step 0x358608: +1 over the line backwards,
     // at most 250; a forward crossing takes one back instead of counting a lap): the pits read it (0x343C20). 0 unless set.
     void set_back_crossings(size_t car, u8 n) {
@@ -169,6 +175,8 @@ public:
     // (0x34DB30, rules_start's start_hold). 0: none.
     void set_start_delay(size_t car, u32 steps);
     double time() const { return double(steps_) * double(kStep); }
+    // Seconds of steps run at all, the start's countdown's too (the race display's animations).
+    double run_time() const { return double(run_steps_) * double(kStep); }
     const RoadGround& ground() const { return *ground_; }
     // A car's record in the vehicle step (the engine's mirror of the car record).
     const gt3r::sim::exact::Car& record(size_t i) const { return cars_[i]; }
@@ -187,6 +195,8 @@ public:
     u8 course_kind() const { return course_kind_; }
     // SCPS-17001 v1.05's program: its own rules where they differ from v1.01's.
     bool japan() const { return japan_; }
+    // SCCS-60002 v1.00's: cars that are not near each other let go of each other (rules::proximity).
+    bool simplified_chinese() const { return simplified_chinese_; }
     bool gt4_rules() const { return gt4_rules_; }
     // Whether the session runs Gran Turismo 4 Prologue's own step (its program recognized; rules_prologue.h).
     bool prologue_rules() const { return prologue_.has_value(); }
@@ -337,6 +347,17 @@ public:
     void set_ghost(size_t car, bool on);
     // A car alone on this course as it stands now: its record, its body and the race's tables (a prediction runs on from it).
     std::unique_ptr<Session> solo(size_t car) const;
+    // What a race gives a car each step besides its controller's frame, which a copy of the car run alone (solo) has no one to
+    // give it: the driving line's heading and mode its driver plans (set_line_heading; the active steering reads them) and
+    // the pit flow's flags (F +0x535 less bit 4, the session's own: bit 0 the line crossed). given() reads them as they stand;
+    // give() sets them for the coming step.
+    struct Given {
+        std::optional<gt3r::ee::F> line_heading;
+        u8 line_mode = 0;
+        u8 pit_flags = 0;
+    };
+    Given given(size_t car) const;
+    void give(size_t car, const Given& g);
     // What phase 14 gave a car as its slipstream (F + 0x59C), and to give a car: a prediction runs alone, its race knows who is
     // ahead of it. And the driving line's heading and mode as the car's caller gave them.
     gt3r::ee::F slipstream(size_t car) const { return car < cars_.size() ? cars_[car].slip_target : gt3r::ee::F(); }
@@ -426,6 +447,7 @@ private:
     bool holding_ = false;            // (hold_once's step)
     bool gt4_ready_ = false, gt4_rules_ = false;
     bool japan_ = false; // SCPS-17001 v1.05's program: its own rules where they differ (docs/specs/physics.md "Japan's rules")
+    bool simplified_chinese_ = false; // SCCS-60002 v1.00's (docs/specs/physics.md "The Simplified Chinese release's rules")
     // Prologue's program: its own step (rules_prologue.h) in place of the engine's routines it does not share.
     std::optional<prologue::Tables> prologue_;
     std::vector<prologue::CarPart> prologue_cars_;
@@ -452,7 +474,7 @@ private:
     bool loose_ = false;
     u8 course_kind_ = 0, course_road_ = 0;
     float pending_ = 0;
-    u64 steps_ = 0;
+    u64 steps_ = 0, run_steps_ = 0;
     std::vector<u8> posed_;
     std::vector<Shown> shown_;
     std::vector<CarContact> car_contacts_;

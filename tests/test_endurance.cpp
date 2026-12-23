@@ -79,7 +79,7 @@ TEST(endurance_time_limit_finish) {
     s.start = race::StartType::None, s.laps = 0, s.lap_length = kLap, s.limit_ms = 60000;
     race::RaceFlow flow(s, f.cars);
     race::ResultBoard board;
-    board.begin(3, 0, "Lap", "Laps", true);
+    board.begin(3, 0, {}, true);
     std::vector<size_t> order;
     s64 leader_at = -1;
     for (int i = 0; i < 20000 && !flow.everyone_finished(); ++i) {
@@ -102,7 +102,7 @@ TEST(endurance_time_limit_finish) {
     // Two on the winner's laps: the second its gap.
     Field g({2.0f, 1.99f}, 2);
     race::RaceFlow flow2(s, g.cars);
-    board.begin(2, 0, "Lap", "Laps", true);
+    board.begin(2, 0, {}, true);
     for (int i = 0; i < 20000 && !flow2.everyone_finished(); ++i) {
         g.step();
         const race::RaceFlow::Events ev = flow2.step(g.cars);
@@ -142,7 +142,7 @@ TEST(endurance_qualify_places) {
     CHECK(race::qualify_places(best) == std::vector<int>({3, 1, 5, 2, 4, 0}));
     const std::vector<s64> none{-1, -1, -1};
     CHECK(race::qualify_places(none) == std::vector<int>({0, 1, 2}));
-    CHECK(race::qualify_start_distance(0) == -300 && race::qualify_start_distance(5) == -420);
+    CHECK(race::qualify_start_distance(0) == -300 && race::qualify_start_distance(1) == -500 && race::qualify_start_distance(5) == -1300);
 }
 
 // The arcade's "Passing pit lane" penalty: F +0x62E is one byte for the hits' penalty and the pit flow; the session's mark is
@@ -300,4 +300,34 @@ TEST(endurance_sector_bars) {
     CHECK(race::sector_color(0, false, 0, 3) == 0x80282828u && race::sector_color(1, false, 0, 3) == 0x80181818u);
     CHECK(race::sector_color(0, true, 0, 3) == 0x803232FFu);
     CHECK(race::sector_color(0, true, 2, 3) == 0x80650000u && race::sector_color(0, true, 1, 3) == 0x804C197Fu);
+}
+
+// The 1000 km races run their rows' laps (+0x43, past 99): the Suzuka 1000km 172, the Fuji 1000km 228, as the race screen sets
+// them up from the event (db::find_event, db::event_laps).
+TEST(endurance_event_laps_range) {
+    CHECK(db::event_laps(0) == 1);
+    CHECK(db::event_laps(99) == 99);
+    CHECK(db::event_laps(172) == 172);
+    CHECK(db::event_laps(255) == 255);
+    CHECK(db::event_laps(300) == 255);
+}
+
+TEST(endurance_long_events_laps) {
+    Disc* disc = nullptr;
+    for (Disc* d : test::reference_discs())
+        if (d->info().game == Game::GT4 && d->info().region == "us") disc = d;
+    if (!disc) SKIP("needs the Gran Turismo 4 US disc (GT4R_DISC)");
+    gt3r::Volume* vol = &disc->volume();
+    const auto read = [vol](const std::string& path) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = vol->find(path);
+        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
+    };
+    db::SpecDb db(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    const db::RaceEvents events(db, read);
+    const std::optional<db::RaceEvent> suzuka = db::find_event(events, "en_suzuka1000_0001", disc->info().region);
+    const std::optional<db::RaceEvent> fuji = db::find_event(events, "en_fuji1000_0001", disc->info().region);
+    CHECK(suzuka && fuji);
+    if (!suzuka || !fuji) return;
+    CHECK(db::event_laps(suzuka->laps) == 172);
+    CHECK(db::event_laps(fuji->laps) == 228);
 }

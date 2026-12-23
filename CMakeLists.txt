@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(GT4Revisited VERSION 0.1.1 LANGUAGES C CXX)
+project(GT4Revisited VERSION 0.2.1 LANGUAGES C CXX)
 
 # GT4 Revisited: a reimplementation of the Gran Turismo 4 engine on GT3 Revisited's engine.
 # No game data is part of this project; everything is read at runtime from the user's own
@@ -34,6 +34,8 @@ endif()
 
 # SDL3, zlib and libchdr, found or fetched the way GT3 Revisited does (iOS: always SDL built from source).
 include(${GT3R_DIR}/cmake/Dependencies.cmake)
+# Speex's decoder (before the warning flags below: its own sources build without them).
+include(cmake/Speex.cmake)
 
 if(MSVC)
   # /MP: Visual Studio's MSBuild compiles a project's files one at a time without it (CI's Windows build
@@ -120,19 +122,30 @@ add_custom_command(OUTPUT ${GT4R_APP_ICON_SRC}
   VERBATIM)
 add_library(gt4r_app_icon STATIC ${GT4R_APP_ICON_SRC})
 # Its UI toolkit (src/app there is the GT3 game's executable; these files are the
-# game-independent part).
+# game-independent part), and the online lobby without a game (its side is app/screen_online.cpp).
 set(GT3R_UI_SOURCES ${GT3R_DIR}/src/app/ui.cpp ${GT3R_DIR}/src/app/ui_font.cpp ${GT3R_DIR}/src/app/button_prompts.cpp ${GT3R_DIR}/src/app/text_keyboard.cpp
-    ${GT3R_DIR}/src/app/screen_touch_overlay.cpp) # (and the on-screen controls of phones and tablets)
+    ${GT3R_DIR}/src/app/screen_touch_overlay.cpp # (and the on-screen controls of phones and tablets)
+    ${GT3R_DIR}/src/app/menu_widgets.cpp ${GT3R_DIR}/src/app/online_lobby.cpp
+    ${GT3R_DIR}/src/app/camera_editor.cpp) # (and the camera editor, Settings -> Cameras)
 
 # ---------------------------------------------------------------------------
 # GT4 Revisited: everything under src/gt4r except the executable (src/gt4r/app).
 # ---------------------------------------------------------------------------
+# The game's version: project(GT4Revisited VERSION x.y.z) is the only source, plus a suffix for
+# builds that are not releases (-DGT4R_VERSION_SUFFIX=-nightly.20261201, -dev): the game shows it,
+# and the online checks count such a build as x.y.z, older than the x.y.z release (the update
+# notice shows once that release is out).
+set(GT4R_VERSION_SUFFIX "" CACHE STRING "Suffix for builds that are not releases, e.g. -dev (empty for releases)")
+if(NOT GT4R_VERSION_SUFFIX STREQUAL "" AND NOT GT4R_VERSION_SUFFIX MATCHES "^-[A-Za-z0-9.]+$")
+  message(FATAL_ERROR "GT4R_VERSION_SUFFIX must look like -dev (got '${GT4R_VERSION_SUFFIX}')")
+endif()
+set(GT4R_VERSION "${PROJECT_VERSION}${GT4R_VERSION_SUFFIX}")
 configure_file(${CMAKE_SOURCE_DIR}/cmake/gt4r_version.h.in ${CMAKE_BINARY_DIR}/generated/gt4r_version.h @ONLY)
 file(GLOB_RECURSE GT4R_ENGINE_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/gt4r/*.cpp)
 list(FILTER GT4R_ENGINE_SOURCES EXCLUDE REGEX "/src/gt4r/app/")
 add_library(gt4r_engine STATIC ${GT4R_ENGINE_SOURCES})
 target_include_directories(gt4r_engine PUBLIC src)
-target_link_libraries(gt4r_engine PUBLIC gt3r_engine)
+target_link_libraries(gt4r_engine PUBLIC gt3r_engine PRIVATE speexdec)
 if(IOS)
   set_target_properties(gt4r_engine PROPERTIES STATIC_LIBRARY_OPTIONS ${GT3R_LIBTOOL_QUIET})
 endif()
@@ -157,6 +170,10 @@ if(GT4R_BUILD_TOOLS AND NOT IOS) # (no command-line tools or tests on a phone)
   file(GLOB GT4TOOL_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/gt4tool/*.cpp)
   add_executable(gt4tool ${GT4TOOL_SOURCES})
   target_link_libraries(gt4tool PRIVATE gt4r_engine)
+  # crstool: a course file and its drivers' file read from the host's disk with the game's own readers (courses made
+  # outside the game, such as the mods' courses).
+  add_executable(crstool tools/crstool/crstool.cpp)
+  target_link_libraries(crstool PRIVATE gt4r_engine)
   # A developer's check: routines of the user's own program run in the shared engine's interpreter, against ours.
   file(GLOB GT4DIFF_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/gt4diff/*.cpp)
   set(GT3R_EE ${GT3R_DIR}/tools/diffharness)

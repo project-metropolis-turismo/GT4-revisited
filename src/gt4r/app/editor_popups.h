@@ -42,10 +42,12 @@ struct ChoicePopup {
     std::vector<Item> items;
     int sel = 0, top = 0;
     std::function<void(int)> done;
+    std::function<void()> back; // the list before this one, opened again on cancel (set after open; none: cancel closes)
     std::string typed;
 
     void open(std::string t, std::vector<Item> list, int now, std::function<void(int)> f) {
         title = std::move(t), items = std::move(list), sel = std::clamp(now, 0, std::max(0, int(items.size()) - 1)), done = std::move(f), active = !items.empty();
+        back = nullptr;
         top = sel - kRows / 2, typed.clear();
         clamp_top();
     }
@@ -57,19 +59,29 @@ struct ChoicePopup {
     }
     void choose(int i) {
         active = false;
+        back = nullptr;
         if (const auto f = std::move(done); f && i >= 0 && i < int(items.size())) f(i);
     }
+    // Triangle: back to the list before, or closed when there is none.
+    void cancel() {
+        active = false;
+        const auto f = std::move(back);
+        back = nullptr;
+        if (f) f();
+    }
+    // Closed, whatever list came before.
+    void close() { active = false, back = nullptr; }
     void move(int d) { sel = std::clamp(sel + d, 0, int(items.size()) - 1), show(); }
     void update(const MenuInput& m) {
         if (const int v = m.vertical()) move(v), typed.clear();
         if (m.pressed(PadButton::L1) || (m.horizontal() < 0)) move(-kRows);
         if (m.pressed(PadButton::R1) || (m.horizontal() > 0)) move(kRows);
-        if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) active = false;
+        if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) cancel();
         else if (m.pressed(PadButton::Cross)) choose(sel);
     }
     // Letters typed go to the first item that has them.
     void key(const SDL_KeyboardEvent& k) {
-        if (k.scancode == SDL_SCANCODE_ESCAPE) active = false;
+        if (k.scancode == SDL_SCANCODE_ESCAPE) cancel();
         else if (k.scancode == SDL_SCANCODE_RETURN || k.scancode == SDL_SCANCODE_KP_ENTER) choose(sel);
         else if (k.scancode == SDL_SCANCODE_UP) move(-1);
         else if (k.scancode == SDL_SCANCODE_DOWN) move(1);
@@ -95,8 +107,9 @@ struct ChoicePopup {
     void render(Ui& ui, gt3r::HitList& hits) {
         const int n = std::min(kRows, int(items.size()));
         const bool pictures = !items.empty() && !items[0].picture.empty();
-        gt3r::UiRect r = popup_panel(ui, hits, pictures ? 560 : 420, 36 + float(pictures ? std::max(n, 7) : n) * 17, title);
-        picture = {r.x + 416, r.y + 28, pictures ? 132.0f : 0.0f, 99};
+        // (a car's icon, app/car_icon.h: 60 x 36)
+        gt3r::UiRect r = popup_panel(ui, hits, pictures ? 490 : 420, 36 + float(pictures ? std::max(n, 3) : n) * 17, title);
+        picture = {r.x + 416, r.y + 28, pictures ? 60.0f : 0.0f, 36};
         r.w = 420;
         if (!typed.empty()) ui.text_right(r.x + r.w - 12, r.y + 9, typed, colors::kText);
         for (int i = top; i < std::min(int(items.size()), top + kRows); ++i) {

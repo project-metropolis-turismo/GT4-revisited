@@ -1,8 +1,8 @@
 #pragma once
 
 // PCSX2 texture packs made into a mod (formats/pcsx2_textures.h in the shared engine): each picture of the pack's replacements/ is
-// recognized by PCSX2's dump of the same name, as one of the textures a pack replaces (settings/texture_files.h), and saved in the
-// mod's textures/ under that texture's key.
+// recognized as one of the textures a pack replaces (settings/texture_files.h) by its name, the name PCSX2 gives that texture,
+// or else by PCSX2's dump of the same name, and saved in the mod's textures/ under that texture's key.
 
 #include "gt4r/settings/texture_files.h"
 
@@ -27,6 +27,11 @@ void textures_named(const std::string& name, const FileReader& read, const std::
 std::string pcsx2_pack_folder(const std::string& picked, const std::string& serial);
 // The mod's folder name for a pack folder: "pcsx2_" and the folder's name in lower case ("pcsx2_scus_97328").
 std::string pcsx2_mod_id(const std::string& pack);
+
+// Whether a PCSX2 pack's pictures (their PCSX2 names and files) are drawn narrow for a TV that stretches the console's picture to
+// 16:9: at least 20, and a tenth of those whose disc size the name gives, 4/3 wider in shape than the disc's picture (PNG sizes
+// read from the files' headers).
+bool squeezed_for_16_9(const std::vector<std::pair<std::string, std::string>>& pictures);
 
 struct Pcsx2Conversion {
     bool ok = false;      // a picture converted

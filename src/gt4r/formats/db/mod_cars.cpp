@@ -6,6 +6,7 @@
 
 #include "base/config.h"
 #include "base/file.h"
+#include "vfs/mod_wheels.h"
 
 #include <algorithm>
 #include <cmath>
@@ -322,6 +323,24 @@ std::optional<ModCarDef> parse_mod_car(std::string_view text, std::string* error
                 else if (key == "lower_mm") {
                     if (const auto n = num()) d.model_lower_mm = float(*n);
                 } else known = false;
+            } else if (sn.rfind("material.", 0) == 0) {
+                // [material.<name>]: the settings of the body's materials whose names contain <name>
+                const std::string name = sec.name.substr(9);
+                if (name.empty()) return fail("[" + sec.name + "]: give a material name ([material.paint])");
+                auto it = std::find_if(d.materials.begin(), d.materials.end(),
+                                       [&](const gt3r::GlbMaterialSettings& m) { return to_lower(m.name) == to_lower(name); });
+                if (it == d.materials.end()) it = d.materials.insert(d.materials.end(), gt3r::GlbMaterialSettings{name});
+                std::string e;
+                const int r = gt3r::parse_glb_material_key(*it, key, v, &e);
+                if (r < 0) return fail("[" + sec.name + "] " + e);
+                known = r > 0;
+            } else if (sn == "lamps") {
+                std::string e;
+                const int r = gt3r::race::parse_lamps_key(d.lamps, key, v, &e);
+                if (r < 0) return fail(e);
+                if (r == 0 && key.size() > 5 && key.compare(key.size() - 5, 5, "_size") == 0)
+                    warn("[lamps] " + key + ": now " + key.substr(0, key.size() - 5) + "_scale, a size against the course's lamp (1 = normal), not metres");
+                else known = r > 0;
             } else if (sn == "paints") {
                 std::string hex = v;
                 if (!hex.empty() && hex[0] == '#') hex = hex.substr(1);
@@ -331,7 +350,13 @@ std::optional<ModCarDef> parse_mod_car(std::string_view text, std::string* error
                 d.paints.push_back({key_raw, {u8(rgb >> 16), u8(rgb >> 8), u8(rgb)}});
             } else if (sn == "dealer") {
                 if (key == "for_sale") d.for_sale = yes(v);
-                else if (key == "description") d.description = v;
+                else if (key == "list") {
+                    const std::string w = to_lower(v);
+                    if (w == "new") d.list_new = true, d.list_legendary = false;
+                    else if (w == "legendary" || w == "legend" || w == "classic") d.list_new = false, d.list_legendary = true;
+                    else if (w == "both") d.list_new = d.list_legendary = true;
+                    else return fail("[dealer] list: new, legendary or both, not '" + v + "'");
+                } else if (key == "description") d.description = v;
                 else if (key == "picture") d.picture = v;
                 else if (key == "thumb") d.thumb = v;
                 else if (key == "logo") d.logo = v;
@@ -355,7 +380,10 @@ std::optional<ModCarDef> parse_mod_car(std::string_view text, std::string* error
         d.paints.clear();
     }
     if (d.paints.size() > 64) return fail("[paints]: at most 64");
-    if (!d.wheel.empty()) warn("[model] wheel: not in this game yet; the body car's wheels are kept");
+    if (!d.wheel.empty() && !gt3r::valid_wheel_label(d.wheel)) {
+        warn("[model] wheel \"" + d.wheel + "\": a wheel label is 1 to 32 characters of a-z, 0-9 and _; the body car's wheels are kept");
+        d.wheel.clear();
+    }
     if (!valid_label(d.label)) return fail("[car] label is 1 to 40 characters of a-z, 0-9 and _");
     if (d.name.empty()) return fail("[car] name is needed");
     if (d.donor.empty()) return fail("[car] donor is needed (a car of the disc its other parts are taken from)");
@@ -885,8 +913,9 @@ bool ModCarBuilder::add(const ModCarDef& d, ModCarStatus& st) {
         out.car_files_[u64(car_id)] = std::move(f);
     }
 
-    // The names (CAR_NAME_<language>: four string numbers of <language>_StrDB, +0x00 the name, +0x08 the short one) and the
-    // paints (CAR_VARIATION_<language>: {u32 the car's rows of VARIATION<language>, u32 42}).
+    // The names (CAR_NAME_<language>: three string numbers of <language>_StrDB, +0x00 the name, +0x08 the short one, then
+    // +0x0C the number of the car's description, 0: none) and the paints (CAR_VARIATION_<language>: {u32 the car's rows of
+    // VARIATION<language>, u32 42}).
     const u32 group = new_id(d.label, "VARIATION", 0);
     std::map<std::string, std::vector<u32>> paint_names; // [paints]' names in each VARIATION<language>'s pool
     const std::string group_label = label_of("VARIATIONamerican", body_group);
@@ -895,7 +924,7 @@ bool ModCarBuilder::add(const ModCarDef& d, ModCarStatus& st) {
             const std::string lang = t.substr(9);
             const u32 i = pool_index(lang + "_StrDB", d.name);
             Bytes b(16, 0);
-            for (size_t k = 0; k < 4; ++k) put32(b, 4 * k, i);
+            for (size_t k = 0; k < 3; ++k) put32(b, 4 * k, i);
             out.rows_[t].emplace_back(car_id, std::move(b));
             out.labels_[t].emplace_back(d.label, car_id);
         } else if (t.rfind("CAR_VARIATION_", 0) == 0) {
@@ -1110,10 +1139,12 @@ bool ModCarBuilder::import(const ModCarDef& d, ModCarStatus& st) {
         } else if (table == "ARCADEINFO_NORMAL") {
             for (size_t e = 0; e < 8 && 8 * e + 8 <= b.size(); ++e) put32(b, 8 * e, map_id(named_table(get32(b, 8 * e + 4)), get32(b, 8 * e)));
         } else if (p == "CAR_NAME_") {
-            for (size_t k = 0; k < 4; ++k) {
+            for (size_t k = 0; k < 3; ++k) {
                 const std::string* t = rec->text(lang_from + "_StrDB", get32(b, 4 * k));
                 put32(b, 4 * k, pool_index(lang_to + "_StrDB", !d.name.empty() && k == 0 ? d.name : t ? *t : d.name));
             }
+            // The description stays the car's while the mod keeps its name (every release's packs number them alike).
+            if (!d.name.empty()) put32(b, 0x0C, 0);
         } else if (p == "CAR_VARIATION_") {
             put32(b, 0, group);
         } else if (p == "VARIATION") {

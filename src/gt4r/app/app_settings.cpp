@@ -1,27 +1,35 @@
 // App's settings: what the Settings page changes, applied to the window, the 3D device, the sound, the discs and the mods.
 
 #include "gt4r/app/app.h"
+#include "gt4r/app/mod_menu_arrival.h"
 #include "gt4r/app/game_area.h"
+#include "gt4r/race/scenery_lists.h"
+#include "gt4r/app/picture_shape.h"
+#include "gt4r/race/replay_effects.h"
+#include "gt4r/save/host_files.h"
+#include "gt4r/settings/pcsx2_pack.h"
 
 #include "audio/audio_engine.h"
 #include "audio/voice_mixer.h"
 #include "base/file.h"
 #include "base/log.h"
 #include "formats/texture_pack.h"
+#include "game/save_folder.h"
 #include "gt4r/formats/sound/sound_index.h"
+#include "platform/document_tree.h"
 #include "platform/music_folder.h"
 #include "platform/render_scale.h"
 #include "vfs/vfs.h"
+
+#include <SDL3/SDL_error.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
 
 namespace gt4r {
 
-namespace fs = std::filesystem;
 
 namespace {
 
@@ -47,6 +55,12 @@ void App::load_settings() {
     sound_settings_.music = level_of(config_, "music_volume", sound_settings_.music);
     sound_settings_.effects = level_of(config_, "effects_volume", sound_settings_.effects);
     sound_settings_.rear_cue = gt3r::to_lower(config_.get("audio", "rear_cue").value_or("on")) != "off";
+    {
+        const std::string i = gt3r::to_lower(config_.get("audio", "interpolation").value_or(""));
+        sound_settings_.interpolation = i == "sinc" ? 2 : i == "cubic" ? 1 : 0;
+        const int v = std::atoi(config_.get("audio", "voices").value_or("").c_str());
+        sound_settings_.voices = std::clamp(v, gt3r::VoiceMixer::kVoices, gt3r::VoiceMixer::kMaxVoices);
+    }
     // The player's music.
     SDL_CreateDirectory(default_music_dir().c_str());
     music_.set_files(data_dir_);
@@ -143,8 +157,22 @@ void App::set_video(const settings::Video& v) {
         gt4_pipelines_.start(*gpu_);
     }
     if (gpu_ && v.anisotropy != was.anisotropy) gpu_->set_anisotropy(v.anisotropy);
+    if (gpu_ && v.texture_compression != was.texture_compression) gpu_->set_texture_compression(v.texture_compression);
     if (v.render_scale != was.render_scale || v.dynamic_resolution != was.dynamic_resolution) reset_dynamic_scale();
     if (v.texture_packs != was.texture_packs) use_texture_packs();
+    log_display();
+}
+
+void App::log_display() {
+    int pw = 0, ph = 0;
+    if (window_) SDL_GetWindowSizeInPixels(window_, &pw, &ph);
+    char head[160];
+    std::snprintf(head, sizeof head, "window %dx%d pixels%s, %.0f Hz, 3D at %s of it%s", pw, ph, fullscreen() ? " (full screen)" : "", refresh_rate(),
+                  gpu_ ? settings::percent(gpu_->render_scale()).c_str() : "none", dynamic_on_ ? " (dynamic)" : "");
+    std::string line = std::string(head) + "; " + settings::describe(video_) + ", " + race::describe(race::ReplayEffectSettings::load(config_));
+    if (line == display_logged_) return;
+    LOG_INFO("Display: %s", line.c_str());
+    display_logged_ = std::move(line);
 }
 
 bool App::fullscreen() const { return window_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN); }
@@ -159,6 +187,7 @@ void App::apply_frame_limit() {
 #if GT3R_XR
     if (xr_) return; // (a headset paces the frames: a rate under its refresh would make it miss frames)
 #endif
+    detail_.reset(float(refresh_rate()));
     const double rate = settings::limited_rate(refresh_rate(), video_.limit_60fps);
     if (rate == frame_limit_) return;
     frame_limit_ = rate;
@@ -209,6 +238,7 @@ void App::layout_ui(bool game, bool view) {
     if (ui_) ui_->set_layout(float(w), float(Ui::kHeight), {0, 0, float(w), float(Ui::kHeight)}, false);
     if (touch_ui_) touch_.controls().set_game_area(float(w), float(Ui::kHeight)); // (the on-screen controls lay out beside it)
     game_area::set_width(float(w));
+    shape::g_widen = stretches_16_9(); // (mods' pictures drawn narrow for a 16:9 TV drawn wider)
 }
 
 // The window clear of a phone's display cutout and rounded corners (window units): where the on-screen controls go. SDL's own safe
@@ -268,8 +298,14 @@ void App::draw_fps(bool own_page) {
     int pw = 0, ph = 0;
     SDL_GetCurrentRenderOutputSize(renderer_, &pw, &ph);
     const float k = std::max(0.25f, std::min(float(pw) / Ui::kWidth, float(ph) / Ui::kHeight)); // pixels per UI unit
-    char text[16];
-    std::snprintf(text, sizeof text, "%d FPS", int(std::lround(fps_shown_)));
+    char text[48];
+    // Developer tools' Resolution beside the frame rate ([video] fps_resolution): the 3D views' size now (the dynamic
+    // resolution's, or the setting's).
+    const char* all = race::scenery_lists_used() ? "" : " (all scenery)";
+    if (video_.fps_resolution && gpu_)
+        std::snprintf(text, sizeof text, "%d FPS  %d%%%s", int(std::lround(fps_shown_)), int(std::lround(gpu_->render_scale() * 100)), all);
+    else
+        std::snprintf(text, sizeof text, "%d FPS%s", int(std::lround(fps_shown_)), all);
     const float w = std::ceil(Ui::text_width(text)) + 8, h = Ui::kChar + 4;
     // The area it keeps to (UI units): the whole output, or on phones and tablets the part clear of the cutout and rounded corners.
     float x0 = 0, y0 = 0, x1 = float(pw) / k, y1 = float(ph) / k;
@@ -283,6 +319,134 @@ void App::draw_fps(bool own_page) {
     SDL_SetRenderScale(renderer_, k, k);
     ui_->fill_round(x, y, w, h, 3, Color{0, 0, 0, 150});
     ui_->text(x + 4, y + 2, text);
+    SDL_SetRenderScale(renderer_, 1, 1);
+    SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
+}
+
+// A mod's page change, as measured from the game's: the page on top wiped out to black by a straight edge crossing the
+// page from its left in kOut (black left of it, over a soft band 150 of the page's 640 pixels wide) while the change
+// waits (apply_screen_changes); black for kBlack; then the new page builds itself in (its items arriving on black, its
+// backdrop brightening in after them: app/mod_menu_arrival.h). start_wipe: black wiped off the picture from its left in
+// kIn. Drawn with the UI's own fills, in its units. A frame's time counts kMostStep at most (a page's first frame
+// reading its pictures does not skip it).
+namespace {
+constexpr float kOut = 0.25f, kBlack = 0.6f, kIn = 0.2f, kMostStep = 0.05f;
+}
+
+bool App::wipe_out_done() const { return wipe_out_ >= kOut; }
+float App::wipe_black_seconds() { return kBlack; }
+
+void App::draw_wipe() {
+    const float dt = std::min(float(double(frame_time_ns()) / 1e9), kMostStep);
+    const float w = ui_->width(), h = float(Ui::kHeight), band = 150.0f * h / 480.0f;
+    constexpr int kStrips = 24;
+    const auto black = [&](float x0, float x1, float a) {
+        x0 = std::max(0.0f, x0), x1 = std::min(w, x1);
+        if (x1 > x0) ui_->fill(x0, 0, x1 - x0, h, Color{0, 0, 0, u8(std::lround(255.0f * std::clamp(a, 0.0f, 1.0f)))});
+    };
+    if (wipe_hold_) {
+        // The wipe out: black left of the edge, the page fading into it over the band before the edge.
+        const float edge = (w + band) * std::clamp(wipe_out_ / kOut, 0.0f, 1.0f);
+        black(0, edge - band, 1);
+        for (int i = 0; i < kStrips; ++i) {
+            const float x = edge - band + band * float(i) / kStrips;
+            black(x, x + band / kStrips, 1 - float(i + 1) / (kStrips + 1));
+        }
+        wipe_out_ += dt;
+        return;
+    }
+    if (!wipe_on_) {
+        if (page_age_ < mod_menu::kArrived) page_age_ += dt;
+        return;
+    }
+    const float t = page_age_;
+    page_age_ += dt;
+    if (t < 0) return black(0, w, 1); // (the black, the new page under it)
+    if (!wipe_in_) { // (a page: it builds itself in from black, app/mod_menu_arrival.h)
+        wipe_on_ = false;
+        return;
+    }
+    // The wipe in: black right of the edge, the page fading into it over the band before the edge.
+    const float edge = (w + band) * std::clamp(t / kIn, 0.0f, 1.0f);
+    black(edge, w, 1);
+    for (int i = 0; i < kStrips; ++i) {
+        const float x = edge - band + band * float(i) / kStrips;
+        black(x, x + band / kStrips, float(i + 1) / (kStrips + 1));
+    }
+    if (t >= kIn) wipe_on_ = false;
+}
+
+// The input display ([video] show_inputs): player 1's pad as the race and the menus read it (its buttons lit by how hard
+// they are pressed, its sticks' places) and the keyboard's keys held by name, in a dark box at the bottom left, over
+// everything: for videos of play.
+void App::draw_inputs() {
+    if (!video_.show_inputs || !input_) return;
+    gt3r::PadState pad = input_->pad(0);
+    const gt3r::PadState& menus = menu_pad_;
+    for (size_t b = 0; b < gt3r::kPadButtonCount; ++b)
+        if (menus.down(PadButton(b))) pad.buttons |= u16(1u << b), pad.pressure[b] = std::max(pad.pressure[b], menus.pressure[b]);
+    if (!pad.connected && menus.connected) pad.axes = menus.axes;
+    std::string keys;
+    int nkeys = 0;
+    const bool* held = SDL_GetKeyboardState(&nkeys);
+    for (int sc = 0; held && sc < nkeys; ++sc) {
+        if (!held[sc]) continue;
+        const char* name = SDL_GetScancodeName(SDL_Scancode(sc));
+        if (!name || !*name) continue;
+        if (!keys.empty()) keys += "  ";
+        keys += name;
+        if (keys.size() > 40) break;
+    }
+    int lw = 0, lh = 0;
+    SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
+    SDL_GetRenderLogicalPresentation(renderer_, &lw, &lh, &mode);
+    SDL_SetRenderLogicalPresentation(renderer_, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+    int pw = 0, ph = 0;
+    SDL_GetCurrentRenderOutputSize(renderer_, &pw, &ph);
+    const float k = std::max(0.25f, std::min(float(pw) / Ui::kWidth, float(ph) / Ui::kHeight));
+    float x0 = 0, y1 = float(ph) / k;
+    int ww = 0, wh = 0;
+    if (gt3r::platform::is_mobile() && SDL_GetWindowSize(window_, &ww, &wh) && ww > 0 && wh > 0) {
+        const SDL_FRect sa = safe_area_window();
+        x0 = sa.x * float(pw) / float(ww) / k, y1 = (sa.y + sa.h) * float(ph) / float(wh) / k;
+    }
+    SDL_SetRenderScale(renderer_, k, k);
+    const float w = 150, h = keys.empty() ? 46 : 56, x = x0 + 2, y = y1 - 2 - h;
+    ui_->fill_round(x, y, w, h, 3, Color{0, 0, 0, 150});
+    // A button: lit by its pressure (white at full), else dim.
+    const auto lit = [&](PadButton b) {
+        if (!pad.down(b)) return Color{70, 70, 76, 230};
+        const u8 v = u8(140 + int(pad.press(b) > 0 ? pad.press(b) : 255) * 115 / 255);
+        return Color{v, v, v, 255};
+    };
+    const auto key = [&](PadButton b, float bx, float by, float bw, std::string_view label) {
+        const Color c = lit(b);
+        ui_->fill_round(bx, by, bw, 9, 2, c);
+        const bool on = pad.down(b);
+        ui_->text(bx + (bw - Ui::text_width(label)) / 2, by + 1, label, on ? Color{0, 0, 0, 255} : Color{190, 190, 196, 255});
+    };
+    // The shoulders, Select and Start.
+    key(PadButton::L2, x + 4, y + 3, 18, "L2"), key(PadButton::L1, x + 24, y + 3, 18, "L1");
+    key(PadButton::Select, x + 56, y + 3, 18, "SL"), key(PadButton::Start, x + 76, y + 3, 18, "ST");
+    key(PadButton::R1, x + 108, y + 3, 18, "R1"), key(PadButton::R2, x + 128, y + 3, 18, "R2");
+    // The direction buttons.
+    const float dx = x + 6, dy = y + 15;
+    key(PadButton::Up, dx + 9, dy, 9, "^"), key(PadButton::Left, dx, dy + 10, 9, "<");
+    key(PadButton::Right, dx + 18, dy + 10, 9, ">"), key(PadButton::Down, dx + 9, dy + 20, 9, "v");
+    // The sticks: a ring and the stick's place in it (lit when pressed in).
+    const auto stick = [&](float cx, float cy, gt3r::PadAxis ax, gt3r::PadAxis ay, PadButton press) {
+        ui_->fill_circle(cx, cy, 11, pad.down(press) ? Color{150, 150, 156, 255} : Color{70, 70, 76, 230});
+        ui_->fill_circle(cx, cy, 9, Color{20, 20, 24, 255});
+        const float sx = std::clamp(pad.axis_f(ax), -1.0f, 1.0f), sy = std::clamp(pad.axis_f(ay), -1.0f, 1.0f);
+        ui_->fill_circle(cx + sx * 8, cy + sy * 8, 3, Color{230, 230, 236, 255});
+    };
+    stick(x + 52, y + 30, gt3r::PadAxis::LX, gt3r::PadAxis::LY, PadButton::L3);
+    stick(x + 80, y + 30, gt3r::PadAxis::RX, gt3r::PadAxis::RY, PadButton::R3);
+    // The four on the right, as a diamond (named by their first letter: Triangle, Circle, Cross, Square).
+    const float fx = x + 106, fy = y + 15;
+    key(PadButton::Triangle, fx + 13, fy, 13, "T"), key(PadButton::Square, fx, fy + 10, 13, "S");
+    key(PadButton::Circle, fx + 26, fy + 10, 13, "O"), key(PadButton::Cross, fx + 13, fy + 20, 13, "X");
+    if (!keys.empty()) ui_->text(x + 4, y + 45, keys, Color{230, 230, 236, 255});
     SDL_SetRenderScale(renderer_, 1, 1);
     SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
 }
@@ -336,6 +500,9 @@ void App::set_sound(const Sound& s) {
     config_.set("audio", "music_volume", two_digits(s.music));
     config_.set("audio", "effects_volume", two_digits(s.effects));
     config_.set("audio", "rear_cue", s.rear_cue ? "on" : "off");
+    static const char* kInterp[] = {"gaussian", "cubic", "sinc"};
+    config_.set("audio", "interpolation", kInterp[std::clamp(s.interpolation, 0, 2)]);
+    config_.set("audio", "voices", std::to_string(s.voices));
     save_config();
     apply_sound();
 }
@@ -346,6 +513,8 @@ void App::apply_sound() {
     audio_->set_music_volume(recorder_ ? 0.0f : sound_settings_.music); // (a recording has no music: video_recorder.h)
     audio_->set_sfx_volume(sound_settings_.effects);
     if (sound_) audio_->voices().set_surround_cue(sound_settings_.rear_cue); // (AppSound puts the game's on)
+    audio_->voices().set_interpolation(gt3r::VoiceMixer::Interpolation(std::clamp(sound_settings_.interpolation, 0, 2)));
+    audio_->voices().set_voice_limit(sound_settings_.voices);
 }
 
 // --- discs ---
@@ -378,29 +547,41 @@ std::string App::save_dir() const {
 std::string App::set_save_dir(const std::string& path, bool* has_its_own) {
     std::string to = path;
     if (!to.empty() && to.back() != '/' && to.back() != '\\') to += '/';
-    if (to == data_dir_) to.clear();
+    // (The data folder picked in a picker, as Android's and iOS's show it: the default.)
+    if (to == data_dir_ || gt3r::game::same_save_folder(to, data_dir_)) to.clear();
     const std::string from = save_dir(), target = to.empty() ? data_dir_ : to;
-    if (from == target) return {};
-    std::error_code ec;
-    fs::create_directories(fs::path(target), ec);
+    if (from == target || gt3r::game::same_save_folder(from, target)) return {};
+    // (Android: a folder picked in the system's picker, its tree URI: read and written through its provider, save/host_files.h.)
+    const std::string shown = gt3r::platform::is_document_tree_path(target) ? std::string("the folder chosen") : target;
+    host::make_dirs(target);
     // It can be written in: a file made and taken away again.
     {
         const std::string probe = target + ".gt4r-folder-check";
         const u8 byte = 0;
-        if (!gt3r::write_host_file(probe, gt3r::ByteSpan(&byte, 1))) return "The folder cannot be written in: " + target;
-        fs::remove(fs::path(probe), ec);
+        if (!host::write(probe, gt3r::ByteSpan(&byte, 1))) return "The folder cannot be written in: " + shown;
+        host::remove(probe);
     }
-    if (has_its_own) *has_its_own = fs::exists(fs::path(target) / "memorycard", ec) || fs::exists(fs::path(target) / "games", ec);
-    // What the new folder does not have is copied there; nothing of either is written over or taken away.
+    if (has_its_own) *has_its_own = host::exists(target + "memorycard") || host::exists(target + "games");
+    // What the new folder does not have is copied there; nothing of either is written over or taken away (a copy that fails is
+    // taken away again).
+    std::vector<std::string> copied;
     for (const char* part : {"memorycard", "memorycard2", "games", "replays", "photos"}) {
-        const fs::path a = fs::path(from) / part, b = fs::path(target) / part;
-        if (!fs::exists(a, ec) || fs::exists(b, ec)) continue;
-        fs::copy(a, b, fs::copy_options::recursive, ec);
-        if (ec) {
-            LOG_WARN("Save folder: %s: %s", a.string().c_str(), ec.message().c_str());
-            return "The saves could not be copied to " + target + " (" + ec.message() + ")";
+        const std::string a = from + part, b = target + part;
+        if (!host::exists(a) || host::exists(b)) continue;
+        if (!host::copy_all(a, b)) {
+            const std::string why = SDL_GetError();
+            LOG_WARN("Save folder: %s: %s", a.c_str(), why.c_str());
+            host::remove_all(b);
+            for (const std::string& done : copied) host::remove_all(done);
+            return "The saves could not be copied to " + shown + (why.empty() ? std::string() : " (" + why + ")");
         }
+        copied.push_back(b);
     }
+#if defined(SDL_PLATFORM_ANDROID)
+    // The access to a picked folder the game leaves.
+    if (const std::string old = gt3r::platform::document_tree_of(from); !old.empty() && old != gt3r::platform::document_tree_of(target))
+        gt3r::platform::forget_document_tree(old);
+#endif
     if (to.empty()) config_.remove("saves", "folder");
     else config_.set("saves", "folder", to);
     save_config();
@@ -408,14 +589,37 @@ std::string App::set_save_dir(const std::string& path, bool* has_its_own) {
     return {};
 }
 
+bool App::save_dir_reachable() const {
+    if (!save_dir_chosen()) return true;
+    const std::string dir = save_dir();
+#if defined(SDL_PLATFORM_ANDROID)
+    if (const std::string tree = gt3r::platform::document_tree_of(dir); !tree.empty())
+        return gt3r::platform::document_tree_access(tree) && host::is_dir(tree);
+#endif
+    return host::is_dir(dir);
+}
+
 // --- mods ---
 
 // The enabled mods' pictures stand in for the game's textures from what loads next on.
-void App::use_texture_packs() { gt3r::texture_pack::set_pack(vfs_ && video_.texture_packs ? vfs_->textures() : nullptr); }
+void App::use_texture_packs() {
+    course_ahead_.forget(); // (built with the pictures before)
+    gt3r::texture_pack::set_pack(vfs_ && video_.texture_packs ? vfs_->textures() : nullptr);
+    // (Stretch images to 16:9's automatic: whether these mods have pictures squeezed for a 16:9 TV)
+    mods_squeezed_ = false;
+    if (vfs_ && video_.texture_packs)
+        for (const auto& m : vfs_->mods())
+            if (m.active() && settings::squeezed_for_16_9(m.pcsx2_pictures)) {
+                mods_squeezed_ = true;
+                LOG_INFO("Mod %s: pictures drawn for a 16:9 TV (Stretch images to 16:9, automatic: on)", m.id.c_str());
+                break;
+            }
+}
 
 void App::rescan_mods() {
     if (!vfs_) return;
     forget_disc_music(); // (mods may replace the pieces)
+    course_ahead_.forget();
     vfs_->scan_mods(mods_dir(), &config_);
     use_texture_packs();
     sound_.reset(); // (its banks are read again, as the database is)
@@ -426,6 +630,7 @@ void App::rescan_mods() {
 void App::set_mod_enabled(const std::string& id, bool on) {
     if (!vfs_) return;
     forget_disc_music();
+    course_ahead_.forget();
     config_.set(vfs_->mods_section(), id, on ? "on" : "off");
     save_config();
     vfs_->set_mod_enabled(id, on);

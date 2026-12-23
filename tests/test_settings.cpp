@@ -8,6 +8,10 @@
 #include "formats/png_reader.h"
 #include "formats/png_writer.h"
 #include "formats/texture_pack.h"
+#include "gt4r/app/game_area.h"
+#include "gt4r/app/menu_image_key.h"
+#include "gt4r/app/picture_shape.h"
+#include "gt4r/menu/picture_place.h"
 #include "gt4r/app/loading_timing.h"
 #include "gt4r/disc/disc.h"
 #include "gt4r/formats/model/car_model.h"
@@ -36,20 +40,138 @@ using namespace gt4r::settings;
         if (!(cond)) return; \
     } while (0)
 
+// Stretch images to 16:9: Automatic unless the config says on or off.
+TEST(settings_stretch_images_to_16_9) {
+    CHECK(Video{}.stretch_16_9 == Stretch::Automatic);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nstretch_images_to_16_9 = on\n")).stretch_16_9 == Stretch::On);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nstretch_images_to_16_9 = off\n")).stretch_16_9 == Stretch::Off);
+}
+
+// A mod's pictures squeezed for a 16:9 TV: 4/3 wider in shape than the disc's textures their names give. Twenty or more and a
+// tenth of those sized turn Stretch images to 16:9's automatic on; pictures only made larger do not.
+TEST(settings_mod_squeezed_for_16_9) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r-test-squeezed";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto pictures = [&](const char* tag, u32 w, u32 h, int n) {
+        std::vector<std::pair<std::string, std::string>> out;
+        for (int i = 0; i < n; ++i) {
+            const std::string path = (dir / (std::string(tag) + std::to_string(i) + ".png")).string();
+            CHECK(gt3r::write_host_file(path, gt3r::encode_png(w, h, std::vector<u32>(size_t(w) * h, 0xFF808080u))));
+            out.push_back({"00000000000000" + std::to_string(10 + i) + "-r64x32-00001594", path});
+        }
+        return out;
+    };
+    const auto squeezed = pictures("s", 256, 96, 20), larger = pictures("l", 256, 128, 30);
+    CHECK(settings::squeezed_for_16_9(squeezed));
+    CHECK(!settings::squeezed_for_16_9(larger));
+    CHECK(!settings::squeezed_for_16_9({squeezed.begin(), squeezed.begin() + 19})); // (too few)
+    auto mixed = larger;
+    for (int k = 0; k < 6; ++k) mixed.insert(mixed.end(), larger.begin(), larger.end());
+    mixed.insert(mixed.end(), squeezed.begin(), squeezed.end());
+    CHECK(!settings::squeezed_for_16_9(mixed)); // (20 of 230: under a tenth)
+    std::filesystem::remove_all(dir);
+
+    // Widening, a squeezed picture is drawn 4/3 wider about its middle (a text line's glyphs about the line's anchor); one a
+    // third of the page wide or more, and every picture not squeezed, as it is.
+    gt3r::Tex1::Image img;
+    img.width = 256, img.height = 96, img.original_width = 64, img.original_height = 32;
+    CHECK(std::fabs(shape::squeeze_of(img) - 4.0f / 3.0f) < 1e-6f);
+    img.height = 128;
+    CHECK_EQ(shape::squeeze_of(img), 1.0f);
+    const float k = 4.0f / 3.0f;
+    CHECK_EQ(shape::factor(nullptr, 40), 1.0f); // (not squeezed)
+    CHECK_EQ(shape::factor_of(k, 40), k);
+    CHECK_EQ(shape::factor_of(k, 200), 1.0f); // (a third of the page or more)
+    CHECK_EQ(shape::factor_of(1.0f, 40), 1.0f);
+    // An icon drawn into a high-DPI offscreen target (width >= kPageWidth/3 in target pixels) still widens when its
+    // un-animated page width is small, and a wide panel shrunk during a transition stays un-widened.
+    CHECK_EQ(shape::factor_for(k, 202.5f, 67.5f), k);
+    CHECK_EQ(shape::factor_for(k, 100.0f, 207.75f), 1.0f);
+    // Two pictures with identical pixels/size but different original disc aspect ratios must not share a texture cache entry.
+    gt3r::Tex1::Image img_a, img_b;
+    img_a.width = img_b.width = 256, img_a.height = img_b.height = 96;
+    img_a.rgba.assign(256 * 96, 0xFF808080u), img_b.rgba = img_a.rgba;
+    img_a.original_width = 64, img_a.original_height = 32;
+    img_b.original_width = 128, img_b.original_height = 48;
+    CHECK(image_key(img_a) != image_key(img_b));
+    SDL_FRect r{100, 0, 30, 10};
+    shape::widen(shape::factor_of(k, r.w), r);
+    CHECK(std::fabs(r.x - 95) < 1e-4f && std::fabs(r.w - 40) < 1e-4f);
+    {
+        const shape::Anchor line(100);
+        CHECK_EQ(shape::factor_of(k, 200), k); // (a text line widens whole)
+        SDL_FRect g{130, 0, 15, 10};
+        shape::widen(shape::factor_of(k, g.w), g);
+        CHECK(std::fabs(g.x - 140) < 1e-4f && std::fabs(g.w - 20) < 1e-4f);
+    }
+}
+
+// A pack's icon drawn narrow off its middle (the credits icon: its right edge kept beside the digits), drawn wider, lies on the
+// disc's; art already in the disc's place, and art of another shape, stay.
+TEST(settings_pack_icon_place) {
+    const auto picture = [](u32 w, u32 h, u32 x0, u32 y0, u32 x1, u32 y1) {
+        gt3r::Tex1::Image img;
+        img.width = w, img.height = h, img.original_width = img.original_height = 22;
+        img.rgba.assign(size_t(w) * h, 0); // (clear around the art)
+        for (u32 y = y0; y < y1; ++y)
+            for (u32 x = x0; x < x1; ++x) img.rgba[size_t(y) * w + x] = 0xFF00C0F0u;
+        return img;
+    };
+    const float f = 4.0f / 3.0f;
+    const gt3r::Tex1::Image disc = picture(22, 22, 0, 0, 20, 20), pack = picture(176, 132, 56, 12, 176, 132);
+    CHECK_EQ(shape::squeeze_of(pack), f);
+    const auto place = menu::PicturePlace::of(pack, disc);
+    CHECK(place.has_value());
+    const auto move = place->move(f);
+    SDL_FRect r{100 + move * 22, 50, 22, 22};
+    shape::widen(f, r);
+    CHECK(std::fabs(r.x + r.w * (56 + 176) / 352.0f - 110) < 1e-3f); // (the art's middle on the disc's)
+    const auto same = menu::PicturePlace::of(picture(176, 132, 44, 36, 132, 96), picture(22, 22, 4, 6, 18, 16))->move(f);
+    CHECK_EQ(same, 0.0f);
+    // Only narrow art is drawn wider: a plate that fills its box as the disc's does is not (the short event ticket, 46 x 96).
+    CHECK(place->narrow);
+    CHECK(!menu::PicturePlace::of(picture(176, 132, 0, 0, 160, 132), disc)->narrow);
+    CHECK(!menu::PicturePlace::of(picture(176, 132, 0, 0, 176, 132), picture(22, 22, 0, 0, 22, 22))->narrow);
+    // Narrow art in a picture with something faint across all of it (Arcade's Time Trial) is still told from a plate.
+    const auto faint = [&](gt3r::Tex1::Image img) {
+        for (u32& c : img.rgba)
+            if (!c) c = 0x30FFFFFFu;
+        return img;
+    };
+    const auto mixed = menu::PicturePlace::of(faint(picture(176, 132, 52, 0, 124, 132)), faint(picture(22, 22, 5, 0, 17, 22)));
+    CHECK(mixed->pack.spread > mixed->disc.spread * 0.875f && mixed->narrow);
+    const auto other = menu::PicturePlace::of(picture(176, 132, 150, 12, 176, 132), disc)->move(f);
+    CHECK_EQ(other, 0.0f);
+    CHECK(!menu::PicturePlace::of(gt3r::Tex1::Image{}, disc));
+}
+
 TEST(settings_video_round_trip) {
     // Nothing written: the defaults, and saving them writes nothing.
     gt3r::IniDocument ini;
     Video v = Video::load(ini);
     CHECK(v == Video{});
     CHECK_EQ(v.msaa, 4);
+    // The game's own car detail and draw distance unless the player asks for more.
+    CHECK(v.car_detail == CarDetail::Original);
+    CHECK(v.draw_distance == DrawDistance::Original);
     v.save(ini);
     CHECK(ini.serialize().find("video") == std::string::npos);
     // Every field changed comes back, and only the changed ones are written.
-    v.fullscreen = true, v.vsync = false, v.limit_60fps = true, v.show_fps = true, v.dynamic_resolution = true, v.sharp_menu_models = false, v.texture_packs = false, v.quick_loading = false;
+    v.fullscreen = true, v.vsync = false, v.limit_60fps = true, v.show_fps = true, v.dynamic_resolution = true, v.sharp_menu_models = false, v.texture_packs = false, v.texture_compression = true, v.quick_loading = false;
+    v.showroom_wheels = !v.showroom_wheels, v.stretch_16_9 = Stretch::Off;
+    v.car_detail = CarDetail::High;
+    v.generate_mod_lods = true;
+    v.draw_distance = DrawDistance::Unlimited;
     v.msaa = 8, v.anisotropy = 16, v.render_scale = 1.25f, v.gamma = 1.15f, v.aspect = gt3r::platform::Aspect::Classic, v.gpu = Gpu::Gles;
+    v.split_side_by_side = true;
     v.save(ini);
     CHECK(Video::load(ini) == v);
     CHECK(Video::load(gt3r::IniDocument::parse(ini.serialize())) == v);
+    // The log's words for it: config.ini's.
+    CHECK_EQ(describe(v), std::string("fullscreen on, vsync off, limit_60fps on, msaa 8, anisotropy 16, texture_compression on, render_scale 1.25, dynamic_resolution on, "
+                                      "menu_models console, texture_packs off, car_detail high, generate_mod_lods on, draw_distance unlimited, showroom_wheels " + std::string(v.showroom_wheels ? "on" : "off") +
+                                      ", aspect 4:3, stretch_images_to_16_9 off, split_screen side_by_side, gamma 1.15, gpu gles"));
     // Back to the defaults: the same again (gamma's line goes).
     Video{}.save(ini);
     CHECK(Video::load(ini) == Video{});
@@ -78,6 +200,10 @@ TEST(settings_video_round_trip) {
         d.save(c);
         CHECK(c.get("video", "aspect").value_or("") == "16:9");
     }
+    // The two-player split: top and bottom unless side_by_side is written.
+    CHECK(!Video{}.split_side_by_side);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nsplit_screen = side_by_side\n")).split_side_by_side);
+    CHECK(!Video::load(gt3r::IniDocument::parse("[video]\nsplit_screen = wide\n")).split_side_by_side);
     CHECK(odd.gpu == Gpu::Off);
     CHECK(std::fabs(odd.gamma - 2.0f) < 1e-6f);
 }
@@ -379,6 +505,43 @@ TEST(disc_pcsx2_pack_car) {
     size_t named = 0;
     textures_named(name, read, [&](const gt3r::texture_pack::FileTexture& t) { named += t.key == key; });
     CHECK_EQ(named, size_t(1));
+    std::filesystem::remove_all(dir);
+}
+
+// A PCSX2 pack with replacements/ only: pictures named as PCSX2 2.8 named its dumps of a Daihatsu's textures in a race (a texture
+// that fills its blocks, one whose region cuts its height, one whose region cuts its width) are recognized by name.
+TEST(disc_pcsx2_pack_names) {
+    Disc* full = nullptr;
+    for (Disc* d : test::reference_discs())
+        if (d->info().game == Game::GT4 && d->info().key == "SCUS-97328") full = d;
+    if (!full) SKIP("no Gran Turismo 4 (SCUS-97328) disc");
+    Disc& disc = *full;
+    const FileReader read = [&disc](const std::string& path) -> std::optional<Bytes> {
+        if (const auto* e = disc.volume().find(path)) return disc.volume().read(*e);
+        return std::nullopt;
+    };
+    const std::string path = "car/lod/daih0005";
+    REQUIRE(read(path).has_value());
+    const std::vector<std::string> names = {"10ae13583a7d109f-e28555b673f4182-00001554", "15726edb44386c64-a5ec404214701af6-r0x48-000019d4",
+                                            "24cb212751442f2f-40bd1faa9755982b-r96x0-000019d4"};
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r-test-pcsx2-names";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "pack" / "replacements" / "car");
+    for (const std::string& n : names)
+        REQUIRE(gt3r::write_host_file((dir / "pack" / "replacements" / "car" / (n + ".png")).string(), gt3r::encode_png(8, 8, std::vector<u32>(64, 0x80336699u))));
+    REQUIRE(gt3r::write_host_file((dir / "pack" / "replacements" / "0123456789abcdef-00001554.png").string(), gt3r::encode_png(2, 2, std::vector<u32>(4, 0x80FFFFFFu))));
+    const Pcsx2Conversion r = convert_pcsx2_pack({path}, read, (dir / "pack").string(), (dir / "mod").string(), "Test pack");
+    CHECK(r.ok);
+    CHECK(r.message.find("Converted 3 of 4") == 0);
+    // Saved under the texture's key: "<name>-<key>.png".
+    std::set<std::string> saved;
+    for (const auto& e : std::filesystem::directory_iterator(dir / "mod" / "textures")) {
+        const std::string f = e.path().filename().string();
+        if (f.size() > 21 && gt3r::texture_pack::key_in_file_name(f)) saved.insert(f.substr(0, f.size() - 21));
+    }
+    for (const std::string& n : names) CHECK(saved.count(n) == 1);
+    const std::optional<Bytes> report = gt3r::read_host_file((dir / "mod" / "pcsx2-import.txt").string());
+    CHECK(report && std::string(report->begin(), report->end()).find("0123456789abcdef-00001554.png") != std::string::npos);
     std::filesystem::remove_all(dir);
 }
 

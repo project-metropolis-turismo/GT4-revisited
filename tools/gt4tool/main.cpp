@@ -64,6 +64,7 @@ namespace tool { int cmd_tables(Disc& disc, const std::vector<std::string>& args
 namespace tool { int cmd_regions(Disc& disc, const std::vector<std::string>& args); } // cmd_regions.cpp
 namespace tool { int cmd_modcar(Disc& disc, const std::vector<std::string>& args); } // cmd_modcar.cpp
 namespace tool { int cmd_cardb(Disc& disc, const std::vector<std::string>& args); } // cmd_cardb.cpp
+namespace tool { int cmd_carlamps(Disc& disc, const std::vector<std::string>& args); } // cmd_carlamps.cpp
 namespace tool { int cmd_script_ops(Disc& disc, const std::vector<std::string>& args); } // cmd_script_ops.cpp
 }
 using namespace gt4r;
@@ -172,6 +173,62 @@ int cmd_extract(Disc& disc, const Args& a) {
     }
     std::printf("%zu files written to %s\n", n, a[1].c_str());
     return n ? 0 : 1;
+}
+
+// A course file's MDLS slot as meshes (positions, uv, colours, texture, primitives) and decoded textures, in one binary
+// (u32 meshes, u32 textures; each texture: u32 width, height, RGBA; each mesh: i32 node, u32 vertices, u32 primitives,
+// per vertex 3 floats position, 2 uv, u32 colour, per primitive i32 texture, u32 flags, f32 alpha ref, u32 indices and
+// them): what scenery-cutting tools read (a mod course's start gantry cut out of a disc course's scenery).
+int cmd_dump_mdls(Disc& disc, const Args& a) {
+    const gt3r::Volume::Entry* e = disc.volume().find(a[0]);
+    if (!e) {
+        std::fprintf(stderr, "error: no such file: %s\n", a[0].c_str());
+        return 1;
+    }
+    const Bytes d = disc.volume().read(*e);
+    const int slot = std::atoi(a[1].c_str());
+    if (d.size() < 256 || slot < 0 || slot >= 64) {
+        std::fprintf(stderr, "error: %s: not a course file, or a bad slot\n", a[0].c_str());
+        return 1;
+    }
+    u32 tab[64];
+    std::memcpy(tab, d.data(), 256);
+    const u32 o = tab[slot];
+    u32 end = u32(d.size());
+    for (int k = 0; k < 64; ++k)
+        if (tab[k] > o && tab[k] < end) end = tab[k];
+    if (!o || o >= end) {
+        std::fprintf(stderr, "error: %s has no slot %d\n", a[0].c_str(), slot);
+        return 1;
+    }
+    gt3r::gtm1::Options opt;
+    opt.reflection = false, opt.course_env_maps = true, opt.alpha_test = true, opt.gs_state = true;
+    mdls::Scene sc;
+    sc.color_scale = 1.0f;
+    const gt3r::scene::Model m = mdls::build_model(ByteSpan(d).subspan(o, end - o), opt, sc, a[0]);
+    Bytes out;
+    const auto put = [&](const void* p, size_t n) { out.insert(out.end(), static_cast<const u8*>(p), static_cast<const u8*>(p) + n); };
+    const u32 nm = u32(m.meshes.size()), nt = u32(m.textures.size());
+    put(&nm, 4), put(&nt, 4);
+    for (const auto& t : m.textures) put(&t.width, 4), put(&t.height, 4), put(t.rgba.data(), 4 * t.rgba.size());
+    for (const auto& mesh : m.meshes) {
+        const int32_t node = mesh.node;
+        const u32 nv = u32(mesh.vertices.size()), np = u32(mesh.primitives.size());
+        put(&node, 4), put(&nv, 4), put(&np, 4);
+        for (const auto& v : mesh.vertices) put(v.pos, 12), put(v.uv, 8), put(&v.color, 4);
+        for (const auto& p : mesh.primitives) {
+            const int32_t tex = p.texture;
+            const u32 flags = p.flags, ni = p.index_count;
+            put(&tex, 4), put(&flags, 4), put(&p.alpha_ref, 4), put(&ni, 4);
+            for (u32 k = 0; k < ni; ++k) {
+                const u32 ix = mesh.indices[p.first_index + k];
+                put(&ix, 4);
+            }
+        }
+    }
+    if (!save(a[2], out)) return 1;
+    std::printf("%u meshes, %u textures\n", nm, nt);
+    return 0;
 }
 
 int cmd_tex(Disc& disc, const Args& a) {
@@ -613,13 +670,14 @@ const Command kCommands[] = {
     {"ls", "<disc> [folder]", 0, cmd_ls},
     {"survey", "<disc>", 0, cmd_survey},
     {"extract", "<disc> <prefix> <outdir>", 2, cmd_extract},
+    {"dump-mdls", "<disc> <course file> <slot> <out.bin>", 3, cmd_dump_mdls},
     {"tex", "<disc> <path> <outdir>", 2, cmd_tex},
     {"adc", "<disc> [path]", 0, cmd_adc},
     {"menu", "<disc> [project] [all]", 0, cmd_menu},
     {"menu-run", "<disc> <project> [steps...]", 1, cmd_menu_run},
     {"menu-names", "<disc>", 0, [](Disc& d, const Args& a) { return gt4tool::cmd_menu_names(d, a); }},
     {"save", "<disc> show <card folder> | payload <card folder> <out> | new <out> | card <card folder> [name]", 1, [](Disc& d, const Args& a) { return gt4tool::cmd_save(d, a); }},
-    {"xfer", "<disc> texts <project> [page] | read <file> | find <GT3R folder> [card folder] (cmd_xfer.cpp)", 1, [](Disc& d, const Args& a) { return gt4tool::cmd_xfer(d, a); }},
+    {"xfer", "<disc> texts <project> [page] | rtext <path> [page] | read <file> | find <GT3R folder> [card folder] (cmd_xfer.cpp)", 1, [](Disc& d, const Args& a) { return gt4tool::cmd_xfer(d, a); }},
     {"db-strings", "<disc> <pool> [index...]", 1, [](Disc& d, const Args& a) { return gt4tool::cmd_db_strings(d, a); }},
     {"run", "<disc> [path]", 0, cmd_run},
     {"db", "<disc> [cars | wheels | courses | <table> [rows]]", 0, cmd_db},
@@ -642,6 +700,7 @@ const Command kCommands[] = {
     {"tables", "<disc> [survey <sites.tsv>] (cmd_tables.cpp)", 0, [](Disc& d, const Args& a) { return gt4r::tool::cmd_tables(d, a); }},
     {"regions", "<disc> map <reference image> <functions.tsv> <out prefix> (cmd_regions.cpp)", 1, [](Disc& d, const Args& a) { return gt4r::tool::cmd_regions(d, a); }},
     {"modcar", "<disc> <mods folder | a mod's folder> [disc:<label> ...] (cmd_modcar.cpp)", 1, [](Disc& d, const Args& a) { return gt4r::tool::cmd_modcar(d, a); }},
+    {"car-lamps", "<disc> <car label>: its lamps as a mod car's [lamps] section (cmd_carlamps.cpp)", 1, [](Disc& d, const Args& a) { return gt4r::tool::cmd_carlamps(d, a); }},
     {"cardb", "<disc> list | <car label> [specs | curve | parts | events] (cmd_cardb.cpp)", 1, [](Disc& d, const Args& a) { return gt4r::tool::cmd_cardb(d, a); }},
     {"script-ops", "<disc> [sweep [cars=N]]: the scripts' operators and float formats; the Car database's script calls on every car (cmd_script_ops.cpp)", 0, [](Disc& d, const Args& a) { return gt4r::tool::cmd_script_ops(d, a); }},
 };

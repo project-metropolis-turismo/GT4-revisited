@@ -25,9 +25,12 @@ namespace gt4r::race {
 namespace render = gt3r::render;
 
 // The character file the race gives a car without a driver set of its own (0x3B5438), by its
-// cockpit kind; `index` picks one of three for kinds with a choice (the car's number). Empty: no
-// figure.
+// cockpit kind; `index` picks one of three for kinds with a choice: the car's figure number
+// (kCharacterFigure), or its slot in the race when that is not 0, 1 or 2. Empty: no figure.
 std::string character_driver_file(int cockpit_kind, bool co_driver, int index);
+// The figure number every race car starts with (RaceCarModel +0x345C, set to 2 when the car is
+// made) and Arcade's single race gives the player's car: cockpit kind 1 takes character/driver3.
+constexpr int kCharacterFigure = 2;
 // Info +0x02 and +0x03 of a car file. Throws FormatError on a file without an info block.
 struct CockpitBytes {
     int kind = 0;
@@ -68,6 +71,7 @@ private:
     std::vector<std::unique_ptr<render::GpuModel>> models_; // per part
     std::vector<gt3r::scene::Model> stored_;                // the skinned parts' stored pose
     mdls::SkinTable skin_;
+    std::vector<mdls::BoundSkin> bound_; // per part: the skinned parts' vertices bound to skin_
     std::vector<mdls::Bone> bones_;
     // 0x3B1750: the parts' size on screen below which the figure takes its second and third level of
     // detail (extension record 0x800001).
@@ -90,6 +94,8 @@ private:
     posture::Skeleton skeleton_;
     void skin(); // the skinned parts by the skeleton
     std::vector<std::unique_ptr<render::GpuModel>> posed_; // per part
+    std::vector<std::vector<gt3r::scene::Mesh>> meshes_; // per part: its posed geometry
+    mdls::Palette palette_; // the bones the posed geometry was made by (a pose that moves none: nothing to do)
 };
 
 } // namespace gt4r::race
