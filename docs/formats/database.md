@@ -1,7 +1,7 @@
 # The car database: `specdb/`
 
 Code: `src/gt4r/formats/db/specdb.*`; `gt4tool db` (`gt4tool db <disc> engines [file]` writes every car's engine,
-driveline, gears and weight, and the flywheels, clutches and shafts sold for it, as comma-separated text). The US disc's set is
+driveline, gears as sold, drag and weight, and the flywheels, clutches and shafts sold for it, as comma-separated text). The US disc's set is
 `specdb/GT4_US2560/`: 79 tables (102,767 rows, all of which unpack), a label list per table,
 10 string pools, and `CARS/<16 hex digits>` (one small file per car ❓).
 

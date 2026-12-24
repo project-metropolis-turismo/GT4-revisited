@@ -1,11 +1,16 @@
 // gt4tool db <disc> engines [file]: every car's engine and driveline as the simulation reads them, one line a car, as
 // comma-separated text (docs/formats/database.md, "The parts tables' columns"): the engine's texts, speeds and torque
 // curve, the driveline's inertias, the gears, the weight, and the flywheels, clutches and shafts sold for it with what
-// each does to the inertias. To the file, else to the standard output.
+// each does to the inertias. The gears, the final drive, each gear's whole reduction, the drag coefficient and the frontal
+// area are the car's as sold from the spec the simulation builds (a made gearbox's ratios among them); where the spec
+// cannot be built, the gears are the table's. To the file, else to the standard output.
 
 #include "gt4r/disc/disc.h"
 #include "gt4r/formats/db/car_parts.h"
 #include "gt4r/formats/db/specdb.h"
+#include "gt4r/sim/car_spec.h"
+#include "gt4r/sim/equipment.h"
+#include "gt4r/sim/program.h"
 
 #include <cstdio>
 #include <string>
@@ -63,9 +68,10 @@ int cmd_db_engines(Disc& disc, db::SpecDb& sdb, const std::vector<std::string>& 
                "peak_nm,peak_nm_rpm,idle_rpm,rev_limit_rpm,shift_rpm,output_percent,torque_curve_rpm_nm,engine_inertia,engine_friction_nm,"
                "wheel_inertia_front,wheel_inertia_rear,shaft_inertia_front,shaft_inertia_rear,drive,front_torque_percent,gears,gear_ratios,"
                "final_drive,weight_kg,front_weight_percent,tire_diameter_front_m,tire_diameter_rear_m,flywheels_inertia_friction,"
-               "clutches_inertia_friction,shafts_friction\n",
+               "clutches_inertia_friction,shafts_friction,overall_ratios,clutch_rpm,drag_coefficient,frontal_area_m2\n",
                out);
     const db::Strings* texts = sdb.strings("UnistrDB");
+    const sim::Program program = sim::Program::load(disc);
     size_t written = 0, skipped = 0;
     for (const db::CarEntry& car : sdb.cars()) {
         const std::optional<db::CarParts> parts = db::car_parts(sdb, car.label);
@@ -96,9 +102,31 @@ int cmd_db_engines(Disc& disc, db::SpecDb& sdb, const std::vector<std::string>& 
             if (i) curve += ' ';
             curve += std::to_string(int(engine->rpm[size_t(i)]) * 100) + ":" + number(double(engine->torque[size_t(i)]) * 0.0980665 * factor, 1);
         }
-        for (int i = 0; i < gear.gears && i < 11; ++i) {
-            if (i) ratios += ' ';
-            ratios += number(double(gear.ratio[size_t(i)]) * 0.001, 3);
+        // The gears as sold: the spec's (reverse first, then the gears), each gear's whole reduction with the second
+        // reduction by its kind (1 every gear, 2 the gears from the fifth on in place of the final drive, 3 the third and fourth).
+        int gears = gear.gears < 11 ? gear.gears : 11;
+        std::vector<double> ratio;
+        for (int i = 0; i < gears; ++i) ratio.push_back(double(gear.ratio[size_t(i)]) * 0.001);
+        double final_drive = double(gear.final_drive) * 0.001, cd = 0, area = 0;
+        int second = 0, second_kind = 0;
+        sim::Equipment eq;
+        if (program.known() && sim::stock_car(sdb, program, car.label, eq)) {
+            sim::Spec spec;
+            sim::build_spec(sdb, program, eq, 0, spec);
+            gears = spec.gears() < 11 ? spec.gears() : 11;
+            ratio.clear();
+            for (int g = 1; g <= gears; ++g) ratio.push_back(double(spec.sh(0x138 + 2 * u32(g))) * 0.001);
+            final_drive = double(spec.sh(0x150)) * 0.001;
+            second = spec.sh(0x152), second_kind = spec.b(0x154);
+            cd = double(spec.b(0x42)) * 0.01, area = double(spec.sh(0x40)) * 0.0001;
+        }
+        std::string overall;
+        for (int g = 1; g <= gears; ++g) {
+            double r = ratio[size_t(g - 1)], whole = r * final_drive;
+            if (second >= 500 && second_kind == 1) whole *= double(second) * 0.001;
+            else if (second >= 500 && ((second_kind == 2 && g >= 5) || (second_kind == 3 && (g == 3 || g == 4)))) whole = r * double(second) * 0.001;
+            if (g > 1) ratios += ' ', overall += ' ';
+            ratios += number(r, 3), overall += number(whole, 3);
         }
         const db::Engine::Peak peak = engine->peak();
         std::vector<std::string> row = {car.label, car.name};
@@ -122,16 +150,20 @@ int cmd_db_engines(Disc& disc, db::SpecDb& sdb, const std::vector<std::string>& 
                                number(double(train.shaft_inertia[1]) * 0.01, 2),
                                train.layout(),
                                std::to_string(int(train.front_torque_pct)),
-                               std::to_string(gear.gears),
+                               std::to_string(gears),
                                ratios,
-                               number(double(gear.final_drive) * 0.001, 3),
+                               number(final_drive, 3),
                                std::to_string(int(chassis.weight_kg)),
                                std::to_string(int(chassis.front_weight_pct)),
                                number(double(wheels.tire_diameter[0]), 3),
                                number(double(wheels.tire_diameter[1]), 3),
                                sold(sdb, fits, parts->part(db::PartTable::Flywheel), db::PartTable::Flywheel, 3, 4),
                                sold(sdb, fits, parts->part(db::PartTable::Clutch), db::PartTable::Clutch, 3, 4),
-                               sold(sdb, fits, parts->part(db::PartTable::PropellerShaft), db::PartTable::PropellerShaft, 3, 255)});
+                               sold(sdb, fits, parts->part(db::PartTable::PropellerShaft), db::PartTable::PropellerShaft, 3, 255),
+                               overall,
+                               std::to_string(int(engine->clutch_rpm10) * 10),
+                               number(cd, 2),
+                               number(area, 3)});
         std::string line;
         for (size_t i = 0; i < row.size(); ++i) line += (i ? "," : "") + field(row[i]);
         std::fprintf(out, "%s\n", line.c_str());
