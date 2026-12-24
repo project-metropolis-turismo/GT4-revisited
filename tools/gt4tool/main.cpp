@@ -56,6 +56,7 @@ namespace tool { int cmd_textures(Disc& disc, const std::vector<std::string>& ar
 namespace tool { int cmd_pcsx2_pack(Disc& disc, const std::vector<std::string>& args); } // cmd_textures.cpp
 namespace tool { int cmd_photo(Disc& disc, const std::vector<std::string>& args); } // cmd_photo.cpp
 namespace tool { int cmd_looks(Disc& disc, const std::vector<std::string>& args); } // cmd_looks.cpp
+namespace tool { int cmd_db_engines(Disc& disc, db::SpecDb& sdb, const std::vector<std::string>& args); } // cmd_engines.cpp
 namespace tool { int cmd_carscripts(Disc& disc, const std::vector<std::string>& args); } // cmd_carscripts.cpp
 namespace tool { int cmd_state_hash(Disc& disc, const std::vector<std::string>& args); } // cmd_platform.cpp
 namespace tool { int cmd_car_digests(Disc& disc, const std::vector<std::string>& args); } // cmd_platform.cpp
@@ -334,7 +335,7 @@ db::SpecDb open_db(Disc& disc, const std::string& language = "american") {
         [vol](const std::string& dir) { return vol->list_dir(dir); }, language);
 }
 
-// The car database: its tables; a table's rows; the cars and courses by name.
+// The car database: its tables; a table's rows; the cars and courses by name; the cars' engines as comma-separated text.
 int cmd_db(Disc& disc, const Args& a) {
     db::SpecDb sdb = open_db(disc);
     if (a.empty()) {
@@ -353,6 +354,7 @@ int cmd_db(Disc& disc, const Args& a) {
         for (const db::CarEntry& c : sdb.cars()) std::printf("%5u  %-32s %-10s %2u paints  %s\n", c.id, c.label.c_str(), c.model.c_str(), c.paints, c.name.c_str());
         return 0;
     }
+    if (a[0] == "engines") return gt4r::tool::cmd_db_engines(disc, sdb, Args(a.begin() + 1, a.end()));
     if (a[0] == "wheels") {
         for (const db::CarEntry& c : sdb.cars()) {
             db::SpecDb::WheelLayout l;
@@ -622,7 +624,7 @@ const Command kCommands[] = {
     {"xfer", "<disc> texts <project> [page] | read <file> | find <GT3R folder> [card folder] (cmd_xfer.cpp)", 1, [](Disc& d, const Args& a) { return gt4tool::cmd_xfer(d, a); }},
     {"db-strings", "<disc> <pool> [index...]", 1, [](Disc& d, const Args& a) { return gt4tool::cmd_db_strings(d, a); }},
     {"run", "<disc> [path]", 0, cmd_run},
-    {"db", "<disc> [cars | wheels | courses | <table> [rows]]", 0, cmd_db},
+    {"db", "<disc> [cars | wheels | courses | engines [file] (cmd_engines.cpp) | <table> [rows]]", 0, cmd_db},
     {"model", "<disc> <path>", 1, cmd_model},
     {"runway-survey", "<disc> [prefix]", 0, cmd_runway_survey},
     {"model-survey", "<disc> [prefix] [textures]", 0, cmd_model_survey},
