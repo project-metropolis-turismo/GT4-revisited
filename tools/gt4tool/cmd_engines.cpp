@@ -1,7 +1,7 @@
 // gt4tool db <disc> engines [file]: every car's engine and driveline as the simulation reads them, one line a car, as
 // comma-separated text (docs/formats/database.md, "The parts tables' columns"): the engine's texts, speeds and torque
-// curve, the driveline's inertias, the gears, the weight, and the flywheels, clutches and shafts sold for it with what
-// each does to the inertias. The gears, the final drive, each gear's whole reduction, the drag coefficient and the frontal
+// curve, the driveline's inertias, the gears, the weight, the body's length and wheelbase, and the flywheels,
+// clutches and shafts sold for it with what each does to the inertias. The gears, the final drive, each gear's whole reduction, the drag coefficient and the frontal
 // area are the car's as sold from the spec the simulation builds (a made gearbox's ratios among them); where the spec
 // cannot be built, the gears are the table's. To the file, else to the standard output.
 
@@ -68,7 +68,7 @@ int cmd_db_engines(Disc& disc, db::SpecDb& sdb, const std::vector<std::string>& 
                "peak_nm,peak_nm_rpm,idle_rpm,rev_limit_rpm,shift_rpm,output_percent,torque_curve_rpm_nm,engine_inertia,engine_friction_nm,"
                "wheel_inertia_front,wheel_inertia_rear,shaft_inertia_front,shaft_inertia_rear,drive,front_torque_percent,gears,gear_ratios,"
                "final_drive,weight_kg,front_weight_percent,tire_diameter_front_m,tire_diameter_rear_m,flywheels_inertia_friction,"
-               "clutches_inertia_friction,shafts_friction,overall_ratios,clutch_rpm,drag_coefficient,frontal_area_m2\n",
+               "clutches_inertia_friction,shafts_friction,overall_ratios,clutch_rpm,drag_coefficient,frontal_area_m2,length_mm,wheelbase_mm\n",
                out);
     const db::Strings* texts = sdb.strings("UnistrDB");
     const sim::Program program = sim::Program::load(disc);
@@ -163,7 +163,9 @@ int cmd_db_engines(Disc& disc, db::SpecDb& sdb, const std::vector<std::string>& 
                                overall,
                                std::to_string(int(engine->clutch_rpm10) * 10),
                                number(cd, 2),
-                               number(area, 3)});
+                               number(area, 3),
+                               std::to_string(int(chassis.length_mm)),
+                               std::to_string(int(chassis.wheelbase_mm))});
         std::string line;
         for (size_t i = 0; i < row.size(); ++i) line += (i ? "," : "") + field(row[i]);
         std::fprintf(out, "%s\n", line.c_str());
