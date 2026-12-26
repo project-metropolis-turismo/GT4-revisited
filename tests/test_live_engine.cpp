@@ -449,3 +449,57 @@ TEST(live_engine_turbine_kit) {
         CHECK(both.build.turbo && both.build.blower == Blower::Roots && near(both.build.boost, 0.9, 1e-12));
     }
 }
+
+// The reverb: the live sound through a unit of its own, set as the mixer's is.
+TEST(live_engine_reverb) {
+    const auto spec = audio::parse_live_engine(kFour);
+    CHECK(spec.has_value());
+    if (!spec) return;
+    audio::engine_synth::Running running;
+    running.rpm0 = running.rpm1 = 3000, running.load = running.charge = 1, running.idle = 800, running.limit = 7000;
+    const audio::LiveEngine::Levels levels{0.5f, 0.25f, 0, 0};
+    const auto heard = [&](int mode, s16 depth) {
+        audio::LiveEngine live(*spec);
+        live.set_reverb(mode, depth);
+        std::vector<float> all, out(2 * 800);
+        for (int step = 0; step < 60; ++step) {
+            live.set(running, levels);
+            live.render(out.data(), 800);
+            all.insert(all.end(), out.begin(), out.end());
+        }
+        return all;
+    };
+    const auto dry = heard(gt3r::SpuReverb::Off, 0), none = heard(gt3r::SpuReverb::StudioC, 0), wet = heard(gt3r::SpuReverb::StudioC, 0x3FFF), deep = heard(gt3r::SpuReverb::StudioC, 0x7FFF);
+    // No reverb, or one with nothing coming back: the sound as it is.
+    CHECK(none == dry);
+    // With it: something added on both sides, the more the higher the return level, and still under the sound itself.
+    const auto added = [&](const std::vector<float>& with, int channel) {
+        std::vector<float> difference(with.size());
+        for (size_t k = 0; k < with.size(); ++k) difference[k] = with[k] - dry[k];
+        return rms(difference, channel);
+    };
+    std::printf("  reverb: the sound %.4f %.4f; added at half the return level %.4f %.4f, at all of it %.4f %.4f\n", rms(dry, 0), rms(dry, 1), added(wet, 0), added(wet, 1),
+                added(deep, 0), added(deep, 1));
+    CHECK(added(wet, 0) > 0.002 && added(wet, 1) > 0.001 && added(wet, 0) < rms(dry, 0));
+    CHECK(near(added(deep, 0) / added(wet, 0), 2, 0.1) && near(added(deep, 1) / added(wet, 1), 2, 0.1));
+    for (float v : deep) CHECK(std::abs(v) < 1);
+
+    // A car gives its live sound the mixer's reverb as the last step left it.
+    gt3r::Vfs vfs(nullptr);
+    gt3r::VoiceMixer mixer;
+    mixer.set_reverb(gt3r::SpuReverb::StudioC, 0x2000, 0x2000);
+    auto banks = std::make_shared<audio::EngineBanks>();
+    (*banks)["sound/engine/00001"] = nullptr, (*banks)["sound/normal0/00001"] = nullptr, (*banks)["sound/roadnoiz.es"] = nullptr;
+    audio::CarSound car(vfs, mixer);
+    car.share_banks(banks);
+    auto shared = std::make_shared<audio::LiveEngine>(*spec);
+    car.set_live(shared);
+    CHECK(shared->reverb_depth() == 0);
+    audio::CarSoundState s;
+    s.rpm = 4000, s.throttle = 1;
+    car.update(s, audio::SoundListener{}, true);
+    CHECK(shared->reverb_depth() == 0x2000);
+    mixer.set_reverb_depth(0x0100, 0x0100);
+    car.update(s, audio::SoundListener{}, true);
+    CHECK(shared->reverb_depth() == 0x0100);
+}
