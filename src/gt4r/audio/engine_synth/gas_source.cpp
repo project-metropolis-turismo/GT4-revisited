@@ -11,8 +11,6 @@ constexpr double kG = 1.35, kR = 287, kCp = (kG * kR) / (kG - 1), kCv = kCp - kR
 // (of the fuel's heat, what stays in the gas: the rest goes to the walls)
 constexpr double kLhv = 44e6, kAfr = 14.7, kBurned = 0.62;
 constexpr double kPi = 3.14159265358979323846;
-// A valve's flow area against its seat's.
-constexpr double kCdIn = 0.65;
 // The turbine in the exhaust: the corners (Hz) of its two volumes for a turbo of size one.
 constexpr double kTurbineFirst = 100, kTurbineSecond = 300;
 // A supercharger's boost: whole from these revs up, this share of it at no revs; the seconds the air takes to

@@ -1,13 +1,15 @@
 #pragma once
 
-// The live engine sound's exhaust side, from the engine's revs and throttle to what the loudspeaker gets:
-//  EngineVoice: the gas that leaves the engine (gas_source.h), made into the signal the exhaust is fed with;
+// The live engine sound, from the engine's revs and throttle to what the loudspeaker gets:
+//  EngineVoice: the gas that leaves the engine (gas_source.h), made into the signal the exhaust is fed with, and
+//   with it the intake's and the chargers' own sounds, which go straight to the loudspeaker;
 //  ExhaustPipe: the exhaust (exhaust_pipe.h);
 //  Leveler: what comes out of the exhaust brought to the loudness wanted for the revs and the load;
 //  EngineSound: the three in a row.
 
 #include "gt4r/audio/engine_synth/exhaust_pipe.h"
 #include "gt4r/audio/engine_synth/gas_source.h"
+#include "gt4r/audio/engine_synth/intake_pipes.h"
 #include "gt4r/audio/engine_synth/rng.h"
 
 #include <array>
@@ -22,6 +24,20 @@ enum class Lift { Recirculating, Valve, Flutter };
 
 // What joins the two sides' pipes in the middle.
 enum class Crossed { None, Balance, X };
+
+// An intake's kind (intake_pipes.h has what each is made of).
+enum class Intake {
+    Carburetor,       // one carburetor on a manifold
+    Carburetors,      // one a cylinder
+    PortStreet,       // port injection behind a plenum and an air box
+    PortRace,         // port injection, a small plenum, open
+    DirectStreet,     // direct injection: as port injection, with the injectors' tick
+    DirectRace,
+    ThrottlesStreet,  // a throttle for each cylinder, in an air box
+    ThrottlesBox,     // the same with short runners, as on a race engine
+    ThrottlesRace,    // open trumpets
+};
+const IntakeKind& intake_kind(Intake intake);
 
 // How the engine is heard.
 struct Sound {
@@ -41,6 +57,18 @@ struct Sound {
     double turbine = 0.5;      // how much a turbine rounds the exhaust's pulses, 0..1
     Crossed crossed = Crossed::None;
     Lift lift = Lift::Recirculating;
+    // The intake's and the chargers' own sounds.
+    bool intake_on = false;
+    double intake_volume = 0.5; // the intake's pulses at full throttle, against the exhaust's loudness
+    Intake intake = Intake::PortStreet;
+    double runner = 0.38;       // m: each cylinder's intake runner, valve to mouth
+    bool unequal = false;       // the runners of different lengths
+    bool plastic = false;       // plastic runners ring less, and duller, than metal ones
+    double suction = 0.5;       // the air's own noise: the rush with each gulp, the jet at the throttle
+    bool turbo_on = false;
+    double spool_volume = 0.5;   // the turbo's whistle, a supercharger's whine
+    double blowoff_volume = 0.5; // the charge let go when the throttle shuts on boost
+    double lift_tone = 1;        // the flutter's pitch, against the turbo's whistle (under 1: deeper)
 };
 
 // How loud the engine is at these revs and this load (0 shut .. 1 full).
@@ -49,15 +77,16 @@ double loudness(const Sound& sound, double rpm, double redline, double load);
 double exhaust_level(const Sound& sound, const Build& build);
 // Rounds what would go over full scale: nothing is changed up to 0.6, and from there the sound bends toward 1
 // without reaching it.
-float soft_clip(float v);
+double soft_clip(double v);
 // The leveler's pace at these revs: it listens over two engine cycles, long enough to leave each firing its own
 // weight, short enough to follow a lift of the throttle at high revs.
 double level_pace(double rate, double rpm);
 
 class Leveler {
 public:
-    // Brings in[0..n) to the level `want`, sample by sample, into out[0..n). in and out may be the same.
-    void process(const float* in, double want, double pace, float* out, int n);
+    // Brings in[0..n) to the level `want`, sample by sample, into out[0..n). in and out may be the same. by, when
+    // given, is what the level is taken from in place of in.
+    void process(const float* in, double want, double pace, float* out, int n, const float* by = nullptr);
 
 private:
     double mean_ = 1e-4, gain_ = 0;
@@ -75,7 +104,13 @@ public:
     // Fills out[0..n) with the signal for the exhaust while the revs go from rpm0 to rpm1. load: what is heard of
     // the pedal (0 shut .. 1 full); idle: the engine's idle speed, for how rough it runs near it; charge: the
     // throttle's opening as the engine has it (the pedal, or what holds the idle); fuel: false while it is cut.
-    void process(float* out, int n, double rpm0, double rpm1, double load, double idle, double charge, bool fuel);
+    // direct, when given, takes the intake's and the chargers' own sounds, 1 being the exhaust's loudness at full
+    // throttle; limit: the rev limit.
+    void process(float* out, int n, double rpm0, double rpm1, double load, double idle, double charge, bool fuel,
+                 float* direct = nullptr, double limit = 8000);
+
+    // Bursts of flutter so far.
+    int bursts() const { return bursts_; }
 
 private:
     double rate_;
@@ -86,6 +121,28 @@ private:
     int hw_ = 0;
     double z_top_[2] = {0, 0}, z_air_[2] = {0, 0};
     double prev_ = 0, steady_ = 0, shake_ = 0, even_ = 0;
+
+    // The intake's and the chargers' own sounds for the block the gas simulation just made.
+    void others(float* direct, int n, double rpm0, double rpm1, double charge, double limit);
+    static constexpr int kMax = IntakePipes::kMax;
+    IntakePipes pipes_;
+    double phase_ = 0; // the gas simulation's turning as the block began
+    std::vector<float> noise_, heard_, ref_, air_, opened_, drop_, pulses_;
+    std::array<double, kMax> lengths_{}, weights_{}, spread_{}, branch_{}, place_{};
+    std::array<int, kMax> ways_{};
+    double tick_ = 0, heard_mean_ = 1e-9, ref_mean_ = 1e-9, jet_ = 0;
+    Leveler intake_level_;
+    // filter states: the air filter 2 3, the throttle's rush 4 5, the pressure across it 6, the jet 7, the
+    // whistle's slow wander 8 and the charger's rush 9, the blow-off 10 11, the runners' rush 12 13 14
+    double zi_[15] = {};
+    double spin_ = 0, blow_ = 0, blow_age_ = 0, duck_ = 0, was_charge_ = 0, held_charge_ = 0, whine_ = 0;
+    double res_[3] = {}, bed_level_ = 0, bed_amp_ = 0, pf_[3] = {}, fz_[2] = {}, wz_[2] = {}, hz_[2] = {};
+    static constexpr int kLines = 2;
+    double line_step_[kLines] = {}, line_amp_[kLines] = {}, line1_[kLines] = {}, line2_[kLines] = {}, line_turn_[kLines] = {};
+    // The charge pipe: the flow through the compressor and the pressure held, as shares of full boost's.
+    double flow_ = 0, head_ = 0, since_back_ = 1e9;
+    bool back_ = false;
+    int bursts_ = 0;
 };
 
 // What the engine is doing over one block.
@@ -111,7 +168,7 @@ private:
     EngineVoice voice_;
     ExhaustPipe pipe_;
     Leveler leveler_;
-    std::vector<float> raw_;
+    std::vector<float> raw_, direct_;
 };
 
 } // namespace gt4r::audio::engine_synth
