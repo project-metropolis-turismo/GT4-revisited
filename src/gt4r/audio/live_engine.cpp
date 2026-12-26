@@ -211,9 +211,10 @@ LiveEngine::LiveEngine(const LiveEngineSpec& spec)
     : sound_(kRate, spec.layout, spec.build, spec.sound, spec.pipe), volume_(spec.volume),
       own_chargers_(spec.sound.turbo_on && sound_.voice().gas().build().boost > 0) {}
 
-void LiveEngine::set(const engine_synth::Running& running, const Levels& levels) {
+void LiveEngine::set(const engine_synth::Running& running, const Levels& levels, float doppler) {
     std::lock_guard lock(mutex_);
     target_ = running, target_levels_ = levels;
+    target_pitch_ = std::isfinite(doppler) ? std::clamp(doppler, 0.5f, 2.0f) : 1.0f;
     ++serial_;
 }
 
@@ -228,22 +229,47 @@ LiveEngine::Levels LiveEngine::levels() const {
     return target_levels_;
 }
 
+float LiveEngine::doppler() const {
+    std::lock_guard lock(mutex_);
+    return target_pitch_;
+}
+
+// The next block of the engine's own samples. The revs reach the game's over one of its steps; the throttle
+// follows the pedal.
+void LiveEngine::more(const engine_synth::Running& target) {
+    const double share = rev_glide_ > 0 ? std::min(1.0, double(kBlock) / rev_glide_) : 1.0;
+    rev_glide_ = std::max(0, rev_glide_ - kBlock);
+    Running r = target;
+    r.rpm0 = rpm_, r.rpm1 = rpm_ + (target.rpm1 - rpm_) * share;
+    rpm_ = r.rpm1;
+    const double ease = std::min(1.0, (double(kBlock) / kRate) / kEase);
+    load_ += (target.load - load_) * ease, charge_ += (target.charge - charge_) * ease;
+    r.load = load_, r.charge = charge_;
+    sound_.render(exhaust_, direct_, kBlock, r);
+    source_at_ = 0, source_count_ = kBlock;
+}
+
 void LiveEngine::render(float* out, int frames) {
     Running target;
     Levels want;
+    double pitch;
     unsigned serial;
     {
         std::lock_guard lock(mutex_);
-        target = target_, want = target_levels_, serial = serial_;
+        target = target_, want = target_levels_, pitch = target_pitch_, serial = serial_;
     }
     if (serial != seen_) {
         // (a device that asks for more than a step at a time gets the glide over all it asked for, so the revs
         // rise as a line and not as stairs)
-        seen_ = serial, glide_ = std::max(kStep, frames), stale_ = 0;
-        if (!started_) started_ = true, rpm_ = target.rpm1, load_ = target.load, charge_ = target.charge;
+        seen_ = serial, glide_ = rev_glide_ = std::max(kStep, frames), stale_ = 0;
+        if (!started_) started_ = true, rpm_ = target.rpm1, load_ = target.load, charge_ = target.charge, pitch_ = pitch;
     }
     rendered_.fetch_add(std::uint64_t(std::max(frames, 0)), std::memory_order_relaxed);
     const auto silent = [](const Levels& l) { return l.exhaust_left == 0 && l.exhaust_right == 0 && l.engine_left == 0 && l.engine_right == 0; };
+    // A curve through four samples, read between the second and the third.
+    const auto between = [](const float* p, float t) {
+        return p[1] + 0.5f * t * (p[2] - p[0] + t * (2 * p[0] - 5 * p[1] + 4 * p[2] - p[3] + t * (3 * (p[1] - p[2]) + p[3] - p[0])));
+    };
     for (int done = 0; done < frames;) {
         const int n = std::min(kBlock, frames - done);
         float* o = out + 2 * done;
@@ -255,26 +281,30 @@ void LiveEngine::render(float* out, int frames) {
             std::fill(o, o + 2 * n, 0.0f);
             continue;
         }
-        // The revs and the levels reach the game's over one of its steps; the throttle follows the pedal.
+        // The levels and the Doppler factor reach the game's over one of its steps.
         const double share = glide_ > 0 ? std::min(1.0, double(n) / glide_) : 1.0;
         glide_ = std::max(0, glide_ - n);
-        Running r = target;
-        r.rpm0 = rpm_, r.rpm1 = rpm_ + (target.rpm1 - rpm_) * share;
-        rpm_ = r.rpm1;
-        const double ease = std::min(1.0, (double(n) / kRate) / kEase);
-        load_ += (target.load - load_) * ease, charge_ += (target.charge - charge_) * ease;
-        r.load = load_, r.charge = charge_;
-        sound_.render(exhaust_, direct_, n, r);
         const float f = float(share), v = float(volume_);
         const Levels next{held_.exhaust_left + (want.exhaust_left - held_.exhaust_left) * f, held_.exhaust_right + (want.exhaust_right - held_.exhaust_right) * f,
                           held_.engine_left + (want.engine_left - held_.engine_left) * f, held_.engine_right + (want.engine_right - held_.engine_right) * f};
+        const double next_pitch = pitch_ + (pitch - pitch_) * share;
         for (int k = 0; k < n; ++k) {
-            const float a = float(k + 1) / float(n), x = exhaust_[k] * v, d = direct_[k] * v;
+            const float a = float(k + 1) / float(n);
+            // The engine's own samples are read at the Doppler factor's pace: at 1, each as it is.
+            phase_ += pitch_ + (next_pitch - pitch_) * a;
+            while (phase_ >= 1) {
+                phase_ -= 1;
+                if (source_at_ == source_count_) more(target);
+                for (int i = 0; i < 3; ++i) last_exhaust_[i] = last_exhaust_[i + 1], last_direct_[i] = last_direct_[i + 1];
+                last_exhaust_[3] = exhaust_[source_at_], last_direct_[3] = direct_[source_at_];
+                ++source_at_;
+            }
+            const float t = float(phase_), x = between(last_exhaust_, t) * v, d = between(last_direct_, t) * v;
             const float xl = held_.exhaust_left + (next.exhaust_left - held_.exhaust_left) * a, xr = held_.exhaust_right + (next.exhaust_right - held_.exhaust_right) * a;
             const float el = held_.engine_left + (next.engine_left - held_.engine_left) * a, er = held_.engine_right + (next.engine_right - held_.engine_right) * a;
             o[2 * k] = float(soft_clip(x * xl + d * el)), o[2 * k + 1] = float(soft_clip(x * xr + d * er));
         }
-        held_ = next;
+        held_ = next, pitch_ = next_pitch;
         // (levels too small to hear are let go, so a silent engine costs nothing)
         const auto small = [](float x) { return std::fabs(x) < 1e-5f; };
         if (silent(want) && small(held_.exhaust_left) && small(held_.exhaust_right) && small(held_.engine_left) && small(held_.engine_right)) held_ = Levels{};

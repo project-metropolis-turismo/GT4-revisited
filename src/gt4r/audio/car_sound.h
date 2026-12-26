@@ -203,8 +203,8 @@ public:
     void set_mix(std::shared_ptr<const RaceMix> mix);
 
     // A live engine sound in place of the two banks (live_engine.h; null: the banks). While one is set the banks
-    // stay silent; each step gives it the engine's state and, for the exhaust's place and the engine's, the level
-    // a bank there has at full throttle.
+    // stay silent; each step gives it the engine's state, the car's Doppler factor and, for the exhaust's place and
+    // the engine's, the level a bank there has at full throttle.
     void set_live(std::shared_ptr<LiveEngine> live);
     const std::shared_ptr<LiveEngine>& live() const { return live_; }
 

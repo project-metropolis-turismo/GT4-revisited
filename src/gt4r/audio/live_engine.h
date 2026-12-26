@@ -58,18 +58,21 @@ public:
     struct Levels {
         float exhaust_left = 0, exhaust_right = 0, engine_left = 0, engine_right = 0;
     };
-    // One step of the game. Any thread.
-    void set(const engine_synth::Running& running, const Levels& levels);
+    // One step of the game. doppler: the car's Doppler factor from the camera (1: none; held to a half .. 2): the
+    // sound is heard that much higher. Any thread.
+    void set(const engine_synth::Running& running, const Levels& levels, float doppler = 1.0f);
     // Nothing is heard until the next set().
     void silence();
     Levels levels() const;
+    float doppler() const;
 
     // The game's own turbo and blow-off sounds are left out for this car: the live sound makes its chargers'.
     bool own_chargers() const { return own_chargers_; }
 
     // Fills out[0 .. 2 * frames) with the sound, left and right, at kRate; full scale 1. One thread at a time (the
-    // audio thread's). The revs and the levels reach what the game last set over one step of the game, or over the
-    // frames asked for when that is more; when the game stops setting them, the sound fades out.
+    // audio thread's). The revs, the levels and the Doppler factor reach what the game last set over one step of
+    // the game, or over the frames asked for when that is more; when the game stops setting them, the sound fades
+    // out. The Doppler factor is the pace the engine's own samples are read at, a curve drawn through four of them.
     void render(float* out, int frames);
     // Frames made so far.
     std::uint64_t rendered() const { return rendered_.load(std::memory_order_relaxed); }
@@ -84,16 +87,22 @@ private:
     mutable std::mutex mutex_;
     engine_synth::Running target_;
     Levels target_levels_;
+    float target_pitch_ = 1;
     unsigned serial_ = 0;
     std::atomic<std::uint64_t> rendered_{0};
 
     // The audio thread's.
     unsigned seen_ = 0;
     bool started_ = false;
-    int glide_ = 0, stale_ = 0;
+    int glide_ = 0, rev_glide_ = 0, stale_ = 0;
     double rpm_ = 0, load_ = 0, charge_ = 0;
     Levels held_;
+    // The engine's own samples, a block at a time, and the last four of each part, read between them.
+    void more(const engine_synth::Running& target);
     float exhaust_[kBlock] = {}, direct_[kBlock] = {};
+    int source_at_ = 0, source_count_ = 0;
+    float last_exhaust_[4] = {}, last_direct_[4] = {};
+    double pitch_ = 1, phase_ = 0;
 };
 
 } // namespace gt4r::audio
