@@ -11,7 +11,9 @@
 // fuel cut and the levels of the two places it is heard from: the exhaust's, and the engine's for the intake's and
 // the chargers' own sounds. The sound itself is made on the audio thread (live_engine_output.h).
 
+#include "audio/spu_reverb.h"
 #include "gt4r/audio/engine_synth/engine_voice.h"
+#include "gt4r/base/types.h"
 
 #include <atomic>
 #include <cstdint>
@@ -73,6 +75,10 @@ public:
     void silence();
     Levels levels() const;
     float doppler() const;
+    // The reverb the game's voices have now (the mixer's: gt3r::SpuReverb's mode, and its return level, 0x7FFF: 1):
+    // the live sound goes through one of its own, set the same. Any thread.
+    void set_reverb(int mode, s16 depth);
+    s16 reverb_depth() const;
 
     // The game's own turbo and blow-off sounds are left out for this car: the live sound makes its chargers'.
     bool own_chargers() const { return own_chargers_; }
@@ -81,6 +87,7 @@ public:
     // audio thread's). The revs, the levels and the Doppler factor reach what the game last set over one step of
     // the game, or over the frames asked for when that is more; when the game stops setting them, the sound fades
     // out. The Doppler factor is the pace the engine's own samples are read at, a curve drawn through four of them.
+    // The reverb takes what is heard on each side, as it takes a voice's.
     void render(float* out, int frames);
     // Frames made so far.
     std::uint64_t rendered() const { return rendered_.load(std::memory_order_relaxed); }
@@ -96,6 +103,8 @@ private:
     engine_synth::Running target_;
     Levels target_levels_;
     float target_pitch_ = 1;
+    int target_reverb_mode_ = gt3r::SpuReverb::Off;
+    s16 target_reverb_depth_ = 0;
     unsigned serial_ = 0;
     std::atomic<std::uint64_t> rendered_{0};
 
@@ -111,6 +120,7 @@ private:
     int source_at_ = 0, source_count_ = 0;
     float last_exhaust_[4] = {}, last_direct_[4] = {};
     double pitch_ = 1, phase_ = 0;
+    gt3r::SpuReverb reverb_;
 };
 
 } // namespace gt4r::audio

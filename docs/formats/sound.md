@@ -762,7 +762,8 @@ Each step of the game gives the live sound (`CarSound::update`, `live_running`):
   a hybrid, 0 for a car out of the session or a hybrid under its idle revs) x the place's side (inverted by the surround
   cue as a bank's is, held to -1 .. 1 as a layer player's; both sides alike in mono). The fall of a bank's level off the load is not applied: the live sound
   follows the load itself;
-- the car's Doppler factor, as the banks' players take it, held to a half .. 2.
+- the car's Doppler factor, as the banks' players take it, held to a half .. 2;
+- the mixer's reverb mode and return level (the course's, raised in a tunnel).
 
 A car's file describes it with the turbine kit it is sold with. With another kit fitted (`with_turbine_kit`, from the
 kits' boost caps, `TURBINEKIT` +0x09): between two turbos the file's boost goes by the fitted cap over the sold one, and
@@ -778,9 +779,11 @@ device the game's sound is on, at the Sound effects volume x the mix's output tr
 center of the panner). The revs, the levels and the Doppler factor reach what the game last set over one step (1/60 s), or
 over the device's buffer when it asks for more than a step at a time; the throttle follows in about 15 ms. The Doppler
 factor is the pace at which the engine's own samples are read, between them on a curve through four (at 1, each sample
-as it is): the whole sound is higher or lower by it, as a bank's voice is. A paused race silences it, and so does a quarter of a second without a step.
+as it is): the whole sound is higher or lower by it, as a bank's voice is. What is then heard on each side goes through a
+reverb unit of the live sound's own (`gt3r::SpuReverb`), in the mixer's mode and at its return level, fed as a voice at
+the center of the panner feeds the mixer's: a tunnel is heard on the live sound as on the voices. A paused race silences it, and so does a quarter of a second without a step.
 
-Not done: the reverb does not take it; the tools' and tests' sound rendered to
+Not done: the tools' and tests' sound rendered to
 memory (`render.h`) does not have it. Tested without a disc: `engine_synth_*` (each part against the same engines'
 figures in the reference implementation the code follows), `live_engine_*`.
 

@@ -253,6 +253,16 @@ float LiveEngine::doppler() const {
     return target_pitch_;
 }
 
+void LiveEngine::set_reverb(int mode, s16 depth) {
+    std::lock_guard lock(mutex_);
+    target_reverb_mode_ = mode, target_reverb_depth_ = depth;
+}
+
+s16 LiveEngine::reverb_depth() const {
+    std::lock_guard lock(mutex_);
+    return target_reverb_depth_;
+}
+
 // The next block of the engine's own samples. The revs reach the game's over one of its steps; the throttle
 // follows the pedal.
 void LiveEngine::more(const engine_synth::Running& target) {
@@ -273,10 +283,19 @@ void LiveEngine::render(float* out, int frames) {
     Levels want;
     double pitch;
     unsigned serial;
+    int reverb_mode;
+    s16 reverb_depth;
     {
         std::lock_guard lock(mutex_);
         target = target_, want = target_levels_, pitch = target_pitch_, serial = serial_;
+        reverb_mode = target_reverb_mode_, reverb_depth = target_reverb_depth_;
     }
+    // The reverb as the game's voices have it: a full-scale sample of a voice at the center of the panner is
+    // kToMixer in the mixer's own figures, where the reverb unit works.
+    if (reverb_mode != reverb_.mode()) reverb_.set_mode(reverb_mode);
+    reverb_.set_depth(reverb_depth, reverb_depth);
+    const bool wet = reverb_.active();
+    constexpr float kToMixer = 32768.0f * 120.0f / 127.0f;
     if (serial != seen_) {
         // (a device that asks for more than a step at a time gets the glide over all it asked for, so the revs
         // rise as a line and not as stairs)
@@ -321,7 +340,13 @@ void LiveEngine::render(float* out, int frames) {
             const float t = float(phase_), x = between(last_exhaust_, t) * v, d = between(last_direct_, t) * v;
             const float xl = held_.exhaust_left + (next.exhaust_left - held_.exhaust_left) * a, xr = held_.exhaust_right + (next.exhaust_right - held_.exhaust_right) * a;
             const float el = held_.engine_left + (next.engine_left - held_.engine_left) * a, er = held_.engine_right + (next.engine_right - held_.engine_right) * a;
-            o[2 * k] = float(soft_clip(x * xl + d * el)), o[2 * k + 1] = float(soft_clip(x * xr + d * er));
+            float left = x * xl + d * el, right = x * xr + d * er;
+            if (wet) {
+                s32 back_left, back_right;
+                reverb_.process(s32(left * kToMixer), s32(right * kToMixer), back_left, back_right);
+                left += float(back_left) / kToMixer, right += float(back_right) / kToMixer;
+            }
+            o[2 * k] = float(soft_clip(left)), o[2 * k + 1] = float(soft_clip(right));
         }
         held_ = next, pitch_ = next_pitch;
         // (levels too small to hear are let go, so a silent engine costs nothing)
