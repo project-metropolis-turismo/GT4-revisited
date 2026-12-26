@@ -39,6 +39,14 @@ struct LiveEngineSpec {
 // describe an engine.
 std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::string* why = nullptr);
 
+// A live engine sound for a turbine kit other than the one its file describes. sold, fitted: the boost caps of the
+// car's kit as sold and of the one it carries (tenths, CarSoundFiles::boost; 0: no turbo).
+//  Both turbos: the file's boost goes by fitted / sold, and each turbo's size with the air it then moves.
+//  A turbo fitted to an engine sold without one: one turbo at the fitted cap (as bar), its size from the engine's;
+//  on a lift its charge is let out by a valve, unless the file says otherwise by naming the flutter.
+//  The same cap, or no turbo fitted: the file as it is.
+LiveEngineSpec with_turbine_kit(LiveEngineSpec spec, int sold, int fitted);
+
 // The file of the live engine sound beside an exhaust's bank: "sound/normal0/00123" gives
 // "sound/normal0_live/00123". Empty for a path with no folder.
 std::string live_engine_file(const std::string& exhaust_bank);

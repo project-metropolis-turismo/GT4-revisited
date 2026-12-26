@@ -450,3 +450,44 @@ TEST(live_engine_doppler) {
     car.update(s, audio::SoundListener{}, false);
     CHECK(near(shared->doppler(), 1, 1e-6));
 }
+
+// A turbine kit other than the one a file describes: the boost by the kits' caps, each turbo's size with it.
+TEST(live_engine_turbine_kit) {
+    using namespace audio::engine_synth;
+    const auto four = audio::parse_live_engine(kFour);
+    const auto turbo = audio::parse_live_engine(std::string(kFour) + "boost = 0.8\nturbo = 1\nturbos = 2\ncompression = 8.5\n");
+    CHECK(four.has_value() && turbo.has_value());
+    if (!four || !turbo) return;
+    CHECK(near(turbo->build.turbo_size, 2 * 1.8 / 8, 1e-12)); // (two liters at 0.8 bar between two turbos)
+
+    // The same kit, or none fitted: the file as it is.
+    for (const auto& same : {audio::with_turbine_kit(*turbo, 8, 8), audio::with_turbine_kit(*turbo, 8, 0), audio::with_turbine_kit(*turbo, 0, 0)})
+        CHECK(same.build.boost == 0.8 && same.build.turbos == 2 && same.build.turbo_size == turbo->build.turbo_size && same.sound.lift == Lift::Recirculating);
+    const auto plain = audio::with_turbine_kit(*four, 0, 0);
+    CHECK(!plain.build.turbo && plain.build.boost == 0);
+
+    // A bigger kit on a car sold with a turbo: a cap of 12 for 8 is half as much boost again, and bigger turbos.
+    const auto more = audio::with_turbine_kit(*turbo, 8, 12);
+    CHECK(more.build.turbo && near(more.build.boost, 1.2, 1e-12) && more.build.turbos == 2 && near(more.build.turbo_size, 2 * 2.2 / 8, 1e-12));
+    CHECK(more.build.compression == 8.5 && more.sound.lift == Lift::Recirculating);
+    // (never past three bar)
+    CHECK(audio::with_turbine_kit(*turbo, 2, 25).build.boost == 3);
+
+    // A kit on an engine sold without a turbo: one turbo at the kit's cap, a valve to let its charge out.
+    const auto fitted = audio::with_turbine_kit(*four, 0, 7);
+    CHECK(fitted.build.turbo && near(fitted.build.boost, 0.7, 1e-12) && fitted.build.turbos == 1 && near(fitted.build.turbo_size, 2 * 1.7 / 4, 1e-12));
+    CHECK(fitted.sound.lift == Lift::Valve && fitted.build.compression == 10);
+    audio::LiveEngineSpec flutter = *four;
+    flutter.sound.lift = Lift::Flutter;
+    CHECK(audio::with_turbine_kit(flutter, 0, 7).sound.lift == Lift::Flutter);
+    // (the turbo is heard in the exhaust: quieter, as the sound through a turbine is)
+    CHECK(exhaust_level(fitted.sound, fitted.build) < exhaust_level(four->sound, four->build));
+
+    // A supercharged engine with a turbo kit keeps its supercharger.
+    const auto blown = audio::parse_live_engine(std::string(kFour) + "boost = 0.5\nblower = roots\n");
+    CHECK(blown.has_value());
+    if (blown) {
+        const auto both = audio::with_turbine_kit(*blown, 0, 9);
+        CHECK(both.build.turbo && both.build.blower == Blower::Roots && near(both.build.boost, 0.9, 1e-12));
+    }
+}

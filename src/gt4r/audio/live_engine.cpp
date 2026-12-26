@@ -183,6 +183,25 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
     return spec;
 }
 
+LiveEngineSpec with_turbine_kit(LiveEngineSpec spec, int sold, int fitted) {
+    Build& b = spec.build;
+    if (fitted <= 0 || fitted == sold) return spec;
+    if (sold > 0 && b.turbo && b.boost > 0) {
+        const double boost = std::min(3.0, b.boost * double(fitted) / sold);
+        // (a turbo's size is the air it moves: the engine's, times the pressure it is fed at)
+        b.turbo_size *= (1 + boost) / (1 + b.boost);
+        b.boost = boost;
+    } else if (!b.turbo) {
+        b.turbo = true;
+        b.turbos = 1;
+        b.boost = std::max(b.boost, std::min(3.0, fitted * 0.1));
+        b.turbo_size = 0; // (from the displacement and the boost)
+        if (spec.sound.lift == Lift::Recirculating) spec.sound.lift = Lift::Valve;
+    } else return spec;
+    b = complete(b);
+    return spec;
+}
+
 std::string live_engine_file(const std::string& exhaust_bank) {
     const size_t slash = exhaust_bank.rfind('/');
     return slash == std::string::npos ? std::string() : exhaust_bank.substr(0, slash) + "_live" + exhaust_bank.substr(slash);

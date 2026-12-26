@@ -247,7 +247,9 @@ private:
     RaceMusic kind_ = RaceMusic::Race;
     std::vector<std::unique_ptr<CarSound>> cars_;
     // The race's first car's live engine sound, when it has one.
-    void attach_live(CarSound& car);
+    // sold: the boost cap of the car's turbine kit as sold (CarSoundFiles::boost; under 0: as the car's files have it).
+    void attach_live(CarSound& car, int sold);
+    bool add_car(const std::string& label, const CarSoundFiles& files, int sold);
     LiveEngineHost live_host_;
     std::unique_ptr<LiveEngineOutput> live_output_;
     std::vector<float> contact_; // contacts waiting for the next step

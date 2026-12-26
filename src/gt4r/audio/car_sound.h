@@ -51,6 +51,7 @@ struct CarSoundFiles {
     int id = 0;          // the engine sound's number
     int muffler = 0;     // 0..3
     bool turbo = false;
+    int boost = 0;       // the turbine kit's boost cap, tenths (its row's byte +9; 0: no turbo)
     bool whine = false;  // a gearbox that whines: its GEAR row's byte +0x22 (0x4462A0) 🔎 or a car of kind 2 (not read)
     std::string variant; // "normal0" .. "turbo3"
     static std::string variant_name(int index); // index: muffler + 4 for a turbo
