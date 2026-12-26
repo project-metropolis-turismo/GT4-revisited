@@ -114,11 +114,18 @@ template <class From> CarSoundFiles files_of(From& from, const std::string& labe
 
 } // namespace
 
-bool RaceSound::add_car(const std::string& label, const sim::Equipment* equipment) { return add_car(label, files_of(vfs_, label, equipment)); }
+// (the kit as sold is looked up only for the car that can take a live engine sound: the race's first)
+bool RaceSound::add_car(const std::string& label, const sim::Equipment* equipment) {
+    const CarSoundFiles files = files_of(vfs_, label, equipment);
+    return add_car(label, files, live_host_ && cars_.empty() && equipment ? car_sound_files(vfs_, label).boost : -1);
+}
 
-bool RaceSound::add_car(db::SpecDb& db, const std::string& label, const sim::Equipment* equipment) { return add_car(label, files_of(db, label, equipment)); }
+bool RaceSound::add_car(db::SpecDb& db, const std::string& label, const sim::Equipment* equipment) {
+    const CarSoundFiles files = files_of(db, label, equipment);
+    return add_car(label, files, live_host_ && cars_.empty() && equipment ? car_sound_files(db, label).boost : -1);
+}
 
-void RaceSound::attach_live(CarSound& car) {
+void RaceSound::attach_live(CarSound& car, int sold) {
     if (!live_host_ || !cars_.empty() || !car.loaded()) return;
     const std::string path = live_engine_file(car.files().exhaust);
     if (path.empty()) return;
@@ -130,21 +137,25 @@ void RaceSound::attach_live(CarSound& car) {
         LOG_WARN("%s: %s", path.c_str(), why.c_str());
         return;
     }
-    auto live = std::make_shared<LiveEngine>(*spec);
+    // (a turbine kit other than the car's own as sold, for which the file was written)
+    const LiveEngineSpec fitted = sold >= 0 ? with_turbine_kit(*spec, sold, car.files().boost) : *spec;
+    auto live = std::make_shared<LiveEngine>(fitted);
     auto output = std::make_unique<LiveEngineOutput>(live, live_host_);
     if (!output->ok()) return; // (no stream: the car plays its banks)
     live_output_ = std::move(output);
     car.set_live(std::move(live));
-    LOG_INFO("Race sound: a live engine sound from %s", path.c_str());
+    LOG_INFO("Race sound: a live engine sound from %s, boost %.2f bar%s", path.c_str(), fitted.build.boost, sold >= 0 && sold != car.files().boost ? " for the turbine kit fitted" : "");
 }
 
-bool RaceSound::add_car(const std::string& label, const CarSoundFiles& files) {
+bool RaceSound::add_car(const std::string& label, const CarSoundFiles& files) { return add_car(label, files, -1); }
+
+bool RaceSound::add_car(const std::string& label, const CarSoundFiles& files, int sold) {
     auto s = std::make_unique<CarSound>(vfs_, mixer_, &driver_, library_);
     s->set_mix(mix_);
     s->share_banks(banks_);
     const bool ok = s->load(files);
     if (!ok) LOG_WARN("Race sound: no engine sound for %s", label.c_str());
-    attach_live(*s);
+    attach_live(*s, sold);
     cars_.push_back(std::move(s));
     contact_.push_back(0), contact_kind_.push_back(0);
     return ok;
@@ -155,7 +166,7 @@ bool RaceSound::add_car(int sound_id, int variant) {
     s->set_mix(mix_);
     s->share_banks(banks_);
     const bool ok = s->load(sound_id, variant);
-    attach_live(*s);
+    attach_live(*s, -1);
     cars_.push_back(std::move(s));
     contact_.push_back(0), contact_kind_.push_back(0);
     return ok;

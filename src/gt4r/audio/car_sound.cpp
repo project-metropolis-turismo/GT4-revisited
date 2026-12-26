@@ -38,7 +38,8 @@ CarSoundFiles files_of(ByteSpan engine, ByteSpan muffler, ByteSpan turbine, Byte
     if (engine.size() < kEngineSoundId + 2) return f;
     f.id = rd16(engine, kEngineSoundId);
     if (muffler.size() > kMufflerVariant) f.muffler = muffler[kMufflerVariant] & 3;
-    f.turbo = turbine.size() > kTurboKind && turbine[kTurboKind] != 0;
+    f.boost = turbine.size() > kTurboKind ? turbine[kTurboKind] : 0;
+    f.turbo = f.boost != 0;
     f.whine = gear.size() > kGearWhine && gear[kGearWhine] != 0;
     f.variant = CarSoundFiles::variant_name(f.variant_index());
     char name[16];

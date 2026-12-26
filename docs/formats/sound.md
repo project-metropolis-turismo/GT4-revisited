@@ -721,6 +721,12 @@ Each step of the game gives the live sound (`CarSound::update`, `live_running`):
   follows the load itself;
 - the car's Doppler factor, as the banks' players take it, held to a half .. 2.
 
+A car's file describes it with the turbine kit it is sold with. With another kit fitted (`with_turbine_kit`, from the
+kits' boost caps, `TURBINEKIT` +0x09): between two turbos the file's boost goes by the fitted cap over the sold one, and
+each turbo's size with the air it then moves; a kit on an engine sold without a turbo makes it one turbo at the kit's
+cap (tenths of a bar), with a valve that lets the charge out on a lift. The file is still the one beside the exhaust's
+bank the car plays, so a `turbo` variant's for a fitted kit.
+
 While a car has a live sound its two banks' levels are 0. If the file has `chargers = 1` and a boost, the car's turbo
 spool and blow-off valve of the effect banks are silent too.
 
