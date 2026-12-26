@@ -497,8 +497,9 @@ void CarSound::update(const CarSoundState& state, const SoundListener& listener,
     report_.wind_rpm = wind_rpm;
     // A mod's off-load banks: each pair blended by the engine's load. The off-load bank plays at
     // the bank's full level (the game's fall of the level off the load is the pair's blend).
+    // (A live engine sound stands in for these as for the game's banks: they stay silent.)
     report_.off_load = 1, report_.engine_off_gain = report_.exhaust_off_gain = 0;
-    if (engine_off_.loaded() || exhaust_off_.loaded()) {
+    if (!live_ && (engine_off_.loaded() || exhaust_off_.loaded())) {
         const bool running = car.live && !(car.hybrid && car.rpm < car.idle_rpm);
         off_load_ += (off_load_target(car.throttle, car.torque_full, car.torque_friction) - off_load_) * kOffLoadEase;
         report_.off_load = off_load_;

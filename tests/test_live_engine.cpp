@@ -330,3 +330,45 @@ TEST(live_engine_output) {
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
 }
+
+// A car with a mod's off-load banks and a live engine sound: the live sound stands in for the off-load banks too.
+TEST(live_engine_with_off_load_banks) {
+    const auto bank = [] {
+        auto b = std::make_shared<gt3r::sound::EngineBank>();
+        gt3r::sound::EngineLayer l;
+        l.base_rpm = 4000, l.lo_rpm = 0, l.hi_rpm = 32767, l.volume = 0x3FFF, l.pitch = 0x1000;
+        b->layers.push_back(l);
+        Bytes data(64, 0);
+        data[1] = 0x06, data[16 + 1] = 0x02, data[32 + 1] = 0x03;
+        b->adpcm = std::make_shared<const Bytes>(std::move(data));
+        return std::shared_ptr<const gt3r::sound::EngineBank>(std::move(b));
+    }();
+    gt3r::Vfs vfs(nullptr);
+    gt3r::VoiceMixer mixer;
+    auto mix = std::make_shared<audio::RaceMix>();
+    mix->tables.params.engine_level = mix->tables.params.exhaust_level = 1.0f;
+    auto banks = std::make_shared<audio::EngineBanks>();
+    for (const char* path : {"sound/engine/00001", "sound/normal0/00001", "sound/engine_off/00001", "sound/normal0_off/00001"}) (*banks)[path] = bank;
+    (*banks)["sound/roadnoiz.es"] = nullptr;
+    audio::CarSound car(vfs, mixer);
+    car.share_banks(banks);
+    car.set_mix(mix);
+    CHECK(car.load(1, 0));
+    CHECK(car.engine_off().loaded() && car.exhaust_off().loaded());
+    audio::CarSoundState s;
+    s.rpm = 4000, s.throttle = 0, s.torque_full = 3, s.torque_friction = 1;
+    for (int i = 0; i < 30; ++i) car.update(s, audio::SoundListener{}, true);
+    CHECK(car.report().engine_off_gain > 0 && car.report().exhaust_off_gain > 0); // (off the load, the off-load banks play)
+    const auto spec = audio::parse_live_engine(kFour);
+    CHECK(spec.has_value());
+    if (!spec) return;
+    auto live = std::make_shared<audio::LiveEngine>(*spec);
+    car.set_live(live);
+    for (int i = 0; i < 30; ++i) car.update(s, audio::SoundListener{}, true);
+    const audio::CarSound::Report r = car.report();
+    CHECK(r.live && r.engine_gain == 0 && r.exhaust_gain == 0 && r.engine_off_gain == 0 && r.exhaust_off_gain == 0);
+    CHECK(live->levels().exhaust_left != 0 || live->levels().exhaust_right != 0);
+    car.set_live(nullptr);
+    for (int i = 0; i < 30; ++i) car.update(s, audio::SoundListener{}, true);
+    CHECK(!car.report().live && car.report().engine_off_gain > 0 && car.report().exhaust_off_gain > 0);
+}
