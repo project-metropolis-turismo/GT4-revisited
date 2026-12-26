@@ -34,6 +34,9 @@ struct Layout {
     double lopsided = 0;
 };
 
+// An intake valve's flow area against its seat's.
+inline constexpr double kCdIn = 0.65;
+
 // A supercharger's kind.
 enum class Blower { None, Roots, Roots2, Screw };
 

@@ -6,6 +6,7 @@
 #include "gt4r/audio/engine_synth/engine_voice.h"
 #include "gt4r/audio/engine_synth/exhaust_pipe.h"
 #include "gt4r/audio/engine_synth/gas_source.h"
+#include "gt4r/audio/engine_synth/intake_pipes.h"
 
 #include <algorithm>
 #include <cmath>
@@ -218,7 +219,7 @@ TEST(engine_synth_levels) {
     s.exhaust_on = false;
     CHECK(exhaust_level(s, turbo) == 0);
     CHECK(near(level_pace(48000, 6000), 5.206977e-4, 1e-9));
-    CHECK(soft_clip(0.5f) == 0.5f && near(soft_clip(0.9f), 0.854060, 1e-6) && near(soft_clip(-2), -0.999271, 1e-6));
+    CHECK(soft_clip(0.5) == 0.5 && near(soft_clip(0.9), 0.854060, 1e-6) && near(soft_clip(-2), -0.999271, 1e-6));
     // The leveler brings a faint tone up toward the level asked for.
     Leveler leveler;
     std::vector<float> x(2000);
@@ -266,4 +267,119 @@ TEST(engine_synth_sound) {
     const double want_turbo[] = {0.00254, 0.08797, -0.03047, 0.07125, -0.05346, -0.00368, -0.01805};
     for (int i = 0; i < 7; i++) CHECK(near(y[kAt[i]], want_turbo[i], 6e-4));
     for (float v : y) CHECK(std::abs(v) < 1);
+}
+
+namespace {
+
+// Three seconds with a charger's boost to build: full throttle from 1,800 rpm, a lift with the fuel cut from 1.6 to
+// 2 s, then 70 % throttle. direct: the intake's and the chargers' own sounds as they go out; out: everything.
+struct Take {
+    std::vector<float> direct, out;
+    int bursts = 0;
+    double boost = 0;
+};
+Take take(const Layout& layout, const Build& build, const Sound& sound) {
+    const int blocks = 1125;
+    Take made;
+    made.direct.resize(blocks * 128), made.out.resize(blocks * 128);
+    PipeSpec pipe;
+    pipe.length = 3.6, pipe.diameter = 0.06, pipe.cats = 1, pipe.silencers = {Silencer::Through, Silencer::None, Silencer::None};
+    EngineVoice voice(48000, layout, build, sound, 7);
+    EngineSound whole(48000, layout, build, sound, pipe, 7);
+    const auto rpm = [](double t) { return 1800 + 2600 * std::min(t, 1.6) - 1800 * std::max(0.0, std::min(t, 2.0) - 1.6) + 1500 * std::max(0.0, t - 2.0); };
+    float signal[128];
+    for (int block = 0; block < blocks; block++) {
+        const double t = block * 128 / 48000.0, t1 = t + 128 / 48000.0;
+        const bool lift = t >= 1.6 && t < 2.0;
+        Running r;
+        r.rpm0 = rpm(t), r.rpm1 = rpm(t1), r.idle = 850, r.limit = 7000;
+        r.load = t < 0.1 ? 0 : lift ? 0 : t < 1.6 ? 1 : 0.7;
+        r.charge = t < 0.1 ? 0.06 : r.load;
+        r.fuel = !lift;
+        float* direct = made.direct.data() + block * 128;
+        voice.process(signal, 128, r.rpm0, r.rpm1, r.load, r.idle, r.charge, r.fuel, direct, r.limit);
+        const double full = loudness(sound, r.rpm1, r.limit, 1);
+        for (int k = 0; k < 128; k++) direct[k] = float(full * direct[k]);
+        whole.render(made.out.data() + block * 128, 128, r);
+    }
+    made.bursts = voice.bursts(), made.boost = voice.gas().boost();
+    return made;
+}
+
+double rms(const std::vector<float>& x, int from, int to) { return rms(std::vector<float>(x.begin() + from, x.begin() + to)); }
+
+const int kTakeAt[] = {3000, 20000, 50000, 77500, 80000, 90000, 120000, 140000};
+
+bool matches(const std::vector<float>& x, const double* want, double by) {
+    bool all = true;
+    for (int i = 0; i < 8; i++) all = all && near(x[kTakeAt[i]], want[i], by);
+    return all;
+}
+
+} // namespace
+
+TEST(engine_synth_intake) {
+    CHECK(near(throttle_opening(0), 0.012, 1e-12) && near(throttle_opening(0.5), 0.361311, 1e-6) && throttle_opening(1) == 1 && throttle_opening(7) == 1);
+    // Open trumpets, a throttle in each: the intake is loud at full throttle and nearly gone on the lift.
+    Build b;
+    b.displacement = 2, b.compression = 11;
+    Sound s;
+    s.intake_on = true, s.intake = Intake::ThrottlesRace, s.runner = 0.14;
+    const Take t = take(four(), b, s);
+    CHECK(near(rms(t.direct), 0.062970, 2e-5) && near(rms(t.direct, 76800, 96000), 0.007103, 2e-5));
+    const double direct[] = {-0.000281, -0.016279, 0.047074, 0.002743, -0.003628, -0.000378, 0.087496, -0.100659};
+    CHECK(matches(t.direct, direct, 2e-5));
+    CHECK(near(rms(t.out), 0.125561, 2e-4));
+    const double out[] = {0.00628, 0.01638, -0.08268, 0.05997, -0.00634, 0.23203, -0.02969, -0.10929};
+    CHECK(matches(t.out, out, 8e-4));
+    // With the intake off the voice gives none of it, and the exhaust is what it was.
+    s.intake_on = false;
+    const Take quiet = take(four(), b, s);
+    CHECK(rms(quiet.direct) == 0 && rms(quiet.out) > 0.05);
+}
+
+TEST(engine_synth_turbo) {
+    Build b;
+    b.displacement = 2, b.compression = 8.5, b.boost = 1.1, b.turbo = true;
+    // No valve to let the charge go: on the lift it goes back through the turbo in bursts.
+    Sound s;
+    s.intake_on = true, s.intake = Intake::PortStreet, s.turbo_on = true, s.lift = Lift::Flutter, s.turbine = 0.7;
+    const Take flutter = take(four(), b, s);
+    CHECK(flutter.bursts == 4 && near(flutter.boost, 0.56816, 1e-4));
+    CHECK(near(rms(flutter.direct), 0.032665, 2e-5) && near(rms(flutter.direct, 76800, 96000), 0.031706, 2e-5));
+    const double direct[] = {-0.041780, -0.022101, -0.012807, 0.025768, 0.067209, -0.066671, -0.046424, -0.034756};
+    CHECK(matches(flutter.direct, direct, 3e-5));
+    CHECK(near(rms(flutter.out), 0.072197, 2e-4));
+    const double out[] = {-0.03369, 0.00638, -0.00305, -0.00628, 0.05773, 0.00220, -0.06554, -0.09535};
+    CHECK(matches(flutter.out, out, 8e-4));
+
+    // A valve that lets the charge out: one breath, no bursts, and the shaft coasts freely.
+    Sound v;
+    v.turbo_on = true, v.lift = Lift::Valve;
+    const Take valve = take(four(), b, v);
+    CHECK(valve.bursts == 0 && near(valve.boost, 0.63563, 1e-4));
+    CHECK(near(rms(valve.direct), 0.007263, 1e-5) && near(rms(valve.direct, 76800, 96000), 0.007864, 1e-5));
+    const double breath[] = {0, 0.000258, 0.007858, -0.003189, -0.018438, 0.002713, -0.005427, 0.004911};
+    CHECK(matches(valve.direct, breath, 1e-5));
+    // One that feeds it back to the intake is hardly heard.
+    v.lift = Lift::Recirculating;
+    const Take fed = take(four(), b, v);
+    CHECK(rms(fed.direct, 76800, 96000) < 0.5 * rms(valve.direct, 76800, 96000));
+}
+
+TEST(engine_synth_blower) {
+    // A screw supercharger on a V8: its boost comes with the crank, its whine follows the revs.
+    Build b;
+    b.displacement = 5.4, b.compression = 9, b.boost = 0.6, b.blower = Blower::Screw, b.valves = 2;
+    const Layout v8{{0, 270, 450, 180, 630, 360, 540, 90}, {1, 2, 1, 2, 2, 1, 2, 1}, {1, 1, 1, 1, 1, 1, 1, 1}, {0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5}, 2.4, 0.5, 0};
+    Sound s;
+    s.intake_on = true, s.intake = Intake::DirectStreet, s.plastic = true, s.unequal = true, s.turbo_on = true;
+    const Take t = take(v8, b, s);
+    CHECK(t.bursts == 0 && near(t.boost, 0.42, 1e-4));
+    CHECK(near(rms(t.direct), 0.037065, 2e-5) && near(rms(t.direct, 76800, 96000), 0.019561, 2e-5));
+    const double direct[] = {-0.048177, 0.000242, -0.028876, 0.044299, 0.021500, 0.034748, 0.024180, 0.011135};
+    CHECK(matches(t.direct, direct, 3e-5));
+    CHECK(near(rms(t.out), 0.123972, 2e-4));
+    const double out[] = {-0.04623, -0.07226, -0.18034, 0.01461, -0.03924, 0.17413, -0.03546, -0.10171};
+    CHECK(matches(t.out, out, 8e-4));
 }
