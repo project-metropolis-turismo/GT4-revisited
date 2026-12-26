@@ -372,3 +372,81 @@ TEST(live_engine_with_off_load_banks) {
     for (int i = 0; i < 30; ++i) car.update(s, audio::SoundListener{}, true);
     CHECK(!car.report().live && car.report().engine_off_gain > 0 && car.report().exhaust_off_gain > 0);
 }
+
+// The Doppler factor: at 1 the sound is the engine's own samples; else the whole sound is higher or lower by it. A
+// car's is passed on as the camera hears the car.
+TEST(live_engine_doppler) {
+    const auto spec = audio::parse_live_engine(kFour);
+    CHECK(spec.has_value());
+    if (!spec) return;
+    audio::engine_synth::Running running;
+    running.rpm0 = running.rpm1 = 3000, running.load = running.charge = 1, running.idle = 800, running.limit = 7000;
+    const audio::LiveEngine::Levels levels{0.5f, 0.25f, 0, 0};
+    // A second and a half of the left side, the game stepping as the sound is made.
+    const auto heard = [&](float doppler) {
+        audio::LiveEngine live(*spec);
+        std::vector<float> all, out(2 * 800);
+        for (int step = 0; step < 90; ++step) {
+            live.set(running, levels, doppler);
+            live.render(out.data(), 800);
+            for (int k = 0; k < 800; ++k) all.push_back(out[size_t(2 * k)]);
+        }
+        return all;
+    };
+    // How strong a note is in the last second.
+    const auto strength = [](const std::vector<float>& x, double hz) {
+        double re = 0, im = 0;
+        for (size_t k = x.size() - 48000; k < x.size(); ++k) {
+            const double a = 2 * 3.14159265358979323846 * hz * double(k) / 48000;
+            re += x[k] * std::cos(a), im += x[k] * std::sin(a);
+        }
+        return std::sqrt(re * re + im * im) / 24000;
+    };
+    // A four at 3,000 rpm fires 100 times a second.
+    const auto plain = heard(1.0f), higher = heard(1.25f), lower = heard(0.8f);
+    std::printf("  doppler: the notes at 80, 100 and 125 Hz: at 1 %.4f %.4f %.4f; at 1.25 %.4f %.4f %.4f; at 0.8 %.4f %.4f %.4f\n", strength(plain, 80),
+                strength(plain, 100), strength(plain, 125), strength(higher, 80), strength(higher, 100), strength(higher, 125), strength(lower, 80), strength(lower, 100),
+                strength(lower, 125));
+    CHECK(strength(plain, 100) > 4 * strength(plain, 125) && strength(plain, 100) > 4 * strength(plain, 80));
+    CHECK(strength(higher, 125) > 4 * strength(higher, 100) && strength(lower, 80) > 4 * strength(lower, 100));
+    CHECK(near(strength(higher, 125) / strength(plain, 100), 1, 0.25) && near(strength(lower, 80) / strength(plain, 100), 1, 0.25));
+
+    // At 1: the engine's own samples, two samples later, at the level set.
+    audio::engine_synth::EngineSound own(audio::LiveEngine::kRate, spec->layout, spec->build, spec->sound, spec->pipe);
+    std::vector<float> exhaust(72000), direct(128);
+    for (int at = 0; at + 128 <= 72000; at += 128) own.render(exhaust.data() + at, direct.data(), 128, running);
+    bool same = true;
+    for (size_t k = 2000; k < 71000; ++k) same = same && plain[k] == float(audio::engine_synth::soft_clip(exhaust[k - 2] * 0.5f));
+    CHECK(same);
+
+    // What is given is held to a half .. 2; what is not a number counts as 1.
+    audio::LiveEngine live(*spec);
+    live.set(running, levels, 9.0f);
+    CHECK(live.doppler() == 2.0f);
+    live.set(running, levels, 0.0f);
+    CHECK(live.doppler() == 0.5f);
+    live.set(running, levels, std::nanf(""));
+    CHECK(live.doppler() == 1.0f);
+    live.set(running, levels);
+    CHECK(live.doppler() == 1.0f);
+
+    // A car coming at the camera is heard higher, one going away lower: the car's own Doppler factor.
+    gt3r::Vfs vfs(nullptr);
+    gt3r::VoiceMixer mixer;
+    auto banks = std::make_shared<audio::EngineBanks>();
+    (*banks)["sound/engine/00001"] = nullptr, (*banks)["sound/normal0/00001"] = nullptr, (*banks)["sound/roadnoiz.es"] = nullptr;
+    audio::CarSound car(vfs, mixer);
+    car.share_banks(banks);
+    auto shared = std::make_shared<audio::LiveEngine>(*spec);
+    car.set_live(shared);
+    audio::CarSoundState s;
+    s.rpm = 4000, s.throttle = 1, s.position = {0, 0, 50}, s.velocity = {0, 0, -40};
+    car.update(s, audio::SoundListener{}, false);
+    CHECK(shared->doppler() > 1.05f && near(shared->doppler(), car.report().doppler, 1e-6));
+    s.velocity = {0, 0, 40};
+    car.update(s, audio::SoundListener{}, false);
+    CHECK(shared->doppler() < 0.95f && near(shared->doppler(), car.report().doppler, 1e-6));
+    s.velocity = {40, 0, 0}; // (across the line of sight)
+    car.update(s, audio::SoundListener{}, false);
+    CHECK(near(shared->doppler(), 1, 1e-6));
+}
