@@ -37,6 +37,7 @@ names `SDDRV::SqSequencer` and `SDDRV::SeSequencer`); [F] from the files; 🔎 i
 | The cars' narrations (Japan's disc) | `narration.*` (`AppSound::narration()`): Speex's decoder (fetched at build time), each clip turned into PS-ADPCM as it plays on one voice of the shared mixer (its music bus) | the program's clips, rate, level and pause (below); its decoding and output path are not followed |
 | A mod's off-load banks | `car_sound.*` (`off_load_bank`, `off_load_target`, `off_load_shares`; `CarSound::engine_off()`, `exhaust_off()`) | ours: "A mod's off-load banks" below; a car without the files sounds as Gran Turismo 4's |
 | A mod's recording of the menus' music | `MenuSound` (`MusicRecordings`), `app_sound.cpp` `music_recordings` | ours: the recording on the shared engine's stream at the menus' stream level, in place of the sequence; a fade out stops it at once |
+| A live engine sound | `live_engine.*`, `live_engine_output.*`, `engine_synth/*`; `CarSound::set_live`, `RaceSound::enable_live_engine` | ours: "A live engine sound" below; a car without the file plays its banks |
 | Pit sounds | `RaceSound::pit_effect`, `RaceSound::refueling`; the Drive world takes the stop's bit 0x200 | `jackdown` as Gran Turismo 4's pit scene plays it (0x35BE38, for the car shown 🔎), heard in the app's B-spec stop; the crew's (`wheelgun`, `dropnut`, `droptire`, `jackup`: their motions' channels), `oiltank` and the held `refueling` wait for the pit crews' scene (0x3CFA98, 0x3D03E0), which is to call these two |
 
 ## What is on the discs (`gt4tool sound <disc> survey`)
@@ -718,6 +719,61 @@ sides' crossfaded levels).
   (always 0), 7 `on_bound`, 8 / 9 `backfire` / `backfire2`; the table at 0x621418 pairs each with its place (0 the
   engine's, 1 the body's, 2 the exhaust's).
 - 🔎 The frame's reverb flag (+4) is never written: the voices send to the reverb.
+
+### A live engine sound (ours)
+
+A mod may give a car a live engine sound: the engine and its exhaust made sample by sample as the car is driven, in
+place of the car's two banks. Its file is text, beside the exhaust's bank: `sound/<variant>_live/<id>` for
+`sound/<variant>/<id>` (`sound/normal0_live/00123`), so each muffler and turbo kit of a car has its own. The race's
+first car alone (the player's) takes one, and only from the app's Drive world (`RaceSound::enable_live_engine`, which
+names the device its stream goes to); every other car, and a car without the file, plays its banks.
+
+The file's first line is `live engine sound 1`; then `name = value` lines (`#` starts a comment, unknown names are passed
+over; `parse_live_engine`). A file that does not read is logged and the car plays its banks.
+
+| Names | What |
+|---|---|
+| `angles`, `sides`, `strength`, `header` | one figure a cylinder (1 to 16): when it fires in the two turns of a cycle (degrees), which side's pipe it feeds (from 1), its strength against the others, its header's length (m). `sides`, `strength` and `header` may be left out (1, 1, 0.5) |
+| `pipe`, `burble`, `lopsided` | the collector's pipe (m), how often a cylinder fires with the fuel cut, how much fainter every second side is heard |
+| `displacement`, `ratio`, `valves`, `cam`, `compression` | liters, bore / stroke, valves a cylinder (2..5), the cam (0 mild .. 1 wild), the compression ratio |
+| `boost`, `turbo`, `turbos`, `turbo_size`, `blower` | bar over the air's, 0 or 1, how many, a turbo's size (0: from the displacement and the boost), `none` / `roots` / `roots2` / `screw` |
+| `jitter`, `uneven`, `top`, `edge`, `low`, `air`, `steepen`, `far_side`, `apart`, `turbine`, `crossed` | how the exhaust's pulses are heard (`engine_synth::Sound`); `crossed`: `none` / `balance` / `x` |
+| `loudness`, `off`, `exhaust`, `exhaust_volume` | the level at the rev limit with the throttle open (of full scale), the share of it with the throttle shut, the exhaust on (1) or off, its level |
+| `intake`, `intake_kind`, `intake_volume`, `runner`, `unequal`, `plastic`, `suction` | the intake's own sound: on (1) or off; `carburetor`, `carburetors`, `port_street`, `port_race`, `direct_street`, `direct_race`, `throttles_street`, `throttles_box`, `throttles_race`; its level; a runner's length (m); and so on |
+| `chargers`, `spool_volume`, `blowoff_volume`, `lift`, `lift_tone` | a turbo's whistle and a supercharger's whine: on (1) or off, their level; what a lift of the throttle on boost gives (`recirculating`, `valve`, `flutter`), its level and pitch |
+| `exhaust_length`, `exhaust_diameter`, `converters`, `silencers`, `shape`, `bends`, `metal` | the exhaust as built (`engine_synth::PipeSpec`): m, m, 0..2, three of `none` / `through` / `chamber` / `resonator` from the middle to the tail, `plain` / `step` / `megaphone` / `narrow`, how many bends, `steel` / `worn` / `titanium` |
+| `volume` | the sound's level against a bank's samples at full scale (1) |
+
+What makes the sound (`engine_synth/`): a small simulation of the gas in each cylinder gives the flow out of the exhaust
+valves; that flow goes through the exhaust, a line of pipes with converters and silencers along it, and comes out at the
+loudness wanted for the revs and the throttle. The intake's pipes, a turbo's whistle, what a lift on boost gives and a
+supercharger's whine are made beside it. No file of the disc is read for any of it.
+
+Each step of the game gives the live sound (`CarSound::update`, `live_running`):
+
+- the revs (at least half the idle's), the engine's idle and rev limit (`CarSoundState::idle_rpm`, `rev_limit`);
+- the throttle the engine takes (`engine_throttle`, F +0x4A4; without it the load), 0 through a gear change (clutch
+  state 3) and while the limiter cuts (`fuel_cut`, F +0x43B);
+- with the clutch not locked and the revs under 1.5 x the idle, at least the throttle that holds the idle: n + 4 x
+  (idle - revs) / idle, n the levels' own (the throttle that just holds the revs);
+- the fuel: cut by the limiter, through a gear change, and over 1.5 x the idle with the throttle under 0.02;
+- two places' levels, each side: the exhaust's for the exhaust, the engine's for the intake and the chargers. A level is
+  the place's gain x the view's gain for that bank x the bank's level at full throttle (127 x its scale / 64, halved for
+  a hybrid, 0 for a car out of the session or a hybrid under its idle revs) x the place's side (inverted by the surround
+  cue as a bank's is, held to -1 .. 1 as a layer player's; both sides alike in mono). The fall of a bank's level off the load is not applied: the live sound
+  follows the load itself.
+
+While a car has a live sound its two banks' levels are 0. If the file has `chargers = 1` and a boost, the car's turbo
+spool and blow-off valve of the effect banks are silent too.
+
+The sound is made on the audio thread (`LiveEngine::render`), on a stream of its own (48 kHz, two sides) on the playback
+device the game's sound is on, at the Sound effects volume x the mix's output trim x 120 / 127 (a bank's voice at the
+center of the panner). The revs and the levels reach what the game last set over one step (1/60 s), or over the device's buffer
+when it asks for more than a step at a time; the throttle follows in about 15 ms. A paused race silences it, and so does a quarter of a second without a step.
+
+Not done: the Doppler factor is not applied to it; the reverb does not take it; the tools' and tests' sound rendered to
+memory (`render.h`) does not have it. Tested without a disc: `engine_synth_*` (each part against the same engines'
+figures in the reference implementation the code follows), `live_engine_*`.
 
 ### The course (0x398B70)
 

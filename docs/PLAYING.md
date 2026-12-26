@@ -586,6 +586,13 @@ DDS pictures (PNG only) and mipmap levels (`-mip1`...). PCSX2's alpha (128 = opa
 and a picture of part of a texture is placed into a picture of the whole at the same scale. From the command line:
 `gt4tool pcsx2-pack <disc> <PCSX2 textures/<serial> folder> <mod folder>`.
 
+**Live engine sounds**: a mod can give a car an engine sound that is made as you drive it instead of played from
+recordings, so it follows the throttle and the revs at every moment: a text file `files/sound/normal0_live/<number>` beside the car's
+exhaust sound `sound/normal0/<number>` (and so on to `turbo3_live`: one for each muffler and turbo kit; `gt4tool sound <disc>
+car <label>` names a car's files). The file describes the engine, its intake and its exhaust (docs/formats/sound.md, "A
+live engine sound"). Only the car you drive uses one; the other cars, and a car without the file, sound as the game has
+them.
+
 **Mod cars** are text files, `mods/<name>/cars/<label>.ini`, each naming a car of the disc it is made from (its donor)
 and what is different; the file format is GT3 Revisited's (its MODDING.md, "Adding cars"), with this game's limits:
 

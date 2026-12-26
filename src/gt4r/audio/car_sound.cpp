@@ -1,6 +1,7 @@
 #include "gt4r/audio/car_sound.h"
 
 #include "base/log.h"
+#include "gt4r/audio/live_engine.h"
 #include "gt4r/formats/db/specdb.h"
 #include "gt4r/sim/equipment.h"
 #include "vfs/vfs.h"
@@ -251,6 +252,11 @@ void CarSound::set_mix(std::shared_ptr<const RaceMix> mix) {
     if (mix) mix_ = std::move(mix);
 }
 
+void CarSound::set_live(std::shared_ptr<LiveEngine> live) {
+    if (live_) live_->silence();
+    live_ = std::move(live);
+}
+
 bool CarSound::load(const std::string& car_label) {
     return load(car_sound_files(vfs_, car_label));
 }
@@ -381,7 +387,12 @@ void CarSound::play_once(const Effect& e, float strength, float gain, const Plac
     if (effects_->note_on(e.bank, e.program, p)) ++report_.notes;
 }
 
-void CarSound::update(const CarSoundState& car, const SoundListener& listener, bool target) {
+void CarSound::update(const CarSoundState& state, const SoundListener& listener, bool target) {
+    // A live engine sound that makes its chargers' sounds itself: the game's spool and blow-off stay silent.
+    CarSoundState without;
+    const bool chargers = live_ && live_->own_chargers();
+    if (chargers) without = state, without.turbine_level = 0, without.blow_off = 0;
+    const CarSoundState& car = chargers ? without : state;
     if (!resolved_) resolve();
     const RaceMix& mix = *mix_;
     const RaceSoundTables& t = mix.tables;
@@ -457,6 +468,24 @@ void CarSound::update(const CarSoundState& car, const SoundListener& listener, b
         exhaust_level_ = (exhaust_level_ + std::min(127, int(x * 127.0f * k.exhaust_level))) / 2;
     }
     report_.engine_level = engine_level_, report_.exhaust_level = exhaust_level_;
+    // A live engine sound stands in for the two banks: they stay silent, and it is heard from their places at the
+    // level each bank has at full throttle (the load is the live sound's own to follow).
+    if (live_) {
+        const bool running = car.live && !(car.hybrid && car.rpm < car.idle_rpm);
+        const auto full = [&](float scale) { return running ? float(std::min(127, int(127.0f * scale))) * (car.hybrid ? 0.5f : 1.0f) / 64.0f : 0.0f; };
+        const float engine = g_engine * gain(SoundChannel::Engine) * full(k.engine_level), exhaust = g_exhaust * gain(SoundChannel::Exhaust) * full(k.exhaust_level);
+        // (a side's level is held to what a layer player's takes, feed())
+        const auto side = [](float v) { return std::clamp(v, -1.0f, float(0x3FFE) / 16383.0f); };
+        LiveEngine::Levels levels{side(at_exhaust.left * exhaust), side(at_exhaust.right * exhaust), side(at_engine.left * engine), side(at_engine.right * engine)};
+        if (mode == OutputMode::Mono) {
+            levels.exhaust_left = levels.exhaust_right = (std::fabs(levels.exhaust_left) + std::fabs(levels.exhaust_right)) * 0.5f;
+            levels.engine_left = levels.engine_right = (std::fabs(levels.engine_left) + std::fabs(levels.engine_right)) * 0.5f;
+        }
+        live_->set(live_running(car), levels);
+        engine_level_ = exhaust_level_ = 0;
+        report_.engine_level = report_.exhaust_level = 0;
+        report_.live = true;
+    }
 
     // The three layer players.
     const float speed = car.live ? car.speed : 0.0f;
@@ -631,6 +660,7 @@ void CarSound::stop_loops() {
 }
 
 void CarSound::stop() {
+    if (live_) live_->silence();
     engine_.stop(mixer_);
     exhaust_.stop(mixer_);
     engine_off_.stop(mixer_);
