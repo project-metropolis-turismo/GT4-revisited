@@ -160,6 +160,11 @@ public:
 
     // Fills out[0..n) with the engine's sound, full scale 1.
     void render(float* out, int n, const Running& running);
+    // The same in its two parts, for a listener who hears them from two places: the exhaust's sound, and the
+    // intake's and the chargers' own. Their sum can pass full scale (soft_clip).
+    void render(float* exhaust, float* direct, int n, const Running& running);
+
+    const EngineVoice& voice() const { return voice_; }
 
     EngineVoice& voice() { return voice_; }
 

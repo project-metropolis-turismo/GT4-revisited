@@ -405,19 +405,25 @@ EngineSound::EngineSound(double rate, const Layout& layout, const Build& build, 
     direct_.resize(1024);
 }
 
-void EngineSound::render(float* out, int n, const Running& r) {
-    if (int(raw_.size()) < n) raw_.resize(n), direct_.resize(n);
+void EngineSound::render(float* exhaust, float* direct, int n, const Running& r) {
+    if (int(raw_.size()) < n) raw_.resize(n);
     const Sound& s = voice_.sound();
     // The exhaust goes on through its pipe to the leveler; the intake and the chargers go straight out, at the
     // exhaust's full-throttle loudness for these revs.
     const bool others = s.intake_on || s.turbo_on;
-    voice_.process(raw_.data(), n, r.rpm0, r.rpm1, r.load, r.idle, r.charge, r.fuel, others ? direct_.data() : nullptr, r.limit);
+    voice_.process(raw_.data(), n, r.rpm0, r.rpm1, r.load, r.idle, r.charge, r.fuel, others ? direct : nullptr, r.limit);
     pipe_.run(raw_.data(), raw_.data(), n);
     const float want = float(exhaust_level(s, voice_.gas().build()) * loudness(s, r.rpm1, r.limit, r.load));
-    leveler_.process(raw_.data(), want, float(level_pace(rate_, r.rpm1)), out, n);
+    leveler_.process(raw_.data(), want, float(level_pace(rate_, r.rpm1)), exhaust, n);
     const double full = loudness(s, r.rpm1, r.limit, 1);
+    for (int k = 0; k < n; k++) direct[k] = others ? float(full * direct[k]) : 0.0f;
+}
+
+void EngineSound::render(float* out, int n, const Running& r) {
+    if (int(direct_.size()) < n) direct_.resize(n);
+    render(out, direct_.data(), n, r);
     // (the exhaust's peaks and the intake's can meet: rounded together)
-    for (int k = 0; k < n; k++) out[k] = float(soft_clip(out[k] + (others ? double(float(full * direct_[k])) : 0.0)));
+    for (int k = 0; k < n; k++) out[k] = float(soft_clip(double(out[k]) + direct_[k]));
 }
 
 } // namespace gt4r::audio::engine_synth

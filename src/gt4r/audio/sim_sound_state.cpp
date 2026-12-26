@@ -33,6 +33,11 @@ CarSoundState sound_state(const sim::Session& session, size_t i, const RaceSound
     s.engine_level = c.x4e4, s.exhaust_level = c.x4e5;
     s.torque_full = c.torque_wot.host(), s.torque_friction = c.torque_friction.host();
     s.clutch = c.clutch;
+    // For a live engine sound: the throttle the engine takes (F +0x4A4), the limiter's fuel cut (F +0x43B), and the
+    // engine's idle and limit.
+    s.engine_throttle = c.throttle.host();
+    s.fuel_cut = c.rev_limiter != 0;
+    s.idle_rpm = float(c.p.e.idle), s.rev_limit = float(c.p.e.rev_limit);
     s.speed = c.speed.host();
     // The wind and the cabin's rush take the body's drag coefficient alone (P +0x1064, the spec's byte +0x42 / 100), not
     // the force's (P +0x1068, times half the air's density and the frontal area).

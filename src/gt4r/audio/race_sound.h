@@ -20,6 +20,7 @@
 
 #include "gt4r/audio/car_sound.h"
 #include "gt4r/audio/course_sound.h"
+#include "gt4r/audio/live_engine_output.h"
 #include "gt4r/audio/menu_sound.h"
 #include "gt4r/audio/race_playlist.h"
 #include "gt4r/audio/your_music.h"
@@ -76,6 +77,12 @@ public:
     ~RaceSound();
     RaceSound(const RaceSound&) = delete;
     RaceSound& operator=(const RaceSound&) = delete;
+
+    // Ours: a live engine sound for the race's first car (the player's) when a mod gives it one (live_engine.h), its
+    // stream on the host's device. To call before the cars are added; without it every car plays its banks.
+    void enable_live_engine(LiveEngineHost host) { live_host_ = std::move(host); }
+    // The first car's live engine sound; null when it plays its banks.
+    const LiveEngine* live_engine() const { return cars_.empty() ? nullptr : cars_[0]->live().get(); }
 
     // The cars in grid order. False when the car has no engine sound (it stays silent).
     // With `equipment` the car as it is equipped (its engine, muffler, turbine kit and gearbox), else as sold.
@@ -201,6 +208,10 @@ private:
     RaceSoundOptions options_;
     RaceMusic kind_ = RaceMusic::Race;
     std::vector<std::unique_ptr<CarSound>> cars_;
+    // The race's first car's live engine sound, when it has one.
+    void attach_live(CarSound& car);
+    LiveEngineHost live_host_;
+    std::unique_ptr<LiveEngineOutput> live_output_;
     std::vector<float> contact_; // contacts waiting for the next step
     std::vector<int> contact_kind_;
     CourseSound course_;

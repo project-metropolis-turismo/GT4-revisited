@@ -1,0 +1,332 @@
+// A live engine sound (ours): its file, the engine's state from a car's, the sound as the audio thread makes it,
+// and a car with one in place of its banks. No disc.
+
+#include "test_framework.h"
+
+#include "audio/voice_mixer.h"
+#include "gt4r/audio/car_sound.h"
+#include "gt4r/audio/live_engine.h"
+#include "gt4r/audio/live_engine_output.h"
+#include "gt4r/audio/race_sound.h"
+#include "vfs/vfs.h"
+
+#include <SDL3/SDL.h>
+
+#include <cmath>
+#include <string>
+#include <vector>
+
+using namespace gt4r;
+
+namespace {
+
+bool near(double a, double b, double by) { return std::abs(a - b) <= by; }
+
+const char* const kFour = R"(live engine sound 1
+# a two-liter four
+angles = 0 360 180 540
+sides = 1 1 1 1
+strength = 1 0.97 1.02 0.99
+header = 0.55 0.6 0.62 0.58
+pipe = 2.6
+displacement = 2
+compression = 10
+exhaust_length = 3.6
+exhaust_diameter = 0.057
+converters = 1
+silencers = through none chamber
+)";
+
+double rms(const std::vector<float>& x, int channel) {
+    double sum = 0;
+    for (size_t k = size_t(channel); k < x.size(); k += 2) sum += double(x[k]) * x[k];
+    return std::sqrt(sum / double(x.size() / 2));
+}
+
+} // namespace
+
+TEST(live_engine_file) {
+    CHECK(audio::live_engine_file("sound/normal0/00123") == "sound/normal0_live/00123");
+    CHECK(audio::live_engine_file("sound/turbo3/00007") == "sound/turbo3_live/00007");
+    CHECK(audio::live_engine_file("00007").empty());
+
+    std::string why;
+    const auto four = audio::parse_live_engine(kFour, &why);
+    CHECK(four.has_value());
+    if (!four) return;
+    CHECK(four->layout.angles == (std::vector<double>{0, 360, 180, 540}) && four->layout.sides == (std::vector<int>{1, 1, 1, 1}));
+    CHECK(four->layout.header[2] == 0.62 && four->layout.pipe == 2.6 && four->layout.burble == 0.5);
+    CHECK(four->build.displacement == 2 && four->build.compression == 10 && four->build.valves == 4 && !four->build.turbo);
+    CHECK(four->pipe.length == 3.6 && four->pipe.cats == 1 && four->pipe.bends == 4);
+    CHECK(four->pipe.silencers[0] == audio::engine_synth::Silencer::Through && four->pipe.silencers[1] == audio::engine_synth::Silencer::None &&
+          four->pipe.silencers[2] == audio::engine_synth::Silencer::Chamber);
+    // What the file leaves out is as the engine's sound has it by itself.
+    const audio::engine_synth::Sound plain;
+    CHECK(four->sound.jitter == plain.jitter && four->sound.loudness == plain.loudness && !four->sound.intake_on && !four->sound.turbo_on && four->volume == 1);
+
+    // Everything a file can say; names it does not know are passed over; figures are held to what the sound takes.
+    const std::string full = std::string(kFour) +
+                             "boost = 1.1\nturbo = 1\nturbos = 2\nblower = roots2\nvalves = 9\ncam = 0.7\nratio = 1.1\n"
+                             "jitter = 0.2\nfar_side = 0.8\napart = 1.7\ncrossed = x\nlift = flutter\nlift_tone = 0.4\nturbine = 0.7\n"
+                             "intake = 1\nintake_kind = throttles_race\nrunner = 0.14\nunequal = 1\nplastic = 1\nchargers = 1\n"
+                             "shape = megaphone\nmetal = titanium\nbends = 40\nvolume = 2.5\nsomething_new = 12\n";
+    const auto all = audio::parse_live_engine(full, &why);
+    CHECK(all.has_value());
+    if (!all) return;
+    CHECK(all->build.boost == 1.1 && all->build.turbo && all->build.turbos == 2 && all->build.blower == audio::engine_synth::Blower::Roots2);
+    CHECK(all->build.valves == 4 && all->build.cam == 0.7 && all->build.ratio == 1.1 && all->build.turbo_size > 0);
+    CHECK(all->sound.jitter == 0.2 && all->sound.sides == 0.8 && all->sound.apart == 1.7 && all->sound.crossed == audio::engine_synth::Crossed::X);
+    CHECK(all->sound.lift == audio::engine_synth::Lift::Flutter && all->sound.lift_tone == 0.4 && all->sound.turbine == 0.7);
+    CHECK(all->sound.intake_on && all->sound.intake == audio::engine_synth::Intake::ThrottlesRace && all->sound.runner == 0.14 && all->sound.unequal &&
+          all->sound.plastic && all->sound.turbo_on);
+    CHECK(all->pipe.shape == audio::engine_synth::Shape::Megaphone && all->pipe.metal == audio::engine_synth::Metal::Titanium && all->pipe.bends == 12);
+    CHECK(all->volume == 2.5);
+
+    // What is not a live engine sound's file, and what does not describe an engine.
+    CHECK(!audio::parse_live_engine("", &why) && !audio::parse_live_engine("angles = 0 360\n", &why));
+    CHECK(!audio::parse_live_engine("live engine sound 1\n", &why) && why.find("angles") != std::string::npos);
+    CHECK(!audio::parse_live_engine("live engine sound 1\nangles = 0 360\nsides = 1\n", &why));
+    CHECK(!audio::parse_live_engine("live engine sound 1\nangles = 0 x\n", &why));
+    CHECK(!audio::parse_live_engine(std::string(kFour) + "displacement = big\n", &why) && why.find("displacement") != std::string::npos);
+    CHECK(!audio::parse_live_engine(std::string(kFour) + "metal = wood\n", &why) && !audio::parse_live_engine(std::string(kFour) + "no equals sign\n", &why));
+    std::string seventeen = "live engine sound 1\nangles =";
+    for (int i = 0; i < 17; ++i) seventeen += " " + std::to_string(i * 40);
+    CHECK(!audio::parse_live_engine(seventeen + "\n", &why));
+}
+
+TEST(live_engine_running) {
+    audio::CarSoundState s;
+    s.idle_rpm = 800, s.rev_limit = 7000, s.torque_full = 3, s.torque_friction = 1;
+    // Full throttle in gear.
+    s.rpm = 5000, s.engine_throttle = 1, s.clutch = 1;
+    auto r = audio::live_running(s);
+    CHECK(r.rpm0 == 5000 && r.rpm1 == 5000 && r.load == 1 && r.charge == 1 && r.fuel && r.idle == 800 && r.limit == 7000);
+    // The pedal released at speed: the fuel is cut.
+    s.engine_throttle = 0;
+    r = audio::live_running(s);
+    CHECK(r.load == 0 && r.charge == 0 && !r.fuel);
+    // At idle with the clutch open: the throttle that balances the friction holds the revs, more below the idle.
+    s.rpm = 800, s.clutch = 0;
+    r = audio::live_running(s);
+    CHECK(r.load == 0 && near(r.charge, 0.25, 1e-9) && r.fuel);
+    s.rpm = 700;
+    CHECK(near(audio::live_running(s).charge, 0.75, 1e-9));
+    // The limiter cuts the fuel whatever the pedal; so does a gear change.
+    s.rpm = 7000, s.engine_throttle = 1, s.clutch = 1, s.fuel_cut = true;
+    r = audio::live_running(s);
+    CHECK(r.load == 0 && r.charge == 0 && !r.fuel);
+    s.fuel_cut = false, s.clutch = 3;
+    r = audio::live_running(s);
+    CHECK(r.load == 0 && !r.fuel);
+    // Without the engine's own throttle, the load stands in (a boosted engine's can pass 1); without the idle and
+    // the limit, a usual engine's; a stopped engine turns at half its idle.
+    audio::CarSoundState bare;
+    bare.rpm = 0, bare.throttle = 1.6f;
+    r = audio::live_running(bare);
+    CHECK(r.load == 1 && r.idle == 900 && r.limit == 8000 && r.rpm1 == 450);
+}
+
+TEST(live_engine_render) {
+    const auto spec = audio::parse_live_engine(kFour);
+    CHECK(spec.has_value());
+    if (!spec) return;
+    audio::LiveEngine live(*spec);
+    CHECK(!live.own_chargers());
+    std::vector<float> out(2 * 4800);
+    // Nothing before the game's first step.
+    out.assign(out.size(), 1.0f);
+    live.render(out.data(), 4800);
+    CHECK(rms(out, 0) == 0 && rms(out, 1) == 0);
+
+    // A step of the game at full throttle, the exhaust heard more on the left: sound on both sides in that share.
+    audio::engine_synth::Running running;
+    running.rpm0 = running.rpm1 = 5000, running.load = running.charge = 1, running.idle = 800, running.limit = 7000;
+    const audio::LiveEngine::Levels levels{1.0f, 0.5f, 0, 0};
+    double left = 0, right = 0;
+    for (int step = 0; step < 30; ++step) { // (half a second, the game stepping as the sound is made)
+        live.set(running, levels);
+        live.render(out.data(), 800);
+        if (step >= 20) left += rms(std::vector<float>(out.begin(), out.begin() + 1600), 0), right += rms(std::vector<float>(out.begin(), out.begin() + 1600), 1);
+    }
+    left /= 10, right /= 10;
+    std::printf("  live engine: left %.4f, right %.4f\n", left, right);
+    CHECK(left > 0.05 && left < 0.3 && near(right / left, 0.5, 0.02));
+    for (int k = 0; k < 1600; ++k) CHECK(std::abs(out[size_t(k)]) < 1);
+    CHECK(live.levels().exhaust_left == 1.0f && live.levels().exhaust_right == 0.5f);
+
+    // The game stops stepping: the sound fades out within a third of a second.
+    live.render(out.data(), 4800);
+    CHECK(rms(out, 0) > 0);
+    live.render(out.data(), 4800);
+    live.render(out.data(), 4800);
+    live.render(out.data(), 4800);
+    CHECK(rms(out, 0) == 0 && rms(out, 1) == 0);
+    // It steps again: the sound is back; silenced: gone within a step or two.
+    live.set(running, levels);
+    live.render(out.data(), 4800);
+    CHECK(rms(out, 0) > 0.02);
+    live.silence();
+    live.render(out.data(), 4800);
+    live.render(out.data(), 4800);
+    CHECK(rms(out, 0) == 0);
+
+    // The volume scales it; the intake is heard from the engine's place.
+    audio::LiveEngineSpec loud = *spec;
+    loud.volume = 2, loud.sound.intake_on = true;
+    audio::LiveEngine twice(loud), engine_only(loud);
+    double sum = 0, intake = 0;
+    for (int step = 0; step < 30; ++step) {
+        twice.set(running, levels), engine_only.set(running, audio::LiveEngine::Levels{0, 0, 1.0f, 0});
+        twice.render(out.data(), 800);
+        if (step >= 20) sum += rms(std::vector<float>(out.begin(), out.begin() + 1600), 0);
+        engine_only.render(out.data(), 800);
+        if (step >= 20) {
+            intake += rms(std::vector<float>(out.begin(), out.begin() + 1600), 0);
+            CHECK(rms(std::vector<float>(out.begin(), out.begin() + 1600), 1) == 0);
+        }
+    }
+    std::printf("  live engine: at twice the volume %.4f, its intake alone %.4f\n", sum / 10, intake / 10);
+    CHECK(sum / 10 > 1.5 * left && intake > 0);
+
+    // With a charger and its sounds on, the game's own are left out.
+    audio::LiveEngineSpec turbo = *spec;
+    turbo.build.boost = 1, turbo.build.turbo = true, turbo.sound.turbo_on = true;
+    CHECK(audio::LiveEngine(turbo).own_chargers());
+    turbo.sound.turbo_on = false;
+    CHECK(!audio::LiveEngine(turbo).own_chargers());
+}
+
+// A car with a live engine sound: its banks are silent and the live sound takes their places at the level each has at
+// full throttle. Without one the car's gains are the game's.
+TEST(live_engine_car_sound) {
+    // One layer over every rev, on a silent looping sample.
+    const auto bank = [] {
+        auto b = std::make_shared<gt3r::sound::EngineBank>();
+        gt3r::sound::EngineLayer l;
+        l.base_rpm = 4000, l.lo_rpm = 0, l.hi_rpm = 32767, l.volume = 0x3FFF, l.pitch = 0x1000;
+        b->layers.push_back(l);
+        Bytes data(64, 0);
+        data[1] = 0x06, data[16 + 1] = 0x02, data[32 + 1] = 0x03; // the loop's start, its body, its end
+        b->adpcm = std::make_shared<const Bytes>(std::move(data));
+        return std::shared_ptr<const gt3r::sound::EngineBank>(std::move(b));
+    }();
+    gt3r::Vfs vfs(nullptr);
+    auto mix = std::make_shared<audio::RaceMix>();
+    mix->tables.params.engine_level = mix->tables.params.exhaust_level = 1.0f;
+    mix->master = 0.1f; // (so that no side's level reaches 1, where it is held)
+    const auto spec = audio::parse_live_engine(kFour);
+    CHECK(spec.has_value());
+    if (!spec) return;
+    const auto settle = [&](std::shared_ptr<audio::LiveEngine> live, float throttle, bool in_race = true) {
+        gt3r::VoiceMixer mixer;
+        auto banks = std::make_shared<audio::EngineBanks>();
+        (*banks)["sound/engine/00001"] = bank, (*banks)["sound/normal0/00001"] = bank, (*banks)["sound/roadnoiz.es"] = nullptr;
+        audio::CarSound car(vfs, mixer);
+        car.share_banks(banks);
+        car.set_mix(mix);
+        CHECK(car.load(1, 0));
+        car.set_live(live);
+        audio::CarSoundState s;
+        s.live = in_race;
+        s.rpm = 4000, s.throttle = throttle, s.torque_full = 3, s.torque_friction = 1, s.position = {3, 0, 10};
+        for (int i = 0; i < 60; ++i) car.update(s, audio::SoundListener{}, false);
+        const audio::CarSound::Report r = car.report();
+        if (live) CHECK(car.live() == live);
+        car.stop();
+        return r;
+    };
+    const auto stock = settle(nullptr, 1.0f), stock_shut = settle(nullptr, 0.0f);
+    CHECK(!stock.live && stock.engine_gain > 0 && stock.exhaust_gain > 0 && stock_shut.exhaust_gain < stock.exhaust_gain);
+
+    auto live = std::make_shared<audio::LiveEngine>(*spec);
+    const auto with = settle(live, 0.0f);
+    CHECK(with.live && with.engine_gain == 0 && with.exhaust_gain == 0 && with.engine_level == 0 && with.exhaust_level == 0);
+    // (stopping the car silenced it; what the last step set is read from a car still running)
+    {
+        gt3r::VoiceMixer mixer;
+        auto banks = std::make_shared<audio::EngineBanks>();
+        (*banks)["sound/engine/00001"] = bank, (*banks)["sound/normal0/00001"] = bank, (*banks)["sound/roadnoiz.es"] = nullptr;
+        audio::CarSound car(vfs, mixer);
+        car.share_banks(banks);
+        car.set_mix(mix);
+        CHECK(car.load(1, 0));
+        car.set_live(live);
+        audio::CarSoundState s;
+        s.rpm = 4000, s.throttle = 0, s.torque_full = 3, s.torque_friction = 1, s.position = {3, 0, 10};
+        car.update(s, audio::SoundListener{}, false);
+        const audio::LiveEngine::Levels l = live->levels();
+        const audio::CarSound::Report r = car.report();
+        std::printf("  live levels: exhaust %.4f %.4f, engine %.4f %.4f; the banks' at full throttle: exhaust %.4f, engine %.4f\n", double(l.exhaust_left),
+                    double(l.exhaust_right), double(l.engine_left), double(l.engine_right), double(stock.exhaust_gain), double(stock.engine_gain));
+        // Whatever the throttle: the level of each bank at full throttle (127 of 64; the banks settle at 126), on
+        // each side by its place.
+        CHECK(near(l.exhaust_left, r.exhaust.left * stock.exhaust_gain * 127 / 126, 2e-3) && near(l.exhaust_right, r.exhaust.right * stock.exhaust_gain * 127 / 126, 2e-3));
+        CHECK(near(l.engine_left, r.engine.left * stock.engine_gain * 127 / 126, 2e-3) && near(l.engine_right, r.engine.right * stock.engine_gain * 127 / 126, 2e-3));
+        CHECK(l.exhaust_right > l.exhaust_left && l.exhaust_left > 0); // (the car is ahead and to the right)
+        // A car out of the session is silent.
+        s.live = false;
+        car.update(s, audio::SoundListener{}, false);
+        CHECK(live->levels().exhaust_left == 0 && live->levels().exhaust_right == 0 && live->levels().engine_left == 0);
+        s.live = true;
+        car.update(s, audio::SoundListener{}, false);
+        CHECK(live->levels().exhaust_right > 0);
+        // A side's level is held to 1, as a layer player's is.
+        auto loud = std::make_shared<audio::RaceMix>(*mix);
+        loud->master = 1.0f;
+        car.set_mix(loud);
+        car.update(s, audio::SoundListener{}, false);
+        CHECK(live->levels().exhaust_right > 0.99f && live->levels().exhaust_right < 1.0f && live->levels().exhaust_left > 0.99f);
+        car.set_mix(mix);
+        // Taking the live sound away gives the car its banks back.
+        car.set_live(nullptr);
+        CHECK(live->levels().exhaust_right == 0);
+        for (int i = 0; i < 60; ++i) car.update(s, audio::SoundListener{}, false);
+        CHECK(!car.report().live && near(car.report().exhaust_gain, stock_shut.exhaust_gain, 1e-4) && near(car.report().engine_gain, stock_shut.engine_gain, 1e-4));
+    }
+}
+
+// A race without a host for the stream gives no car a live engine sound.
+TEST(live_engine_race_without_host) {
+    gt3r::Vfs vfs(nullptr);
+    gt3r::VoiceMixer mixer;
+    audio::SoundDriver driver(mixer);
+    audio::RaceSound race(vfs, mixer, driver, nullptr, audio::RaceSoundTables::flat());
+    race.add_car(1, 0);
+    CHECK(race.live_engine() == nullptr);
+}
+
+// The stream on SDL's device that plays to nowhere: it opens, the audio thread asks the engine for its sound while
+// the game steps, and stops with the stream.
+TEST(live_engine_output) {
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
+        SKIP("SDL's sound does not start here");
+    }
+    const auto spec = audio::parse_live_engine(kFour);
+    CHECK(spec.has_value());
+    if (spec) {
+        auto live = std::make_shared<audio::LiveEngine>(*spec);
+        float volume = 0.8f;
+        int asked = 0;
+        {
+            audio::LiveEngineOutput out(live, {[&] { return ++asked, u32(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK); }, [&] { return volume; }});
+            CHECK(out.ok() && asked > 0);
+            audio::engine_synth::Running running;
+            running.rpm0 = running.rpm1 = 3000, running.load = running.charge = 1;
+            for (int step = 0; step < 120 && live->rendered() < 9600; ++step) {
+                live->set(running, audio::LiveEngine::Levels{0.5f, 0.5f, 0, 0});
+                out.follow();
+                volume = step % 2 ? 0.8f : 0.6f; // (the volume setting moved: taken at the next step)
+                SDL_Delay(16);
+            }
+            std::printf("  live engine output: %llu frames made\n", static_cast<unsigned long long>(live->rendered()));
+            CHECK(live->rendered() >= 9600);
+        }
+        const std::uint64_t made = live->rendered();
+        SDL_Delay(100);
+        CHECK(live->rendered() == made);
+    }
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
+}

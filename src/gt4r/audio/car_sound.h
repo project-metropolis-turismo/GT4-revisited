@@ -41,6 +41,8 @@ struct Equipment;
 
 namespace gt4r::audio {
 
+class LiveEngine;
+
 // The sound files of a car.
 struct CarSoundFiles {
     int id = 0;          // the engine sound's number
@@ -96,6 +98,11 @@ struct CarSoundState {
     // the throttle at which the two cancel is where the engine is quietest.
     float torque_full = 1.0f, torque_friction = 0.6f;
     int clutch = 1;                     // 0 open, 1 locked, 2 slipping, 3 in a shift
+    // For a live engine sound (live_engine.h): the throttle the engine takes, 0..1 (below 0: not known, the load
+    // above stands in), the fuel cut at the rev limit, and that limit, rpm (0: not known).
+    float engine_throttle = -1;
+    bool fuel_cut = false;
+    float rev_limit = 0;
     bool hybrid = false;                // the engine stops under its idle revs
     float idle_rpm = 0;
     float speed = 0;                    // along the car, metres per second
@@ -195,6 +202,12 @@ public:
     // The race's tables and levels (flat ones until set).
     void set_mix(std::shared_ptr<const RaceMix> mix);
 
+    // A live engine sound in place of the two banks (live_engine.h; null: the banks). While one is set the banks
+    // stay silent; each step gives it the engine's state and, for the exhaust's place and the engine's, the level
+    // a bank there has at full throttle.
+    void set_live(std::shared_ptr<LiveEngine> live);
+    const std::shared_ptr<LiveEngine>& live() const { return live_; }
+
     // One step: 1/60 s. `target`: the camera is this car's.
     void update(const CarSoundState& car, const SoundListener& listener, bool target);
     void stop();
@@ -210,6 +223,7 @@ public:
         float turbine = 0, whine = 0, cabin = 0;
         std::array<std::array<float, 10>, 4> wheel{}; // each wheel's ten held notes
         int notes = 0; // single notes started
+        bool live = false; // a live engine sound took the step
         int heartbeats = 0; // heartbeats so far (heard or not)
     };
     const Report& report() const { return report_; }
@@ -251,6 +265,7 @@ private:
     CarSoundFiles files_;
     LayerPlayer engine_, exhaust_, wind_;
     std::shared_ptr<EngineBanks> banks_;
+    std::shared_ptr<LiveEngine> live_;
     bool wind_tried_ = false, resolved_ = false;
     int engine_level_ = 0, exhaust_level_ = 0;
     bool was_afterfire_ = false; // the flame's strength over 0.1 last step
