@@ -55,6 +55,12 @@ bool next_license_request(Runtime& rt, RaceRequest& request) {
     return true;
 }
 
+RaceRequest kept_race_request(const GameState& g, const std::string& sequence) {
+    RaceRequest q = g.race;
+    q.sequence = sequence;
+    return q;
+}
+
 using script::Args;
 using script::Kind;
 using script::Value;
@@ -62,6 +68,10 @@ using script::Vm;
 
 namespace {
 
+
+// The quick projects' grid pages have six rows (Arcade's field), and index them with the quick work's entry count and
+// the player's place. Larger port-only fields show the top six and mark the player only when in them.
+constexpr s32 kMenuGridRows = 6;
 
 // A time in ms as the quick pages write it: M'SS.mmm, with hours H:MM'SS.mmm; no time: the
 // font's dashes (character 0x7F).
@@ -110,8 +120,10 @@ void fill_player_car(Runtime& rt, QuickWork& w, const std::string& label) {
             w.set("carCategory", s32(car[0x11] % 100));
             w.set("carYear", s32(s16(u16(car[0x0C] | car[0x0D] << 8))));
         }
-        const int t = d.spec(label).drivetrain;
-        w.set("driveTrainType", t >= 0 && t < 5 ? t : -1);
+        // The row's own drive, also where the catalog lists none (concept and race cars). The pages write "--" only for a number
+        // past their five names: a negative one stops their script before an icon has the focus.
+        const int t = d.spec(label).drive;
+        w.set("driveTrainType", t >= 0 ? t : 0xFF);
     } catch (const std::exception&) {
     }
 }
@@ -193,8 +205,21 @@ void install_race_natives(Runtime& rt, script::Module& menu) {
                 });
                 continue;
             }
+            if (n == "numberOfEntries") {
+                o->property(n, [work] { return number(std::min(work().get("numberOfEntries"), kMenuGridRows)); }, [work, n](const Value& v) {
+                    work().set(n, script::value_int(v));
+                });
+                continue;
+            }
+            if (n == "playerGridNumber") {
+                o->property(n, [work] {
+                    const s32 p = work().get("playerGridNumber");
+                    return number(p >= 0 && p < kMenuGridRows ? p : -1);
+                }, [work, n](const Value& v) { work().set(n, script::value_int(v)); });
+                continue;
+            }
             o->property(n, [work, n] { return number(work().get(n)); }, [work, n](const Value& v) {
-                work().set(n, v.kind == Kind::Int ? v.i : v.kind == Kind::Float ? s32(v.f) : s32(v.truthy()));
+                work().set(n, script::value_int(v));
             });
         }
         // selectedCommand: a command's name (an unknown one is COMMAND_NOTHING).
@@ -212,6 +237,7 @@ void install_race_natives(Runtime& rt, script::Module& menu) {
         };
         o->method("getGridCarName", [r, row](Vm& vm, const Value&, Args a) {
             const QuickRow* q = row(a);
+            if (q && q->unfinished) return text("-");
             if (!q || q->car.empty()) return text("");
             return text(vm.attribute(make_car_object(*r, q->car, q->paint), "short_name").to_string()); // (0x120238 -> 0x445450: CAR_NAME +0x08)
         });

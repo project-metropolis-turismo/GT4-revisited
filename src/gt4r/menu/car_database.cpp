@@ -39,17 +39,7 @@ std::string one_line(std::string s) {
 }
 
 // The name tables of a menus' language (CAR_NAME_<language>; as the menus' database picks them).
-std::string database_language(const std::string& code) {
-    if (code == "JP") return "japanese";
-    if (code == "GB" || code == "PT") return "british";
-    if (code == "FR") return "french";
-    if (code == "DE") return "german";
-    if (code == "IT") return "italian";
-    if (code == "ES") return "spanish";
-    if (code == "KR") return "korean";
-    if (code == "CN" || code == "TW") return "big5";
-    return "american";
-}
+std::string database_language(const std::string& code) { return db::names_language(code); }
 
 const char* const kDrivetrains[] = {"FR", "FF", "4WD", "MR", "RR"};
 
@@ -123,11 +113,16 @@ CarDatabase::CarDatabase(FileReader read, RuntimeConfig config) {
     d.tried = true;
     // The names in the menus' language when the app's font draws it, else the American ones (the Japanese discs have both).
     d.language = database_language(config.language);
-    if (d.language == "japanese" || d.language == "korean" || d.language == "big5") d.language = "american";
+    if (d.language == "japanese" || d.language == "korean" || d.language == "big5" || d.language == "chinese") d.language = "american";
     const FolderLister list = config.list;
     try {
-        d.db = std::make_unique<db::SpecDb>(read, [list](const std::string& dir) { return list ? list(!dir.empty() && dir.back() == '/' ? dir : dir + "/") : std::vector<std::string>{}; },
-                                            d.language);
+        const auto open = [&](const std::string& language) {
+            return std::make_unique<db::SpecDb>(
+                read, [list](const std::string& dir) { return list ? list(!dir.empty() && dir.back() == '/' ? dir : dir + "/") : std::vector<std::string>{}; }, language);
+        };
+        d.db = open(d.language);
+        if (d.db->language() == "japanese") d.db = open("american"); // (a language without names of its own)
+        d.language = d.db->language();
     } catch (const std::exception& e) {
         error_ = std::string("This disc has no car database: ") + e.what();
         return;
@@ -138,13 +133,14 @@ CarDatabase::CarDatabase(FileReader read, RuntimeConfig config) {
     d.courses = d.db->courses();
     try {
         if (const std::shared_ptr<const gt3r::CoreImage> image = config.image()) {
-            d.names = ProgramTables::find(image->program, image->load_address);
+            d.names = ProgramTables::of(image);
             d.program = sim::Program::from_core(image);
         }
     } catch (const std::exception& e) {
         LOG_WARN("Car database: the program's tables were not read: %s", e.what());
     }
     prologue_ = d.db->prologue();
+    money_factor_ = prologue_ ? 1 : price_magnification(config.region);
     GameState state;
     state.option_defaults(config.region);
     if (!prologue_) {
@@ -172,7 +168,7 @@ std::string CarDatabase::text(const std::string& page, const std::string& group,
     return editor_ ? editor_->text(page, group, key) : key;
 }
 
-std::string CarDatabase::credits(s64 v) { return v > 0 ? "Cr. " + money_text(v) : "Cr. --"; }
+std::string CarDatabase::credits(s64 v) const { return v > 0 ? "Cr. " + money_text(v, money_factor_) : "Cr. --"; }
 
 const CarDatabase::Car* CarDatabase::car(const std::string& label) const {
     for (const Car& c : cars_)
@@ -189,7 +185,7 @@ void CarDatabase::read_cars() {
     if (!d.db) return;
     for (const db::CarEntry& e : d.cars) {
         Car c;
-        c.label = e.label;
+        c.label = e.label, c.model = e.model;
         const auto named = names_.find(e.label);
         c.name = named != names_.end() && !named->second.empty() ? named->second : e.name.empty() ? e.label : e.name;
         c.name = one_line(latin(c.name));
@@ -336,8 +332,6 @@ std::optional<CarDatabase::Curve> CarDatabase::curve(const std::string& label) {
     if (!d.db) return std::nullopt;
     Curve c;
     c.power_unit = power_unit_, c.torque_unit = torque_unit_;
-    const Database::Spec& sp = d.spec(label);
-    c.power_rpm = std::atoi(sp.power_rpm.c_str()), c.torque_rpm = std::atoi(sp.torque_rpm.c_str());
     // The settings pages' chart (buildEngineCurveData's figures: sim::Showroom::charts, a new engine).
     if (const sim::Showroom* sr = d.showroom()) {
         sim::Equipment eq;
@@ -351,6 +345,8 @@ std::optional<CarDatabase::Curve> CarDatabase::curve(const std::string& label) {
             c.torque.push_back(gt3r::ee::to_host((i < e.point_kgfm.size() ? e.point_kgfm[i] : sim::F::raw(0)).bits) * torque_factor_);
         }
         c.peak_power = gt3r::ee::to_host(e.ps.bits) * power_factor_, c.peak_torque = gt3r::ee::to_host(e.kgfm.bits) * torque_factor_;
+        c.power_rpm = e.power_rpm;
+        c.torque_rpm = e.torque_rpm;
         c.rev_limit = e.rev_limit;
         return c;
     }
@@ -364,7 +360,8 @@ std::optional<CarDatabase::Curve> CarDatabase::curve(const std::string& label) {
         c.rpm.push_back(rpm);
         c.torque.push_back(kgfm * torque_factor_);
         c.power.push_back(kgfm * float(rpm) / 716.2f * power_factor_);
-        c.peak_power = std::max(c.peak_power, c.power.back()), c.peak_torque = std::max(c.peak_torque, c.torque.back());
+        if (c.peak_power < c.power.back()) c.peak_power = c.power.back(), c.power_rpm = rpm;
+        if (c.peak_torque < c.torque.back()) c.peak_torque = c.torque.back(), c.torque_rpm = rpm;
     }
     c.rev_limit = e->rev_limit * 100;
     return c;
@@ -394,6 +391,9 @@ std::vector<CarDatabase::PartKind> CarDatabase::upgrades(const std::string& labe
     };
     const Value condition = ed.lookup("GTmodeProject::TuningApplyRoot::getPartsCondition");
     const Value shop_name = ed.lookup("GTmodeProject::getPartsShopName");
+    // Spec II's Rigidity Refresher costs a share of the car in the shop: the page's own car.
+    if (const Value page = ed.lookup("GTmodeProject::TuningApplyRoot"); page.p)
+        if (const auto shown = page.p->member(ed.runtime().vm(), page, "current_car")) shown->set(ed.runtime().vm(), car);
     for (const Group& g : kGroups)
         for (int type : g.types) {
             PartKind k;
@@ -425,6 +425,55 @@ std::vector<CarDatabase::PartKind> CarDatabase::upgrades(const std::string& labe
     return out;
 }
 
+// One of Spec II's own event rules on a car: its row, broken or not; nothing where it names no field its page knows.
+std::optional<CarDatabase::Row> CarDatabase::custom_rule(SaveEditor& ed, const Value& car, const std::string& label, std::string_view rule) const {
+    const std::vector<std::string_view> part = gt3r::split(gt3r::trim(rule), ';');
+    if (part.size() != 3) return std::nullopt;
+    const std::string field(part[0]), how(part[1]), value(gt3r::trim(part[2]));
+    const int limit = std::atoi(value.c_str());
+    auto listed = [&](const std::string& have) {
+        for (std::string_view one : gt3r::split(value, ','))
+            if (one == have) return true;
+        return false;
+    };
+    Row row;
+    if (field == "EngineType") {
+        row.label = "Engine type", row.bad = !listed(string_of(ed.method(car, "getCatEngineType")));
+        for (std::string_view one : gt3r::split(value, ',')) row.value += (row.value.empty() ? "" : ", ") + std::string(one);
+        return row;
+    }
+    if (field == "CarType") {
+        std::string lower;
+        for (char c : value) lower += char(std::tolower(static_cast<unsigned char>(c)));
+        row.label = "Car type";
+        if (lower == "rally") { // (a list of the disc's scripts)
+            row.value = "Rally cars";
+            row.bad = !ed.call(ed.lookup("GTmodeProject::isCarInCategory"), {Value::string(label), Value::string(lower)}).truthy();
+        } else {
+            const std::string category = string_of(ed.call(ed.lookup("main::menu::MCarData::GetCategory"), {Value::string(label)}));
+            row.value = value == "NORMAL,TUNING" ? "Production and tuned cars" : value == "TUNING" ? "Tuned cars" : value;
+            row.bad = !listed(category);
+        }
+        return row;
+    }
+    int have = 0;
+    std::string unit;
+    if (field == "Price") have = int_of(ed.call(ed.lookup("main::menu::MCarData::GetPrice"), {Value::string(label)})), row.label = "Price", unit = " Cr.";
+    else if (field == "Power") have = int_of(ed.method(car, "getCurrentPowerUnitPS")), row.label = "Power", unit = " " + power_unit_;
+    else if (field == "Weight") have = std::atoi(string_of(ed.method(car, "getCurrentMs", {Value::string("%d%s")})).c_str()), row.label = "Weight", unit = " kg";
+    else if (field == "Displacement") { // ("1998cc"; a rotary's "654x2cc" is the product)
+        const std::string cc = string_of(ed.method(car, "getCatDisplacement"));
+        const size_t x = cc.find('x');
+        have = std::atoi(cc.c_str()) * (x == std::string::npos ? 1 : std::atoi(cc.c_str() + x + 1));
+        row.label = "Displacement", unit = " cc";
+    } else return std::nullopt;
+    const std::string shown = std::to_string(field == "Power" ? int(std::lround(float(limit) * power_factor_)) : limit) + unit;
+    if (how == "Above" || how == "Over") row.bad = have < limit, row.value = shown + " or more";
+    else if (how == "Below" || how == "Under") row.bad = have > limit, row.value = shown + " or less";
+    else row.bad = have != limit, row.value = shown;
+    return row;
+}
+
 std::vector<CarDatabase::Event> CarDatabase::events(const std::string& label) {
     std::vector<Event> out;
     if (!editor_) return out;
@@ -434,7 +483,9 @@ std::vector<CarDatabase::Event> CarDatabase::events(const std::string& label) {
     handle->state = &ed.state(), handle->label = label;
     if (!set_car(d, handle->own, label, 0)) return out;
     const Value car = make_car_value(ed.natives(), handle);
-    const Value check = ed.lookup("GTmodeProject::getViolatedRegulatoin");
+    // (the online public test's scripts spell it getViolatedRegulation)
+    Value check = ed.lookup("GTmodeProject::getViolatedRegulatoin");
+    if (check.is_nil()) check = ed.lookup("GTmodeProject::getViolatedRegulation");
     const Value race_class = ed.lookup("main::menu::MRaceData");
     script::Vm& vm = ed.rt_->vm();
     // The event's page's words (EventInfoDialog), or ours where the disc's cannot be drawn.
@@ -469,7 +520,25 @@ std::vector<CarDatabase::Event> CarDatabase::events(const std::string& label) {
             ev.allowed = !vm.attribute(reg, "violated").truthy();
             const Value race = ed.call(race_class, {Value::string(race_code)});
             auto need = [&](const char* method) { return int_of(ed.method(race, method)); };
-            auto broken = [&](const char* field) { return !vm.attribute(reg, field).is_nil(); };
+            // A rule the check found broken: its field set (a field the disc's regulation lacks is a stand-in, not set).
+            auto broken = [&](const char* field) {
+                const Value v = vm.attribute(reg, field);
+                return !v.is_nil() && !script::is_stand_in(v);
+            };
+            // Gran Turismo 4 Spec II's own rules of the event, which its page judges beside the race's ("field;comparison;value",
+            // several after one another with a '#').
+            const std::optional<Bytes> custom = e.code.size() > 5 ? ed.rt_->reader()("textdata/raw/CustomRegulations/" + e.code.substr(0, e.code.size() - 5)) : std::nullopt;
+            // Every rule is shown; the last one alone decides (its page keeps each rule's verdict over the one before).
+            if (custom) {
+                const std::string text(custom->begin(), std::find(custom->begin(), custom->end(), u8(0)));
+                bool refused = false;
+                for (std::string_view rule : gt3r::split(text, '#'))
+                    if (std::optional<Row> r = custom_rule(ed, car, label, rule)) {
+                        refused = r->bad;
+                        ev.rules.push_back(std::move(*r));
+                    }
+                ev.allowed = ev.allowed && !refused;
+            }
             // The rows of the event's page whose restriction is on, in its order.
             struct Kind {
                 const char *method, *key, *field, *ours;
@@ -499,7 +568,8 @@ std::vector<CarDatabase::Event> CarDatabase::events(const std::string& label) {
             if (const int price = need("getNeedPrice"))
                 ev.rules.push_back({words("NeedPrice", "Price"), with_number(words("NeedPriceDoc", "Cr. %d or more"), std::to_string(price)), false, broken("need_price")});
             if (const int kg = need("getLimitedWeight"))
-                ev.rules.push_back({words("LimitedWeight", "Weight"), with_number(words("LimitedWeightDoc", "%d kg or less"), std::to_string(kg)), false, broken("weight")});
+                ev.rules.push_back({words("LimitedWeight", "Weight"), with_number(words("LimitedWeightDoc", "%d kg or less"), std::to_string(kg)), false,
+                                    broken("weight") || broken("limit_weight")}); // (the online public test's scripts: limit_weight)
             if (const int mm = need("getLimitedLength"))
                 ev.rules.push_back({words("LimitedLength", "Length"), with_number(words("LimitedLengthDoc", "%d mm or less"), std::to_string(mm)), false, broken("length")});
             if (const int n = need("getNeedCountryID")) {

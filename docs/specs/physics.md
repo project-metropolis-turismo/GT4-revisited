@@ -351,6 +351,10 @@ the same. "As the engine's" names the engine's routine (engine/gt3r/src/sim/exac
   else open; a box of kind 4 always locked); each of the layout's wheels' brake torque its pressure times
   its axle's brake torque (P +0x1010 + 4 a), the handbrake (+0x490 x P +0x1018) added on the wheels
   behind the center of gravity (layout +0x3C + w negative); the wheels' flags (2 braked, 1 no load).
+  Ours: a bound clutch pedal in the manual gearbox works the clutch by GT3 Revisited's rules, with none of the game's own clutch
+  under it (`rules::pedal_clutch`; not on the cars `clutch_pedal_works` leaves out): pressed home open, off home slipping, its
+  capacity 1.5 x the full-throttle torque times the pedal, the engine eased over 0.15 s toward the wheel side or idle, locked
+  within 3 rad/s.
 - **The engine's torque** (0x3554A0): as the engine's `engine_torque` (turbo lag, boost 0x34ECF0 /
   0x34EC30 / 0x34EB00, blow-off, spool) with the rev limiter (0x355410: on at the rev limit E +0xCC,
   off 500 rpm below) and the power cap (0x34EA68) of the engine block (§4.3); then 0x354B78 counts the
@@ -594,10 +598,31 @@ call the harness makes (§9).
   brings its record's (+0x498 of it); a Gran Turismo mode race's opponents all 0.
 - **The wheels' emits (0x3668F0 / 0x3667A8, phase 19 after 0x344040).** Each wheel of the layout (a category 6 car: each of
   its two groups once, at the middle of the pair, by the wheel whose ground record +0x14 is larger) hands a 0x3C-byte
-  record to the course's smoke (0x395C70) and, on a triangle whose flags have bit 5, spray (0x395C98) pools: +0x00 the
-  wheel, +0x04 its surface, +0x08 the point, +0x14 heading + steer, +0x18 .. +0x28 the ground (+0x28 less its normal y x
-  0.05), +0x2C wheel +0xBC, +0x30 the slip ratio, +0x34 the hub's and +0x38 the rim's speed. Nothing of the car is written.
-  ❓ A triangle with bit 5: none met on the courses tried.
+  record to the course's smoke (0x395C70) and, on a triangle whose flags have bit 5, to its leaf maker (0x395C98): +0x00 the
+  wheel, +0x04 its surface, +0x08 the point (the hub's x and z, the car's +0x104 / +0x108 plus the wheel's +0x0C / +0x10, at
+  the wheel's ground height +0x8C: ours the hub's x and z on the road under it, for the smoke and the leaves), +0x14 heading +
+  steer, +0x18 .. +0x28 the ground (+0x28 less its normal y x 0.05), +0x2C wheel +0xBC, +0x30 the slip ratio, +0x34 the hub's
+  and +0x38 the rim's speed. Nothing of the car is written.
+  The courses with such triangles: `autumn`, `r_autumn` (1,312 each), `mini`, `r_mini` (372 each); Prologue's `mini`.
+- **The sparks and the leaves** (`race/race_particles.*`; the ParticleManager: Gran Turismo 4 0x3C1EC0, its step 0x3C2780, its
+  draw 0x3C2838; Prologue 0x3994B8, 0x399DB0, 0x399E68). One pool of 128 for both; a full pool makes no more. Drawn at the
+  picture's full size before the smoke, in the one-player view and the photos, not in a split screen's halves. The particles'
+  motion and draw are the shared engine's (`sim/exact/sparks.*`, `leaves.*`), with these numbers:
+  - Sparks (RaceCarModel::vf34 0x390980, Prologue's vf31 0x3A5690): a car at 100 km/h or more whose body is over a paved
+    road (materials 0, 1, 7, 9 and Gran Turismo 4's 10, 11, 12). Each spark point of its model (model.md, info +0x30) that is
+    below the road's plane throws 200 sparks a metre of depth, 5 to 20, from 5 cm above a plane they then bounce on: the
+    plane under the car's wheels in Gran Turismo 4 (0x390660), the road's in Prologue.
+  - A spark's numbers are Gran Turismo 3's but the largest half-width, 2 cm (3), the density, 300 (500), and Gran Turismo 4's
+    kick, 0.0085 (0.025, Prologue's too).
+  - Leaves (0x3C2160, Prologue 0x399790): for a wheel on ground with bit 5, (the rim's speed less the hub's) x a random 0.5 ..
+    0.95; from 2 m/s on one leaf a step. It starts with 0.85 of the car's velocity and that speed at 75 to 85 degrees from the
+    ground's normal, behind a spinning wheel and ahead of a locked one. One of eight shapes, 1 g, 10 to 14 cm across, a
+    plate that turns and falls in the air, gone below the ground.
+  - A leaf's light: the course's car light 0 by the road's light under the wheel that threw it, over the picture's scale (`Env0`
+    +0x38). 🔎 Prologue's, taken as the same.
+  - Here they follow the cars shown, so replays have them; their random numbers are their own, not the race's register. They
+    come with the tire smoke: the race's smoke setting off, there are none.
+  - A film keeps them (photo.md "Films", `PTCL`) and developing it puts them back.
 - **The course's smoke pool** (0x3E75E8 a puff, 0x3E7A58 the step from RacePS2Base::vf74, 0x3E8BA8 a puff's color) runs
   the shared engine's tire smoke rules (`TyreSmoke`): the kind by the surface from the table 0x6A3A00 (0, 0, 1, 2, 3, 4,
   5, then 0 to 11 and 5 from 12 on), none when the kind's opacity (Env0 +0x4D0 + 0x44 k + 0x0C) is under 0.01 or the
@@ -609,7 +634,11 @@ call the harness makes (§9).
   original's chase view off Tsukuba's first corner (reference `10-sound/tsukuba_start_chase_view_throttle_held.mp4`, the
   Ka at 31 mph on the dirt) shows a faint brown haze behind the car in a few frames only. Our wheels hand the pool the
   program's +0xBC (`WheelState::smoke`). ❓ The per-kind counter 0x3E75E8 keeps at the pool's +0x08 + 4 k (back to 0
-  past +0x40) has no reader found; the distance fade of a course with Env0 +0x10 bit 0x40000 is not read.
+  past +0x40) has no reader found.
+- **A puff's light and fade** (the same in Prologue: 0x39E818, 0x39FCC0). Its color is the kind's x (s + (1 - s) x a), s the
+  course's Env0 +0x910 and a the sun's light on the road under the wheel that made it (the emit's +0x18); it keeps it for its
+  life. On a course with Env0 +0x10 bit 18 (0x40000) its alpha is multiplied by the visibility of the course's fog at its depth
+  (course.md, Env0 +0x70 / +0x74), its color not fogged: 49 of Gran Turismo 4's courses, none of Prologue's.
 - **The spring rate (0x35D248)** is the axle's, but for a car of category 1 (none on the US disc) sitting down (car +0x788
   not 0): the wheels give up their springs in turn, seven steps apart, in an order by the car's index.
 - **Between phases 12 and 13**, 0x3F12B0 and 0x3F1368 run only while the race object's virtual 83 answers yes (0x3C0E78:
@@ -674,8 +703,10 @@ axle, 0x34BA30's radius), t = (s - 150) / 250; the top gear's ratio x = 100 x th
 (0x3DD6774E) x r / (s x 0.2777778 (0x3E8E38E3)) / (the final drive's s16 +0x150 x 0.001 (0x3A83126E)); each row's
 pairs eased q(a, b) = 200 / b + t (200 / a - 200 / b) for (b0, b1), (b2, b3), (b4, b5); from gear n down to 1: gear 1
 first takes x q3; the gear's word is x x 1000 converted (toward zero), then x x q1, q1 x q2. Reverse (3 first +
-second) / 4, toward zero. ✔ word for word with the program's on every made gearbox at every slider (test
-`disc_gear_ratios_equal_the_programs`). The generator's caller copies twelve
+second) / 4, toward zero. The online public test's generator (0x217B78) takes a second reduction of kind 1 (spec +0x152, +0x154)
+into the final drive first; v1.01's does not read it, and of the discs only Spec II has made gearboxes with one (the racing
+gearboxes of the Honda N360, S500, S600 and Z ACT). ✔ word for word with the program's on every made gearbox at every slider
+(tests `disc_gear_ratios_equal_the_programs`, `disc_gear_ratios_equal_the_online_tests`). The generator's caller copies twelve
 words into the record, so the gear words past the gearbox's count hold whatever the last
 call left; the spec builder overwrites them. The columns:
 [formats/database.md](../formats/database.md).
@@ -960,11 +991,14 @@ by the routines that address them).
 
 ### The releases
 
-Three Gran Turismo 4 programs are told apart, each by the raw code of the three routines above as it has them
-(`sim::release_of`): **SCUS-97328 v1.01** (NTSC-U/C), **SCES-51719 v1.00** (PAL) and **SCPS-17001 v1.05** (NTSC-J). Each
+Four Gran Turismo 4 programs are told apart, each by the raw code of the three routines above as it has them
+(`sim::release_of`): **SCUS-97328 v1.01** (NTSC-U/C), **SCES-51719 v1.00** (PAL), **SCPS-17001 v1.05** (NTSC-J) and **SCCS-60002 v1.00** (Simplified Chinese). Each
 is served its own tables: v1.01's with that release's own values written over them, every table still named by its
 v1.01 address (`program_tables.cpp`, `own_values`, `kGaps`, `kRates`; each release's tables pinned by a hash). Another GT4
-build is served v1.01's and its differences are logged. `gt4tool tables <disc>` shows the check, and
+build is served v1.01's and its differences are logged. **Korea's SCKA-30001 v1.00** is such a build: v1.01's code and data
+moved (its program 256 bytes shorter; 260 of v1.01's 27,794 routines changed, nearly all of them menu widgets, text
+drawing, the race display and the results), all 15 tables found by their routines and equal to v1.01's, so it races on
+v1.01's rules. `gt4tool tables <disc>` shows the check, and
 `gt4tool regions <disc> map` finds every v1.01 routine in a disc's program, for the code comparison below.
 
 - **Europe** has the same data layout as v1.01, with its code moved. Its program steps **50 times a second**: dt 1/50 in
@@ -972,9 +1006,8 @@ build is served v1.01's and its differences are logged. `gt4tool tables <disc>` 
   The two routines that address the view follower (0x69F4C8, Europe 0x3457B0: 0.02 for 1/60) and the steering curve
   (0x6A4028, Europe's spec builder 0x3F3E70) have their own sites in the locator. Its tables equal v1.01's except 13
   step counts in the car globals: the pit messages' times (0x6207E4 + 8k: 100 for 120) and special car 1's mood times
-  (0x620880: 150 for 180), the same in seconds. **We race at 60 steps a second on every disc** (never a 50 Hz race), so
-  Europe is served v1.01's counts. The check finds the program's at x 50 / 60. A count rounded differently in the code
-  (for example 29 for v1.01's 34) is a conversion and is not carried.
+  (0x620880: 150 for 180), the same in seconds. **We race at 60 steps a second on every disc**, so
+  Europe is served v1.01's counts; only Europe's own recordings run at 50 (below). The check finds the program's at x 50 / 60.
   - **Europe's own rule**: its spec builder raises the yaw, pitch and roll inertia bytes (spec +0x24 / +0x25 / +0x26) to
     the static block's +0x153 / +0x154 / +0x155 where those are not 0. The values are 0, 0, 4, so the roll's is at least
     4. v1.01 holds the same bytes, but no v1.01 code reads them. ✔ Ported (`sim/car_spec.cpp`).
@@ -984,16 +1017,262 @@ build is served v1.01's and its differences are logged. `gt4tool tables <disc>` 
     changes. ✔ Ported (`sim/convert.cpp` `europe_share`).
   - **Europe's stopping box** (0x3F9560, a license test's end in the box): the car counts as stopped below 0.4167 m/s
     (1.5 km/h; v1.01 0.2778, 1 km/h), timed by the same share. ✔ Ported (`race/license_rules.cpp`).
-  - **Europe's recordings** (its license tests' `uk*` files, the Replay Theater's `Rdemo<n>p`) are 50 records a second.
-    They play by time at our 60 steps (step k takes record k x 50 / 60, a shift and a mail on a record's first step:
-    `sim::ai::DemoRun::rate`), as a look at them and a check, never on their times. Of the 79 timed license files
-    (`gt4tool race <eu disc> demos uk`), 16 end within 100 ms of their recorded time (10 within 20 ms), most of the B license's straight
-    tests within 20 ms (B-1 +10, B-2 -11, B-3 +4, B-4 +18, B-6 -5, B-7 +4); the rest part from the recorded run, as a 50 Hz
-    run on a 60 Hz step must.
+  - **Europe's recordings** (its license tests' `uk*` files, the Replay Theater's `Rdemo<n>p`) hold 50 records a second and only the
+    controls, so they come out right only at the program's own step. They are raced at it (`sim/step_rate.h`): the step 1/50 s, the
+    step counts as Europe's code has them (120 -> 100, 34 -> 29, 13 -> 11, ...), 60 units of the race clock a step (v1.01 50), a free run
+    taken up at 120 units with its times from (120 - units + the remainder) / 3 ms (0x359EB0). The rate is taken as a race is set
+    up (`StepRate::Scope`) and kept by its session, drivers, pit stops and flow; the app steps and times such a race by it, and a replay
+    kept of one holds it. Every other race is at 60. Special car 1's moods and the pit messages keep v1.01's counts there (shown only).
+    ✔ All 11 replays and 78 of the 79 timed license files end on their recorded times (`gt4tool race <eu disc> demos uk`; the miss is
+    B-13, 96 ms early). Test `disc_europes_recordings_end_on_their_recorded_times`.
   - The license tests' and missions' labels are the program's region's (0x430D20: "uk" + the code, then "jp";
     `db::race_labels`): `ukl0b0001` on Europe's disc, `jpl0b0001` on Japan's, as their RACE rows and demonstration files are.
   - Not rules: the camera's picture height (224 -> 256 lines) and its two aspect factors (1.905 -> 1.667, 1.429 ->
     1.25) in 0x3E0FF8 are the PAL picture's. Our views keep their own (the window's shape).
+- **The online public test** (SCUS-97436 v1.00, a later build: its program enciphered, FORMATS.md) is told apart by the
+  same three routines as it has them (its spec builder 0x300D00, the wrapper 0x2B2BF8, the converter 0x2252D8). Its
+  own values are **read from its program** (`release_values`, `kMoved`): stretches of v1.01's tables at their places
+  there, each placed by the routines that read it (as v1.01's read it) or, where the values equal v1.01's, by them; an
+  address word stays v1.01's. 4,123 bytes are read, and 6 of them differ from v1.01's:
+  - The static block's +0x131 is **0**: the cornering throttle hold is never on (v1.01 2: with ASM; `aid_switches`).
+  - Its +0x138 is **10**: the ASCC's cut (v1.01 20; `rules_aids` `ascc_cut`).
+  - The TCS target is raised with speed by up to **1.5** (its +0x147: 150; v1.01's +0x149: 200).
+  - Its +0x09 is 25 (v1.01 0; no v1.01 code reads it), and the moods' lamp classes have two more entries (+11, +12: 1).
+  - **Layout**: the race globals hold 0x60 more bytes after +0x20 (the soft materials are there), one more before a
+    hit's record bytes and four more before its least change; the car globals' stretch +0x200 .. +0x3F7 is not
+    there (the special cars' rows, leaning, the pit messages: v1.01's serve); the static block keeps v1.01's places to
+    +0x13E, then holds 5 bytes of its own (+0x13F ..), v1.01's +0x146 .. +0x14D 2 bytes earlier (the TCS by speed,
+    the spec builder's defaults, the fuel byte), 4 bytes of its own, Europe's floors (v1.01's +0x14E .. +0x155) 2 bytes
+    later and what follows 0x10 bytes later, its block 0x170 bytes long; the driver area's controller settings take
+    12 bytes more.
+  - **Read from its own image** where its values or places differ: the controller settings (0x6635D8: the view
+    follower's mode, gains and damping, which take the place of v1.01's in-car heading follower, 0x69F4C8, not in its
+    program). The program check reads both controllers' modes and both pairs of gains and damping per controller.
+    It compares all ten bytes against the shared defaults in Online layout. Changing a setting in the supplied
+    image is reported while the simulation continues to read that setting (`disc_program_tables_online_test`).
+    Other values read from the image include the built-in driver sets (0x663FC8: v1.01's but for bytes +0x27 .. +0x29, 6, 15, 40, the look ahead by
+    speed; ai.md §9.1) and its race generator's mix (0x731DB0). The cue table it builds (0x212250) is v1.01's but for one
+    more entry at 6, the slipstream's share of the wind (0.8: its sound block's wind group has an eighth byte, 80;
+    `audio::RaceSoundTables` reads it); the rules ported read v1.01's entries. The view's sway bytes differ only in the
+    roll set, which it never runs (its roll sway, 0x20B6E8, returns at once), and its jolt limits are placed.
+  - The rally changes' switches and the ASCC switch (v1.01 0x6224A6 .. 0x6224A8) are at 0x66226B, the same values (1, 1, 0).
+  - ✔ **The engine's low-end factor** (spec +0x10C, percent) is a halfword: its builder (0x300D00) and its part
+    routines keep the product of every part's factor whole, and its torque curve (0x211AE0) reads it so (v1.01: a
+    byte, the product kept to 8 bits). `Spec::low_factor`; +0x10D is otherwise never written.
+  - Its drive converter (0x20CA68, v1.01 0x34BC98) has a four wheel drive system 9: layout 11 on the front axle, the
+    center clutch's capacity from spec +0x12B (15 when 0) x 10 kgf m, no split; the driven axles' speed (0x213A38)
+    has a twelfth layout. No drivetrain row on its disc has system 9 (its 4WD rows are v1.01's: systems 0 .. 5), so
+    it is not ported.
+  - 🔎 **The code**: of the 1,115 routines our port cites, 378 are the same, 249 differ only in field offsets and
+    addresses, 245 change their arithmetic or flow, and 243 are not matched by their code (`version_map.py`'s
+    matcher). Its own rules are below: ours race by them on its disc.
+  - **Its program in the interpreter** (`gt4r_diff <its disc> params`): `pa()` names its routines through
+    `program_map_beta.inc`, made like Japan's (below) and also from the calls, virtual tables, call order, callers and
+    callees of the routines found, the constructors by their classes' names, and a search between found neighbors for
+    the routines whose body is least like their pair's. Its segments: text to 0x65FBBC, data to 0x734200, cleared to
+    0x8D0FAC, $gp 0x73C1F0. Its converter runs on all 723 cars.
+    - The 26 routine pairs whose bodies are least alike (under 0.6 of their instructions matching) are each placed by
+      their callers, callees and neighbors. The ones not placed by those alone:
+      - The preparation phase (v1.01 0x357700) is 0x21A2D8, between its neighbors 0x357690 and 0x3577F0 (0x21A268,
+        0x21A460), calling the same 8 routines.
+      - The hit judge is the conductor's virtual 53 (+0x1A8; v1.01 virtual 50, +0x190): the mission conductor's
+        0x2B65D8 (v1.01 0x3F7038), the license conductor's 0x2B5E70, the base 0x223368.
+      - **Its driving aids' phase** (0x20DD30, v1.01 0x3F79A0) runs the indicators (0x20D328), then the race's speed
+        caps (0x20DE00: the start pace and the hold throttle, v1.01's last), then a driven car's own aids (0x20D9B0, by
+        a tail jump) or the computer driver's (0x20DA20). The start pace is two routines: 0x20DC18 updates the car's
+        state (conductor +0x20A6A + the car's index) and pace (+0x20A64 + the index) once a step, and 0x20DCF0 answers
+        them (v1.01's 0x3F7880 works both out on each call).
+      - Its sway roll (0x20B6E8, v1.01 0x34A788) returns at once (above).
+      - Its table opener (0x308D40) does the work of v1.01's 0x449168 and 0x4490F8, which their callers call in turn.
+  - **Its parameter block** is 0x116C bytes (v1.01 0x1100; a car's +0x10 points at its block: the first at the conductor's +0xA8, v1.01 +0x98):
+    v1.01's to +0x54, then 4 bytes of its own; v1.01's +0x54 .. +0x118 4 bytes later, 8 of its own, v1.01's +0x118 ..
+    +0x308 0xC bytes later; each axle's suspension (v1.01 +0x308 front, +0x360 rear, 0x58 bytes) at +0x314 and +0x388,
+    0x74 bytes: v1.01's +0x00 .. +0x18 in place, each damper fit 4 words (bound +0x18, rebound +0x28; the linear
+    mode's second force in the fourth, v1.01 +0x48 / +0x4C), v1.01's +0x30 .. +0x48 at +0x38; then v1.01's +0x3B8 ..
+    +0x1004 (the tire records and on) 0x44 later, 8 bytes of its own, +0x1004 .. +0x1100 0x4C later, and 0x20 bytes
+    of its own at the end. Its pointers into the block point at its own places. The check reads it in v1.01's layout
+    (`read_params`, tools/gt4diff/diff.cpp).
+  - ✔ **The suspension at the wheel**: its converter calls the suspension's conversion (0x224338) with a flag set
+    that takes the motion ratio (spec +0x8C / +0x8D, percent) twice: the spring's rate is byte x 979.99 x ratio x
+    ratio (v1.01: x ratio once), and both dampers' forces (0x2240A0) are x ratio too. The wheels' places, their travel
+    and droop follow from the rate. `convert.cpp` `suspension`. With it its converter's block equals ours in every
+    word on all 723 cars, as sold and with varied inputs (test `sim_program_converter_block_equal_online_test`).
+  - **Its conductor**: its virtual table at +0x24204 (v1.01 +0x10140; 55 virtuals, v1.01 52), each car's record
+    0x4540 bytes (v1.01 0x10A0) from +0x6920, a car's parts at +0x6F8 and +0xA10 (v1.01 +0x6DC, +0x9A0). It has a
+    time trial challenge conductor of its own (DynamicsConductorTTChallenge). What follows its cars is 0x13E48 bytes
+    later than v1.01's (the course's and race's bytes, v1.01 +0xCBD8, at +0x20A20), the rule block (v1.01 +0xF818)
+    and on 0x140C8 later; its initialization is v1.01's virtual (+0xE0). A race entry keeps its equipment at +0xFD8
+    (v1.01 +0x20), who drives in a byte at +0x1171, the start place in a halfword at +0x117C (v1.01 words at +0x344C,
+    +0x3444) and its controller at +0x5450 (v1.01 +0x343C); the course object its layout at +0xB8 (v1.01 +0xB0). Its
+    race runs in the interpreter (`gt4r_diff <its disc> race-dump`: its conductor after each step). Of v1.01's car
+    record, 0xF84 of 0x10A0 bytes are placed in its record by the values of a race run in both programs alike (0x2A8
+    of them by position between equal ones); each wheel's part is 8 bytes longer (0xF4).
+  - ✔ **The start's place** (0x210380, v1.01 0x34D7F0): each car at the road's place of its start place modulo the
+    road's count of places (+0x3A; v1.01 reads past the list's end), 0.5 m above it (v1.01: at it). `Session` (its
+    start), except that places at or past the road's count use the adaptive extension behind the grid instead of wrapping.
+    Its conductor's virtuals from its start place's (v1.01 +0xF0, its +0xF8) on are one place later.
+  - ❓ Its race step reads the console's clock (0x5B8450, v1.01's too, which v1.01's step does not call).
+  - Its race entry keeps the word after the equipment at +0x1168 (v1.01 +0x198), the pedal style in a byte at +0x1170
+    (v1.01 +0x3448), the aids' switches in bytes from +0x1172 (ASM, TCS, active steering; v1.01 words from +0x3450) and
+    the condition block at +0x1200 (v1.01 +0x3468). The course object's fields from its driving lines' section on are
+    8 bytes later (the lines +0xA4, the driver sets +0xA8; v1.01 +0x9C, +0xA0). The license judge's ends: the run failed
+    0x2B6E58, timed 0x2B6F88 (v1.01 0x3F8980, 0x3F8AB0).
+  - Its license demonstrations (cn, eu and kr) play through its program in the interpreter (`gt4r_diff <its disc>
+    floats`): the 100 m and 200 m tests end within 1 ms of their recorded times; most others end failed (the car leaves
+    the course), since the recordings follow the retail programs' rules. With GT4R_FLOATS_OURS ours runs beside its
+    program on the same pads: within 0.4 mm on the 100 m test, apart from the first step on the others (4 to 18 m by
+    their ends). ✔ **Its collision step** (0x2E5238) and road query (0x293F90) are v1.01's (0x45BB60, 0x3E5A30): its
+    contact records (conductor +0x218D0 + 0xC, 0x4F4 apart) keep a word of their own first, every v1.01 member 4 bytes
+    later, and its road answer a word of its own at +0x2C, the triangle and cluster 4 bytes later. Every body field and
+    road answer equal ours at Tsukuba (25,002 steps with walls and cars met, cars shoved together; 1.55 million queries).
+  - Its rules found by its routines tapped beside ours (`GT4R_FLOATS_TAPS=1 gt4r_diff <its disc> floats <label>`: each
+    of ours run in place at each call of its routine, its record and block read in v1.01's layout, its tables through its
+    pairs or stretches; a routine whose inputs are not placed there is counted as left out):
+    - ✔ **The terrain** (0x22E988, v1.01 0x36A490): the body's up axis against the ground's, and each wheel's ground
+      normal against it, held at 0.5 or more. `rules::terrain`.
+    - ✔ **The suspension's places** (0x22E510, v1.01 0x36A080; from the terrain and the bump nudge): the ground a wheel
+      stands on is raised by the tire's radius times the cosine of the body's roll, less the radius times the up axis's
+      height (v1.01: the ground and the bump alone). `rules::susp_coords`.
+    - **The anti-roll bars** (0x22E470, v1.01 0x36A048): an axle's row (0x74 bytes in its block, v1.01 0x58) has a mode
+      byte (+0x5C) and a factor (+0x50). With the mode 1 the bar is linear (the gain times the travel difference), less the
+      factor times the followed lateral acceleration (F +0x560 in v1.01's record, 0x35DC08) held within ±4.9 when the
+      factor is above 0; otherwise v1.01's square law. The mode comes from the spec's +0x68 / +0x80, which its spec builder never
+      writes: 0 for every car and every part, so the square law is the one that runs.
+    - ✔ An in-line two-wheeler's lean term in the body forces and its camber by the steering (v1.01 0x36A758 for layout
+      kind 1) are gone: the term is left as it is and every wheel's camber is the camber routine's. `rules::suspension`.
+    - ✔ **The wheel's spring and damper** (0x22E158, v1.01 0x369DE8): the wheel's acceleration adds its weight along the
+      body's up axis (9.8 times the up axis's height) to its spring and damper over its mass. Its free travel is the
+      travel moved on by its speed and half that acceleration over the step. A wheel that would leave its ground takes a
+      second look: the acceleration at that free travel (the spring there, the damper at the speed it had), the mean of
+      the two, and the travel moved on by the speed plus the first acceleration over the step and half the mean over the
+      step. Off its ground its speed becomes its speed plus the acceleration plus the step's length (v1.01: the travel's
+      change over the step), within ±1. On its ground it is v1.01's. `rules::wheel`.
+    - An axle's row keeps v1.01's fields to +0x24, its +0x24 .. +0x2F 4 bytes later, its +0x30 .. +0x47 8 bytes later,
+      and v1.01's +0x48 and +0x4C at +0x24 and +0x34; the damper's curve reads them there.
+    - Its peak force (0x219FE0, v1.01 0x357418) and the driver's grip by tire class (0x2DA350, v1.01 0x467470) are
+      v1.01's; the drivers' parameter blocks it reads are listed at its conductor's +0x24134 (v1.01 +0x10024; 0x2D68B0), a
+      car's index byte at its record's +0x564 (v1.01 +0x544).
+    - ✔ **The tires' lateral force** (0x215108, v1.01 0x352408): no camber thrust (a wheel's camber adds no side force; the
+      camber constants 0x620764 / 0x620768 are not read). `rules::tire_slip_force`.
+    - ✔ **The aids** (0x20DD30, v1.01 0x3F79A0): the speed caps and the cornering throttle hold run before the driver's
+      or the car's own aids (v1.01: after them). Over a cap the throttle is held only while the car drives the way its gear
+      points (a forward gear without a reverse request, reverse with one), and the brakes and every wheel's brake pressure
+      are raised to the excess over the cap less 5 km/h, over 10 km/h (none under the fuel cap). A computer-driven car (or
+      one its driver holds) is also capped by its driver's limit (D +0x42, x 10 km/h; only ever cleared as far as found ❓). The start pace is kept per car
+      (0x20DC18: 1 paced, 2 at the line, 0 done; its conductor +0x20A6A / +0x20A64 + the car's index): at the line its
+      speed is 0, and a pace of 0 takes every cap off. `rules::aids`.
+    - ✔ **The TCS** (0x2216E8, v1.01 0x3F9D00): its throttle limit starts from the throttle whose torque the driven tires
+      can take (their peak forces by their radii, and the road load by the driven axle's radius, over the gear's ratio; a
+      stepless box: the first gear's by the box's ratio), not from a full throttle, then the slip's term as v1.01. Its
+      target's rise with speed (0x221618) scales only the rise by the speed's place between the band's ends: 1 + rise x
+      place (v1.01: (1 + rise) x place, below 1 near the band's start). `rules::tcs`.
+    - ✔ **The ASCC's throttle cut and the indicators' scales**: its race set-up (0x208AA8) writes them as a tenth of the
+      static block's bytes (0x3DCCCCCC each): the cut per unit of understeer (0x661E50, v1.01 0x6202A0) of +0x138 (10:
+      0.99999988), the understeer's scale of +0x134, the oversteer's of +0x135. v1.01 never writes its words (0 in its
+      image: no cut, no scale). `rules::aid_tables`.
+    - ✔ **The road load** (0x21A2D8, v1.01 0x357700): the slope's term is each wheel's load against its own ground's slope
+      along the body's forward axis (the forward axis against the ground normal's part across the up axis), summed, in
+      place of the car's mass by its ground's forward slope. `sim::rules::prep_tires`. Its step's start also counts a
+      car's bytes +0x804 / +0x80C (a hit's repeat; 0x222E00 / 0x222E40) and F +0x6A0 down ❓.
+    - ✔ **The standstill hold** (in phase 10, 0x215FF0, v1.01 0x3535B0: after the tires' longitudinal and lateral forces,
+      before the forward step): a car under 3 km/h either way holds against its slope on each braked wheel (brake torque
+      not 0) with grip (peak force not 0) whose rim turns under 1 km/h either way. Each such wheel's braking force and
+      its reaction lose its slope term (wheel +0xDC, kept by the road load: the term along the body before its load) x
+      every wheel's peak force over the held wheels' x its own peak force. `rules::dynamics`.
+    - ✔ **The steering follower** (0x209718, v1.01 0x3485D0) follows a value of its own (F +0x690), passed by address,
+      not the command: a wheel's kinds (4, 6) set it with the command, and the command is copied from it after the
+      follower, so the steering aid's later change of the command (assist bit 8) is not followed on. Its start set-up
+      clears it. `rules::steer_follow`.
+    - ✔ **The automatic gearbox** (0x230468, v1.01 0x36C160) keeps neither an anti-hunt count (v1.01: 240 steps after a
+      sequential shift, F +0x52A) nor a kick-down level (v1.01 0x36C098, F +0x527 ..): with kick-down it takes the gear
+      for the speed alone. Rolling back over 1 km/h off the throttle in reverse it goes on to the mode's shifts (v1.01:
+      no change). Its mode and down-shift bytes are the controller settings' +0x10 .. +0x13 (8 new bytes at +0x02 push
+      v1.01's +0x02 .. on 8 later; its +0x08 is the pad's). `rules::shift_auto`.
+    - ✔ **The ground query** (0x277188, v1.01 0x395760) asks from 2 m above the point (v1.01 5 m): the driving line's
+      ground from 4 m above its last height in all, and the start's pose. `Session::query_lift`.
+    - ✔ **The in-car view's follower** (0x2063D8, v1.01 0x345658): its gains are by the pad (the race's is 0, 0x21CFC0)
+      and by whether the view moves away from its target (index 2 pad + 1 away; 0x73CFE8 / 0x73CFF8, made at the race's
+      start by 0x2062D0 from the controller settings' +0x02 / +0x04 / +0x06 / +0x08 + pad: 120, 120, 15, 15, v1.01's one
+      gain and damping), its rate moved by this step's acceleration alone (v1.01: the mean of this and the last). Its
+      pitch's target is eased (x 6 / pi, at most 1, over 0.8 to 0.96 - (1 - it)^2, x pi / 6, its sign kept). The pad's
+      view setting (+0x00 + pad) 1 follows a car over 5 km/h along its velocity, 2 holds the heading (its lag 0); 0 (the
+      disc's) the heading. `rules::view_follow`.
+    - ✔ **The engine sound** (0x212CD8) sounds for any draw mode from 3 on (v1.01: 3 alone); its level scales are one
+      word later in its scale table (0x73D128: a word of its own, 0.8, at +0x18; the others v1.01's, which ours keep).
+    - ✔ **The throttle's state** (the pad's controls, 0x20A690, v1.01 0x349418; F +0x484): a digital throttle rises in
+      state 2 (3 with the back axis; v1.01 1 / 2); run out, 2 ends and 3 becomes 1, which an analog throttle with the back
+      axis sets too (v1.01: an analog one 0). While the throttle is let go, states 1 and 3 keep reverse asked for; an
+      analog one let go in a state under 2 is 0 at once; a wheel's pedal curve applies in states under 2.
+      `rules::pad_controls`.
+    - ✔ **The driving line's ground triangle** (0x2138A0) is v1.01's: its road query (0x277188 → 0x293F90, the cluster
+      test 0x294508) differs from v1.01's (0x395760 → 0x3E5A30, 0x3E5FD8) only by the 2 m lift and the hit record, which
+      keeps one more word before the cluster and triangle (+0x30 / +0x32, v1.01 +0x2C / +0x2E). The first try's hint
+      (F +0x644, the last triangle) and the second's (F +0x5CC) are left unread, as in v1.01.
+    - ✔ **The pad's vibration** (0x2311A8) leaves a wheel ahead without load out of the forces, the slip and their
+      count. `rules::pad_rumble`.
+    - Its sliding measures' block (0x663918) is v1.01's but for the cue pairs at its end, 0x14 bytes longer: v1.01's last
+      0x14 bytes (the loose surfaces' among them) are 0x14 later. Ours keep v1.01's, the same values.
+    - The last values kept (save previous, 0x204A18) hold the steering follower's too (car +0xA00); v1.01's last view
+      lags and distance follow it (+0xA04 ..).
+    - Its random numbers (0x52E290, v1.01 0x579398) are a step of their own state (0x89E348: x 17 + 17, then mixed)
+      plus the hardware timer's count, each time: the flaps follow the console's clock. Ours keep v1.01's stream; the
+      check does not compare the flaps there.
+    - ✔ The view's roll sway (0x20B6E8) returns at once.
+    - ✔ **The clutch lets go** (0x214650, v1.01 in 0x3519B8): slipping under idle + 500 rpm or under 10 km/h, it opens under the race's
+      hold, a hold count, the brake over 0.75, or the handbrake over 0.25 on a car with the rear axle driven (v1.01: the brake
+      alone). `rules::engine_speed`.
+    - ✔ **The tread's wear** (0x215B18, v1.01 0x352EA0): the sliding measure gains half the wheel's camber force over its peak force,
+      after the skid factor and before the cap. `rules::tire_wear`.
+    - ✔ **The start's height** (0x2269F0, v1.01 0x3630C0): the ground plus the center of gravity's height over the up axis's height
+      (v1.01: times it); about a millimeter on a slope of 5 %. `rules_start.cpp` `pose`.
+    - ✔ **The nitrous** is asked for by bit 0 of the controls' switches alone (v1.01: any of them), and **the wheel's countersteer aid**
+      (0x20A018) applies to every analog controller that is not a pad. `rules::pad_controls`.
+    - ✔ **The computer's input** (0x2B2628, v1.01 0x3F3400) ends by giving the steering follower the command as it stands before the
+      step's own is written. `Session`.
+    - ✔ **The hits' limits** (0x222448): a limit of 0 in the event's row reads as 0xFF, no hit (v1.01: every hit). `sim::race_rules`,
+      `LicenseRules::from_row`.
+    - The rolling start's places, the practice without pits and the license tests' rules: formats/race_flow.md.
+    - A hit in its online mode sets F +0x6A0 to 300 steps, counted down and read by nothing.
+    - ✔ **The driving line's ground** (0x2138A0, v1.01 0x350C20): asked from 2 m above the line's last height (v1.01: the
+      car's height); with no ground found the line keeps its last height. `rules::line_ground`.
+    - Its data: the checker's places of v1.01's tables (`tools/gt4diff/data_map_beta.inc`, made from the addresses the two
+      programs' aligned instructions reference or form) and stretches read from its code: the controller settings
+      (0x622110 at 0x6635D8, its bytes from +0x11 8 later, from +0x63 12 later), the steering offset's settings (0x845BF0
+      at 0x73D108), the pad tables from +0x44 (0x84357C at 0x73D054), the force tables (0x8436B0 at 0x73D1B0). Its car
+      globals 0x6205C8 .. 0x62085F (the special cars' rows, the two-wheelers' leaning, the pit messages) are not there.
+      Its car record from the code's accesses: v1.01 +0x6C4 .. +0x773 0x1C later (the steering's follower at F +0x680).
+    - Beside its program on all 256 of its license files: every one that runs (238) bit for bit to its end; 17 are other
+      regions' files whose cars (ids 159, 347, 498, 519, 521, 553, 556, 632, 668, 1042) neither its database nor v1.01's
+      has, 1 a save layout the reader does not take. The check hands ours the program's lap count each step.
+    - Its lap step (0x21B320, v1.01 0x358608) first asks the race object whether the race is a network one (0x2873E0:
+      the race object's virtual +0x298; 0 in a race of one console). With 0 it counts and times as v1.01 and also posts
+      each section's time and each lap to a per-car notice (0x298CC0 / 0x298CE8: a code, 0x20 or 0x40, at 0x73E588 +
+      the car, the time at 0x73E590 + 4 the car); a network race leaves the conductor's section notices and counts out.
+  - **What its race was compared on** (`gt4r_diff <its disc>`; every placed field and output bit for bit but the wet and pit bits of the
+    ground flags, the lap pass's counters and the flaps):
+    - the whole step of all 723 cars on its 110 courses, with kicks, fuel and tread worn, 522,720 car steps (`GT4R_AI_WHOLESTEP`);
+    - our drivers and our step running free beside its race for 40 s, six cars, on 26 courses (`GT4R_AI_WHOLEFREE=2`; v1.01's on 10);
+    - every pad, wheel, aid and steering setting varied, the hybrids, the starts, the pits' stops and tire changes;
+    - cars as tuned and worn: 128,873 sets of parts and settings through its spec builder and converter, its 2,555 opponents among
+      them (v1.01's: 32,179). Three opponents' rows name no tires and are left out, as are the Prius's gear rows its table lacks.
+      Tests `sim_program_garage_equal`, `sim_program_garage_equal_online_test`.
+  - ❓ Not decided: one more condition before a best time is kept (0x21AD48), the display's event at a counted start when another car
+    than the player's is watched (0x208988), and a conductor word of 30,000 in its recorder's start (0x21CD70). Its option
+    `strict_judgment` (any hit fails a test) is set by none of its menus and is not ported.
+- **Rules that hold for v1.01 too**, found beside both programs (`gt4r_diff <disc> ai` with `GT4R_AI_WHOLESTEP`):
+  - ✔ A car whose driver is on the pits' stop line is left out of contact and the slipstream (0x343BF0).
+  - ✔ The hybrids (gearbox kind 3) take their engine speed from their own box alone, without the idle's floor (0x3694D0).
+  - ✔ A category 2 car (the truck `mtr_gmv_04`) shifts between forward and reverse alone (0x351EB0), and a category 4 car (the
+    Patent Motor Wagen) has no reverse (0x36BEB8).
+  - ✔ A computer's car asks for its clutch always with a gearbox of kind 4; under the start's hold and in a pit stop it keeps the
+    request it had (0x3F3400). The steering follower's kind goes by the car's controller for it too.
+  - ✔ The ground is asked for under the wheels a car has: no fourth one for a three-wheeler; on the online public test a car without
+    four wheels asks from 2 m above.
+  - ✔ The drivers read the distance along the course as it stands (F +0x4A4): 0 while no gate of the course holds the car, below 0
+    behind the line of a course without a lap. `Field::place_of`.
+  - ✔ A custom gearbox of eight gears or more (`skyline_350gt8_02`) has its ratios made as the others' are. `computed_gears`.
+  - ✔ The gear chart's lowest speed for second gear on the cars with a stepless box of kind 1 (`fit_w_ff_01`, `colt_15_sportx_02`,
+    `i_concept_03`) is the down-shift speed as 0x34ACA8 leaves it, not the converter's hold speed. `Showroom::charts`.
 - **Japan** is an earlier build with its data moved (0x620AD8 there 0x618040). The address words in its tables are its
   own (11 of them, not counted as differences).
   - The engine condition's oil limit (static +0xD7) is 50 (5,000 km; v1.01 60). ✔ Served. Japan's torque factor reads no
@@ -1005,6 +1284,40 @@ build is served v1.01's and its differences are logged. `gt4tool tables <disc>` 
   x 6/5, rounded), field offsets, and the rules above. Japan's are read routine by routine, checked through Japan's own program
   (below), and listed under "Japan's rules" as they are ported.
 
+### The Simplified Chinese release's rules (SCCS-60002 v1.00)
+
+The Simplified Chinese program is a later build of v1.01's: 27,657 of v1.01's 27,795 routines are paired with one of its own, and about 35 of the
+5,800 in the race's part changed. Its tables are v1.01's values. Four of them are not in one piece there (`program_tables.cpp`,
+`kParts`): the race globals (0x623108, 0x623198), the car globals (0x623320, 0x62326C, 0x623524), the drivers' pace and on (0x623090,
+0x624DA8, 0x624DC8), the tire curve and materials (0x6250D8, 0x623138, 0x6250E8). It has no bytes for the special cars' rows
+(0x6205C8) nor the two-wheelers' lean (0x620730 on).
+
+What changed in the race, from the programs' code side by side:
+
+- ✔ **Which cars are near which** (0x3F4090, v1.01 0x3F4638): two cars that are not near (more than 100 m apart, one of them on
+  the pit lane, a ghost) let go of each other; v1.01's keep whom they follow. `rules::proximity`, `Field::proximity`.
+- The special cars (category 6) and the two-wheelers (wheel layout 1) have no code: their parts of the input (0x353238), the
+  tires (0x35C0A0), the body (0x3668F8, 0x366B38, 0x373EA8, 0x3747C0) and the converter (0x36B0B0) are gone. No car of the US,
+  Japanese or Simplified Chinese disc is one, so nothing here differs for them.
+- A four wheel drive system 9 (layout 11, 0x355560, with its own center coupling in the axle step 0x376CB0) is new. No car of
+  the Simplified Chinese disc has it (systems 0 .. 5), and it is not written here.
+- The converter gives a car of no track width (P +0x1C) no load transfer instead of dividing by it. No car has none.
+- The place on a driving line a car starts from (0x46A650, v1.01 0x46ADE8) is looked for at most 3 m further on (v1.01: until
+  found).
+
+❓ The interpreter has no address map for this program, so its races are not compared with ours step by step.
+
+### The Traditional Chinese release (SCAJ-30007 v1.01)
+
+Its program is another build of Japan's (SCPS-17001 v1.05), its data 0x80 bytes before: `Release::Japan` serves it
+(`traditional_chinese_build` tells it apart where a place in the program matters). With the two programs' instructions lined up, about a
+dozen places differ. None is a rule of the race: the language it starts in (0x102760), the network's set of frames, the streaming
+of pictures, a few routines compiled in another order. The search for a place on a driving line (0x45CD58, Japan's 0x45CE68) does
+not start its result at the car's own place; the result is written before it is read, so it is the same. The tables are Japan's,
+every byte.
+
+❓ The interpreter has no address map for this program, so its races are not compared with ours step by step.
+
 ### Japan's rules (SCPS-17001 v1.05)
 
 Japan's program runs in the interpreter (`gt4r_diff <jp disc> floats ...`): the harness names every routine, call site and global by
@@ -1012,6 +1325,10 @@ its v1.01 address, and `pa()` (`tools/gt4diff/program_map.*`) gives Japan's. The
 function map, the aligned instructions of each routine, and the data address pairs `gt4tool regions map` finds. Japan's layouts
 differ where the harness writes: the conductor is 0x18 bytes shorter from +0x10024 on (its table at +0x10128), the race object
 keeps the replay mode at +0xCC0 (v1.01 +0xCC8), and several v1.01 reads of that word read the conductor's mode (+0xCBDC) instead.
+The garage comparison (`gt4r_diff <jp disc> params`) uses Japan's gearbox calculation at 0x43BAC8, opponent builder
+at 0x43CF18 and part settings at 0x43D248. Both stock and varied blocks match for all 711 cars. The default tuning
+sample matches on all 11,130 blocks, including 852 opponents.
+
 Japan's program in the interpreter ends **70 of the 76 timed license files** (`replay/license/jp*`, the missions left out) on
 their recorded times. The misses: B-6, B-13 and B-14 (-34, -30, -151 ms; our race ends on the program's time), and the three
 coffee breaks with cones (C-2, C-3, C-5), for which the harness sets up no cones.
@@ -1096,11 +1413,15 @@ Our race on Japan's disc takes these of Japan's rules where its program differs 
   when the race object's replay mode is 0).
 
 With these, our race ends on the program's time in all 73 timed files the program ends, and on the recorded time in **73 of 76**
-(the three cone tests too; the misses are the program's own three). Its cars' places equal the program's in every bit to the end in
-75; in IB-15 the pace car parts from the program's 57 steps before the end, after its own run is over: at step 8271 its
-distance along the course (F +0x4A4, 0x3955E8) is -0.0105 m in the program (the first gate pair's, just short of its start)
-and the lap less 0.0105 m in ours (the last pair's), so the program counts its line a step earlier (its kind 5 and lap base
-F +0x614 there) 🔎. Rechecked after groups 3 and 4 (`beside_all.sh`): the same 73 of 76, 75 bit for bit.
+(the three cone tests too, with the same three misses as the program). The earlier `beside_all.sh` run found one
+position difference in 76 files, on IB-15 after the pace car finished.
+
+The pace car and player still see each other's zones after the finish. Rule kind 6 (`RACE` +0x44, rule block +0x02)
+disables contact and following in phase 14, including the drivers' copy of that phase. With this rule, `floats beside`
+matches both cars' positions at every step of IB-15 on the Japanese and US discs (`jplib0015` at 130,888 ms and
+`uslib0015` at 130,982 ms). On both discs the pace car crosses at step 8271. Without the rule the US pace car reacts to
+the player across the lap boundary and first moves differently at step 8275. The regression `license_pace_car_finish`
+also checks both cars' velocities, contact and threat against the US program.
 
 **The Replay Theater's demo races** (`replay/Rdemo0` .. `Rdemo16`, 17 files, 15 with a recorded time): Japan's files keep 0 or 4
 in the race information's laps word, and the recorded time is the sum of the laps crossed while the recording's records last
@@ -1132,8 +1453,9 @@ far as the harness can tell; the clock's start or the file's time word is the op
 - The wheel's ground record (car + 0x7B8 + 0x34 w): +0x00 the query point, +0x0C the triangle and its
   cluster (cluster << 16 | triangle; wheel 0's is the car's F +0x4A8, the collision step's hint), +0x10
   height, +0x14 / +0x18 the two values, +0x1C normal, +0x28 plane, +0x30 1 when nothing was found (the
-  rest then kept), +0x31 material, +0x33 flags. A normal with y below 0.5 is replaced by straight up, the
-  plane kept (0x344458).
+  rest then kept), +0x31 material, +0x33 the complete flags byte from the query's +0x10 (0x395744).
+  The pit lane, wet road, license stopping box and leaves survive a recorder save and load. A normal with
+  y below 0.5 is replaced by straight up, the plane kept (0x344458).
 - **The ground's frame** (0x35D350, phase 19 after the body's axes): from the wheels' ground heights g0 .. g3 by
   the wheel layout's kind: four wheels: pitch atan2(((g0 + g1) - (g2 + g3)) x 0.5, wheelbase x cos pitch), u = g0 +
   (g2 - g0) P +0x20, v = g1 + (g3 - g1) P +0x20, roll atan2(u - v, track x cos roll), height (u + v) x 0.5; two in
@@ -1196,7 +1518,7 @@ rules in the PlayStation 2's arithmetic), fed with Gran Turismo 4's data:
 |---|---|---|
 | Parts, equipment, default settings, the spec, its fix-ups | `equipment.*`, `car_spec.*` | Gran Turismo 4 (§4.1, §4.2): equal to the program's on all 722 cars, byte for byte (§9); computed gearboxes' ratios by Gran Turismo 4's generator 0x354FF8 (Prologue's 0x3E0BE0 on a Prologue disc, prologue.md) |
 | Spec → parameter block | `convert.*` (`sim::convert`, `sim::build_record`) | Gran Turismo 4 (§4.3): the converter 0x361908 and every routine it calls, in the program's arithmetic: the whole 0x1100-byte block equal to the program's in every word on all 722 cars, as sold and with a computer's car's inputs, a power cap, a worn engine, ballast and the entry's percentages (§9). The step's record is read out of the block: the engine mirror's members by their places, the mirror's members the block keeps in another shape made from Gran Turismo 4's (the 24-point curve thinned to 16 points, 7 forward gears at most, the tire records' 24 surfaces folded to 16 rows, the steering and camber curves, the inverse masses: the engine's routines that still run read these), and Gran Turismo 4's own part. The engine's converter does not run in a race (`exact_bridge.*`: `core_spec` serves Prologue's spec; `gt4_params` and `gt4_extras` only the `gt4r_diff params` check) |
-| Program tables | `program.*`, `program_tables.*`, `program_code.*`, `rules::tables` | Gran Turismo 4's own on every Gran Turismo 4 disc: the tables the simulation, the computer drivers and the race's rules read are values in our code (`program_tables_values.inc`: 14 areas, 6,180 bytes, SCUS-97328 v1.01's, named fields, a pinned hash; each release's own over them, "The releases" in §5), served by their v1.01 address (`sim::Program::b`); a read outside them gives 0 and is logged. The disc's program is checked against them once: v1.01 at their places, another build where the routines that address each table put it (masked-code hashes, `ProgramCode`: no loaded value hashed, an index added to an upper half followed; one to three routines a table); a table that differs or is not found is logged (`gt4tool tables`). ✔ v1.01 bit for bit; a copy with the code and data moved finds every table at its new place (test `disc_program_tables_found_by_their_routines`); Europe's SCES-51719 and Japan's SCPS-17001 equal their own (test `disc_program_tables_per_release`). The race's globals the start makes (`rules::tables`, the converter's, `speed_tables`, `wear_rules_block`) are made from them. `core_program` (the engine's `ProgramData`) holds no Gran Turismo 3 value: Gran Turismo 4's static block and soft materials (the rest 0) on a Gran Turismo 4 disc, Prologue's own tables (program_prologue.h) on a Prologue disc. A program that is neither Gran Turismo 4's nor a placed Prologue build races nothing ("this release is not supported yet") |
+| Program tables | `program.*`, `program_tables.*`, `program_code.*`, `rules::tables` | Gran Turismo 4's own on every Gran Turismo 4 disc: the tables the simulation, the computer drivers and the race's rules read are values in our code (`program_tables_values.inc`: 15 areas, 6,196 bytes, SCUS-97328 v1.01's, named fields, a pinned hash; each release's own over them, "The releases" in §5), served by their v1.01 address (`sim::Program::b`); a read outside them gives 0 and is logged. The disc's program is checked against them once: v1.01 at their places, another build where the routines that address each table put it (masked-code hashes, `ProgramCode`: no loaded value hashed, an index added to an upper half followed; one to three routines a table); a table that differs or is not found is logged (`gt4tool tables`). ✔ v1.01 bit for bit; a copy with the code and data moved finds every table at its new place (test `disc_program_tables_found_by_their_routines`); Europe's SCES-51719 and Japan's SCPS-17001 equal their own (test `disc_program_tables_per_release`). The race's globals the start makes (`rules::tables`, the converter's, `speed_tables`, `wear_rules_block`) are made from them. `core_program` (the engine's `ProgramData`) holds no Gran Turismo 3 value: Gran Turismo 4's static block and soft materials (the rest 0) on a Gran Turismo 4 disc, Prologue's own tables (program_prologue.h) on a Prologue disc. A program that is neither Gran Turismo 4's nor a placed Prologue build races nothing ("this release is not supported yet") |
 | Releases | `sim::Release`, `program_tables.cpp` (`own_values`, `kGaps`, `kRates`), `car_spec.cpp`, `convert.cpp` `europe_share`, `race/license_rules.cpp`, `sim/ai/demo_driver.*` (`rate`) | US v1.01's rules on its disc. Europe's own rules on its disc, at 60 steps a second (its inertia floors, its converter's scale bytes, its stopping box), its 50 Hz step counts served as v1.01's, the same in seconds; its own recordings played by time as a check. Japan's tables (oil limit, the shorter static block) on its disc; ❓ Japan's own routines (TCS, slipstream, ground, AI, the lap step and more, "The releases" in §5) still run v1.01's |
 | The road query (0x3E5A30 with 0x3E5BC8 / 0x3E5FD8), surface index | `ground.*` | Gran Turismo 4 (§6), in the PlayStation 2's arithmetic: equal to the program's answer at every call (§9) |
 | The collision step (phase 13: 0x3F4B20, 0x45BB60 and its routines, 0x3F4C18; the walls near a body, 0x395A38 / 0x3E6A58) | `collide.*` through `session.cpp` | Gran Turismo 4 (§7): every body field equal to the program's at every call (§9); the bodies built as 0x45B978 builds them |
@@ -1276,7 +1598,8 @@ object 0x6235A8 + 0x134 + 4 x table id; the row cache left out), and compares:
 
 - **spec**: set-car (0x444480) and the spec builder (0x3F3B68, course kinds 0, 2 and 3) for
   every car against `sim::stock_car` and `sim::build_spec`: the equipment (but for the stale
-  gear words past the count) and all 0x600 spec bytes are equal on all 722 cars.
+  gear words past the count) and all 0x600 spec bytes are equal on all 722 US cars, 723 Online cars and 744
+  Spec II 1.10 cars. Online set-car (0x303DD8) sets the equipment's +0x169 to 0xFF until a grid assigns a number.
 - **params**: the converter (0x361908, after the static tables' builder 0x35F808) on each
   car's spec against the engine's converter on our translated spec with `gt4_params`. Equal
   (within a part in 100,000) on every car: the body's box, wheelbase, track and half-tracks,
@@ -1398,6 +1721,20 @@ object 0x6235A8 + 0x134 + 4 x table id; the row cache left out), and compares:
   departed by up to 4.5 m: the race cars' spins at Seoul, the Honda S500's lap at Tsukuba, 90.73 → 89.22 s against the
   program's 89.20), the hit's count F +0x631 (it counts down between phase 12 and the collision step, 0x34E040) and,
   in the computer drivers, the downforce term over the weight P +0x103C (0x4673D8; the race cars' spins at Tsukuba).
+- **Checking the lap pass.** The comparison also advances `RaceFlow` from the starting counters, reverse
+  crossings and clock. It checks each car's place, lap count and crossing time against the program. The drivers
+  read those places on the next step. In free mode the session and lap pass are loaded once at the start.
+  `ai_program_whole_race_grid_and_places` checks six RX-7s for 420 steps at Tsukuba. Outside all checkpoint
+  pairs a loaded car keeps the distance from its record. A stale grid distance changed a driver's line at step 308.
+  A mismatch in tracked fields or controls, an invalid car index, or zero steps compared fails the command.
+  The interpreter runs the Online program before Spec II's module changes its tables. To repeat the two-lap check
+  on Spec II 1.10 (14,829 steps), run
+
+  ```sh
+  GT4R_AI_WHOLESTEP=0 GT4R_AI_WHOLEFREE=2 GT4R_AI_CHECK=1 GT4R_AI_SECONDS=260 \
+    build/gt4r_diff "$SPEC" ai tt_valencia ford_gt_05,viper_gts_99,zonda_c12_00,ctr_87,zonda_c12s_00,slr_mclaren_03 2
+  ```
+
 - **The original's saved states** (`gt4r_diff <disc> states <state 0> <state 1> [keys]`, `states.cpp`, the test
   `sim_states_*`; the reference's sets with the pad held between them): the program's memory of state 0 copied over
   the interpreter's, the pad read (0x426E80) answering the held keys, 0x34DB30 run once a frame for the boot counters'
@@ -1441,7 +1778,9 @@ fidelity is judged only by recordings made on the console.
   card's replay file unscrambled with the factors FileGT4Replay's loader gives, key 0: 0x3F322311 for the head's first word and
   0x3E6B3EF8 for the second) on our model. With a scratch model of PCSX2's EE FPU in its place it passes none of the 498, and
   none with that model's multiplier alone or its divider alone. So this check is the one PCSX2's arithmetic cannot pass; that it
-  is what the emulator's "Data is corrupted" reports is an inference ❓ (the message's path is not read).
+  is what the emulator's "Data is corrupted" reports is an inference ❓ (the message's path is not read). The other way: a best
+  lap the original saved on PCSX2 deciphers to its key only on that emulator's arithmetic (the multiply toward zero, the divide
+  to nearest, results past the largest float held at it: formats/replay.md *The cipher*), not on the console's.
 - **The license demonstrations**: 85 files named for the US disc's tests, recorded on the console with a steering wheel, through
   the program's own race step (0x34DB30) in the interpreter (`gt4r_diff <disc> floats [label,... | all]`) under the license
   conductor (`DynamicsConductorLicense` 0x3F5F68, a training test's with the training's table 0x685F50 over it): the
@@ -1460,11 +1799,17 @@ turns off the computer driver's long look ahead at a standing start, the cause o
 
 | Files | |
 |---|---|
-| 85 | named for the US tests; B-8's car is not in this disc's database (no car), 84 run |
-| 14 | record no time (0): they end timed by the program, in no recorded time to compare |
+| 85 | named for the US tests, all run |
+| 15 | record no time (0), including B-8. The program times them without a file time to compare |
 | 70 | with a recorded time: **66 end on it to the millisecond** (runs of 10 .. 419 s, all sixteen Super License laps but S-3, which records no time, among them) |
 | 3 | coffee breaks with cones (C-2, C-3, C-5): the harness sets up no cones, so they are not judged (they run past their end) |
 | 1 | misses: B-6 (-34 ms) |
+
+For a bundled demonstration whose player car ID is missing, the harness gives the program the test's first entry
+(`ENEMY_CARS`, 0x444690). US B-8 refers to the Japanese Roadster's rows. The US event's Miata gives 15.253 s with
+all 1,165 steps matching (`license_demo_event_car`). This choice of entry is explicit in the report. The comparison of
+a separate card file keeps its own entries. `floats beside` reports positions over the common steps. Both `beside` and
+`demos` return an error if a requested run cannot be made. A file without a positive time is omitted from the timed count.
 
 **The Replay Theater's demo replays** (`gt4r_diff <disc> floats replays <name> run`; formats/replay.md): the disc's own 13, twelve arcade
 races of two and six cars (A-spec and B-spec, standing and rolling starts, pit stops; 81 .. 221 s) and a free run's lap of the Nürburgring
@@ -1520,10 +1865,17 @@ So the engine's VU0 model (the FPU's functions) is **not proven by any recording
 
 ### Our session
 
+To check the starting grid as well, set `GT4R_FLOATS_OWN=1 GT4R_FLOATS_OURS=1` with
+`gt4r_diff <disc> floats demos usl0b0005`. For license and training runs this uses the race screen's `put_start`.
+The speed limit for a rolling start can be set even when both cars start at rest. The test `floats_training_own_start`
+checks the player's position after every step of B-5, including the start. Other cars still use the program's state at
+each step. For a Replay Theater race with its own grid, drivers and physics, use
+`GT4R_FLOATS_ALONE=1 gt4r_diff <disc> floats replays Rdemo0 run`.
+
 Started from the program's set-up state (every car's record and collision body, the random state) and fed the recorded
 pad records, the driving line's heading the program's active steering read and, for other cars, the program's
 record of them each step, car 0's place equals the program's in every bit over the whole run (`FloatDemoOptions::ours`) on
-all 84 runs (cars other than car 0, in the twelve training tests, loaded from the program's records every step; left to run free, the pace
+all 85 runs (cars other than car 0, in the twelve training tests, loaded from the program's records every step; left to run free, the pace
 car's path and so car 0's part from the program's from step 730 to 1,360 on; the test `floats_demonstrations_end_on_their_recorded_times`
 plays seven). ✔ Our own set-up of a license race (race/race_start.*, race/demonstration_run.*) run alone, with no state of
 the program's, ends 69 of the 70 recorded runs on their times (the program's 66 and the three cone coffee breaks, whose cones it has),

@@ -15,6 +15,9 @@
 // - Download update (this platform's package), Later, and Release notes.
 // - At startup it shows once per release, over the home screen or the game's title: Later remembers the release ([online]
 //   update_dismissed). Settings opens it too.
+// A game started by a launcher that installs its releases (started_by_launcher, app.h) checks the same way and tells only
+// that online play needs a newer version (prompt(): Required or None): the dialog's one button is OK, and there is no
+// Download update. The launcher brings the update.
 
 #include "app/ui.h"
 #include "gt4r/net/version_check.h"
@@ -63,6 +66,9 @@ public:
     void dialog_render(gt3r::Ui& ui);
     std::string badge_text() const; // for the home screen ("" none)
 
+    // The relay server refused this game as too old to play online (its word to a session; u.latest may be unknown).
+    void note_required(App& app, const gt3r::net::UpdateRequired& u);
+
     // Tests: an answer as if the relay had given it.
     void set_answer(App& app, const net::VersionAnswer& a);
 
@@ -79,7 +85,7 @@ private:
     State state_ = State::Idle;
     bool startup_due_ = false;
     struct Dialog {
-        bool open = false, wait_release = false;
+        bool open = false, wait_release = false, ready = false;
         gt3r::net::UpdatePrompt kind = gt3r::net::UpdatePrompt::None;
         int focus = 0; // 0 Download update, 1 Later, 2 Release notes
         gt3r::UiRect items[3];
@@ -87,5 +93,8 @@ private:
 };
 
 Updates& updates(); // the process-wide one
+
+// Opens `url` in the system's browser (a scripted run only logs it). False when it can't.
+bool open_web_page(const std::string& url);
 
 } // namespace gt4r

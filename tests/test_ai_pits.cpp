@@ -59,6 +59,41 @@ TEST(ai_pits_pure) {
     CHECK(sim::ai::lap_state(ls) == 0);
     ls.back = 0;
     CHECK(sim::ai::lap_state(ls) == 1);
+    // A timed pit message (9: the pit lane passed without service) holds for its time, a step at a time (0x35ACB0), then the
+    // pass's message 0 takes it off the display; 0xFF holds.
+    sim::ai::PitFlow flow;
+    flow.message_time[9] = 120;
+    sim::ai::PitCar m;
+    flow.message(m, 9);
+    sim::ai::PitInputs in; // (off the line, no driver lines: the pass's message 0 alone)
+    sim::ai::PitLine line;
+    std::vector<sim::ai::PitAction> out;
+    const auto none = [] { return u16(0); };
+    int shown = 0;
+    for (int k = 0; k < 200; ++k) {
+        sim::ai::PitFlow::count_down(m);
+        flow.step(m, in, line, out, none);
+        shown += m.status == 9;
+    }
+    CHECK(shown == 119 && m.status == 0 && m.status_time == 0);
+    m.status_time = 0xFF, m.status = 13;
+    sim::ai::PitFlow::count_down(m);
+    flow.step(m, in, line, out, none);
+    CHECK(m.status == 13 && m.status_time == 0xFF);
+}
+
+// The race display gets v1.01's message codes on every disc, whatever the disc's program stores.
+TEST(ai_disc_pit_messages_for_the_display) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    const sim::ai::PitFlow flow(sim::Program::load(*disc));
+    for (int code = 0; code <= 12; ++code) {
+        sim::ai::PitCar car;
+        flow.message(car, code);
+        CHECK(flow.shown(car) == code);
+        CHECK(int(car.status) == code + (test::online_test(*disc) && code ? 1 : 0));
+        CHECK((car.status_time == 120) == ((code >= 6 && code <= 9) || code == 12));
+    }
 }
 
 TEST(ai_pits_equal_to_the_program) {
@@ -166,4 +201,62 @@ TEST(ai_pits_bspec_stop_as_the_reference) {
     CHECK(held >= 1020 && held <= 1023);
     CHECK((served & 0xC0) == 0xC0);
     CHECK(out);
+}
+
+// The pit notice (event 1) is for every car. START (event 6) follows the driver leaving the pits, including
+// a switch from B-spec to A-spec in the pit menu.
+TEST(ai_pits_exit_start) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    const sim::Program program = sim::Program::load(*disc);
+    const std::vector<std::string> labels{"ka_01"};
+    const std::vector<size_t> computer{0};
+    for (int control : {0, 1, 2}) {
+        auto session = sim::Session::open(*disc, "tsukuba", labels);
+        auto field = sim::ai::Field::open(*disc, "tsukuba", *session, computer);
+        if (control != 2) field->set_bspec(0);
+        std::vector<int> events;
+        sim::ai::PitHooks hooks = sim::ai::session_pit_hooks(*session);
+        hooks.display_event = [&](size_t, int event) { events.push_back(event); };
+        sim::ai::PitStops pits(*field, program, 1, hooks);
+        std::vector<race::CarInput> in(1);
+        bool left = false;
+        for (int step = 0; step < 60 * 200 && !left; ++step) {
+            if (step == 20 * 60) pits.request(0);
+            if (pits.car(0).service & 0x10) {
+                field->set_control(0, control);
+                pits.choose(0, 0xFE, 0xFE, 0xFE);
+            }
+            const bool leaving = field->kind(0) == 4;
+            pits.before(*field, in);
+            field->step(*session, in);
+            pits.after(*session, *field);
+            left = leaving && field->kind(0) == 0;
+        }
+        CHECK(left && pits.stops(0) == 1);
+        CHECK(field->control(0) == control);
+        if (control == 0) CHECK((events == std::vector<int>{1, 6}));
+        else CHECK(events == std::vector<int>{1});
+    }
+}
+
+TEST(ai_pits_online_boxes) {
+    Disc* disc = gt4_disc();
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    // Two machines of an online race at Tsukuba: each its own car 0, the other car 1. By their number both own cars would
+    // take one box; by their places on the race's grid each machine gives each car the same box, and the two differ.
+    const std::vector<std::string> labels{"s500_63", "ka_01"};
+    auto session = sim::Session::open(*disc, "tsukuba", labels);
+    std::vector<size_t> computer{0, 1};
+    auto field = sim::ai::Field::open(*disc, "tsukuba", *session, computer);
+    const sim::Program program = sim::Program::load(*disc);
+    sim::ai::PitStops by_number(*field, program, 2);
+    sim::ai::PitRace first, second;
+    first.box_places = {0, 1}, second.box_places = {1, 0}; // (the pole's machine, the second's)
+    sim::ai::PitStops pole(*field, program, 2, {}, first), behind(*field, program, 2, {}, second);
+    std::printf("  boxes by number %d / %d; the pole's machine %d / %d, the second's %d / %d\n", int(by_number.car(0).box), int(by_number.car(1).box),
+                int(pole.car(0).box), int(pole.car(1).box), int(behind.car(0).box), int(behind.car(1).box));
+    CHECK(by_number.car(0).box == 8 && by_number.car(1).box == 7);
+    CHECK(pole.car(0).box == behind.car(1).box && pole.car(1).box == behind.car(0).box);
+    CHECK(pole.car(0).box != behind.car(0).box);
 }

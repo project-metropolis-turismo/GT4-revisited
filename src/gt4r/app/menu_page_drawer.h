@@ -4,9 +4,13 @@
 // them (docs/formats/menu.md, "Drawing"). Faces with content of their own (movies, 3D) are
 // drawn by `draw_live`, called in their place in the page's order.
 
+#include "gt4r/app/picture_shape.h"
 #include "gt4r/app/app.h"
+#include "formats/pcsx2_textures.h"
+#include "gt4r/app/kanji_cells.h"
 #include "gt4r/app/menu_image_key.h"
 #include "gt4r/app/mod_car_pictures.h"
+#include "gt4r/app/wheel_icon.h"
 
 #include "base/log.h"
 #include "formats/text/charset.h"
@@ -18,10 +22,13 @@
 #include "gt4r/menu/font.h"
 #include "gt4r/menu/game.h"
 #include "gt4r/menu/project.h"
+#include "gt4r/menu/picture_place.h"
 #include "gt4r/menu/pointer.h"
+#include "gt4r/menu/prize_roulette.h"
 #include "gt4r/menu/runtime.h"
 #include "gt4r/menu/text_layout.h"
 #include "gt4r/menu/transform.h"
+#include "gt4r/save/game_data.h"
 
 #include "disc/core_image.h"
 #include "gt4r/disc/disc.h"
@@ -30,8 +37,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <map>
+#include <unordered_map>
 #include <set>
 
 namespace gt4r {
@@ -67,24 +76,25 @@ inline std::array<menu::TextColor, 4> program_button_colors(App& app) {
 // Draws a page into a rectangle of the screen.
 class PageDrawer {
 public:
-    explicit PageDrawer(App& app) : r_(app.renderer()), vfs_(app.vfs()), app_(&app) {
-        for (const char* path : {"font/system.fnt", "font/menu.fnt", "font/race.fnt"}) { // (Prologue's lesson pages: FC_16 ..)
+    explicit PageDrawer(App& app) : r_(app.renderer()), kanji_cells_(app.renderer()), vfs_(app.vfs()), app_(&app) {
+        // (the system font by the program's region: Korea's kr_system.fnt; every Prologue's system.fnt, its lesson pages: race.fnt's FC_16 ..)
+        const std::string system = app.disc() ? menu::system_font_path(app.disc()->info().region, app.disc()->info().game == Game::Prologue) : menu::system_font_path({});
+        for (const std::string& path : {system, std::string("font/menu.fnt"), std::string("font/race.fnt")}) {
             const std::optional<Bytes> file = app.vfs()->read(path);
             if (!file) continue;
             try {
                 files_.push_back(menu::read_fonts(*file));
                 for (const auto& [name, sp] : menu::read_font_spacing(*file)) spacing_.emplace(name, sp);
             } catch (const std::exception& e) {
-                LOG_WARN("%s: %s", path, e.what());
+                LOG_WARN("%s: %s", path.c_str(), e.what());
             }
         }
         for (const gt3r::text::FontFile& f : files_)
             for (const gt3r::text::LatinFont& font : f.fonts) fonts_.emplace(font.name, &font);
         button_colors_ = program_button_colors(app);
+        online_test_ = app.disc() && save::online_test_product(app.disc()->info().product);
     }
     ~PageDrawer() {
-        for (auto& [face, a] : kanji_atlases_)
-            if (a.texture) SDL_DestroyTexture(a.texture);
         for (auto& [image, t] : textures_) SDL_DestroyTexture(t.texture);
         for (auto& [font, t] : atlases_) SDL_DestroyTexture(t);
         for (auto& [k, f] : flashes_)
@@ -100,6 +110,7 @@ public:
     // set: what the mouse and fingers are over (menu/pointer.h). The caller empties it.
     std::vector<menu::DrawnBox>* boxes = nullptr;
     u64 menu_frame = 0; // the menus' picture count (Runtime::frame()): the flash faces' clock
+    bool tip_hold = false; // L3 held (Runtime::Pad::kL3): the tool tips' scrolling stops (menu/faces_tooltip.h)
     // A face whose content is not the layout's pictures and text (a movie, a 3D view): drawn by
     // this in its place in the page (`at`: the page's 640 x 480; `dst`: on the screen).
     // `project`, `page`: where its pictures are.
@@ -120,33 +131,61 @@ public:
         return it == fonts_.end() ? 12.0f : float(it->second->ascent);
     }
 
-    // A text's size as its face draws it (for the scripts' getTextSize).
+    // A text's size as its face draws it (for the boxes' packing and the scripts' getTextSize). The
+    // program measures a text face when its text or layout is set and keeps the size (0x245950,
+    // +0x114 to +0x11C); here the size is kept with what it was measured from and measured again
+    // when any of that differs.
     void measure(const LiveWidget& face, float& w, float& h) {
         const Widget& d = face.data;
         std::string s = d.text("text");
         if (s.empty()) s = d.text("value");
         menu::TextStyle st = style_of(d);
-        st.one_line = d.type == "TextFace" && d.number("multiline") == 0;
+        st.one_line = (d.type == "TextFace" || d.type == "ToolTipFace") && d.number("multiline") == 0;
         w = h = 0;
         if (!st.font || s.empty()) return;
-        // A face of several lines (and a text box) breaks its lines at its width; an equalized
-        // text is measured by the renderer's own break, not the word wrapper's that draws it
-        // (0x2452A8: the license pages' information box).
         // (A face without a rectangle of its own fills its parent's.)
         std::optional<Rect> own = d.rect("geometry");
         if (!own && d.number("multiline") != 0 && d.number("packing") == 0)
             if (const LiveWidget* parent = face.parent_widget()) own = parent->data.rect("geometry");
+        const std::optional<Rect> geometry = d.rect("geometry");
+        const int flags = (d.number("multiline") != 0) | (d.number("packing") != 0) << 1 | (d.number("abbreviate") != 0) << 2 |
+                          (int(d.number("adjust_scale")) & 3) << 9 | d.has("aligned") << 4 | (d.number("aligned") != 0) << 5 | (d.type == "TextFace") << 6 |
+                          (d.type == "TextBoxFace") << 7 | int(fonts_.count("hn_14")) << 8;
+        char head[224];
+        std::snprintf(head, sizeof head, "%p %p %p %a %a %d %d %d %d %d %a %a %a|", static_cast<const void*>(st.font), static_cast<const void*>(st.gaiji),
+                      static_cast<const void*>(st.kanji), double(st.scale_x), double(st.scale_y), st.spacing.wide_advance, st.spacing.pair,
+                      int(st.spacing.gt3), int(st.one_line), flags, double(own ? own->w : -1), double(geometry ? geometry->w : -1),
+                      double(geometry ? geometry->h : -1));
+        std::string key = head + s;
+        Measured& m = measured_[&face];
+        m.seen = menu_frame;
+        if (m.key != key) {
+            m.key = std::move(key);
+            measure_text(d, s, st, own, geometry, m.w, m.h);
+        }
+        w = m.w, h = m.h;
+    }
+
+    // The size of a face's text `s` in its style, `own` its rectangle (or its parent's) and `geometry` its own.
+    void measure_text(const Widget& d, std::string s, menu::TextStyle st, const std::optional<Rect>& own, const std::optional<Rect>& geometry, float& w,
+                      float& h) const {
+        // A face of several lines (and a text box) breaks its lines at its width; an equalized
+        // text is measured by the renderer's own break, not the word wrapper's that draws it
+        // (0x2452A8: the license pages' information box).
         if (const std::optional<Rect>& g = own; g && g->w > 0 && (d.number("multiline") != 0 || d.type == "TextBoxFace") && d.number("packing") == 0) s = wrapped(s, st, g->w, d, false);
         // An abbreviated text measures as it is drawn, cut and ended in dots (the header's car name
         // is placed by its width: gtmode's refreshHeaderAlignment).
-        if (const std::optional<Rect> g = d.rect("geometry"); g && g->w > 0 && d.number("abbreviate") != 0 && d.number("adjust_scale") == 0 &&
-                                                               s.find('\n') == std::string::npos && width_of(s, st) > g->w) {
-            while (s.size() > 1 && width_of(s + "...", st) > g->w) s.pop_back();
-            s += "...";
-        }
+        if (const std::optional<Rect>& g = geometry; g && g->w > 0 && d.number("abbreviate") != 0 && d.number("adjust_scale") == 0 &&
+                                                      s.find('\n') == std::string::npos)
+            s = abbreviated(std::move(s), st, g->w);
         st.align = gt3r::text::HAlign::Left, st.valign = gt3r::text::VAlign::Top;
         const menu::TextLayout lay = menu::layout_menu_text(s, st, 0, 0);
         w = lay.width, h = lay.height;
+        // adjustScale() makes the text's scale fit its face (text()): a box that packs the face asks for no more.
+        if (const int adjust = int(d.number("adjust_scale")); adjust != 0 && geometry) {
+            if ((adjust & 1) && geometry->w > 0) w = std::min(w, geometry->w);
+            if ((adjust & 2) && geometry->h > 0) h = std::min(h, geometry->h);
+        }
         // A text that is not `aligned` measures as wide as its rectangle and as high as its pen came
         // down: its line steps, without the last line (0x491618 to 0x491638).
         if (d.type == "TextFace" && d.has("aligned") && d.number("aligned") == 0) {
@@ -161,13 +200,19 @@ public:
     void draw(menu::Project& project, const LiveWidget& page, float x, float y, float scale, int state, const Affine& base = {}, float opacity = 1) {
         use(project);
         ox_ = x, oy_ = y, scale_ = scale, page_ = page.name, widgets_drawn = 0, m_ = base;
-        if (menu_frame % 60 == 0)
+        if (menu_frame % 60 == 0) {
             for (auto it = textures_.begin(); it != textures_.end();)
                 if (menu_frame > it->second.used + 600) SDL_DestroyTexture(it->second.texture), it = textures_.erase(it);
                 else ++it;
+        }
         for (auto it = tips_.begin(); it != tips_.end();) // tips not shown for ten seconds
             if (menu_frame > it->second.seen + 600) it = tips_.erase(it);
             else ++it;
+        if (menu_frame % 60 == 0) { // the sizes of faces not measured for ten seconds
+            for (auto it = measured_.begin(); it != measured_.end();)
+                if (menu_frame > it->second.seen + 600) it = measured_.erase(it);
+                else ++it;
+        }
         const Rect whole{0, 0, 640, 480};
         set_clip(whole);
         over_.clear();
@@ -194,6 +239,18 @@ public:
         SDL_SetRenderClipRect(r_, nullptr);
     }
 
+    // One widget by itself anywhere on the screen, not cut to the page (a button of the app's beside it): its rectangle's (0, 0)
+    // at the screen's (x, y), the page's units at `scale`, at `opacity`.
+    void draw_at(menu::Project& project, const std::string& page, const LiveWidget& w, float x, float y, float scale, float opacity = 1) {
+        use(project);
+        ox_ = x, oy_ = y, scale_ = scale, page_ = page, m_ = {}, forced_ = 0;
+        SDL_Rect was{};
+        const bool clipped = SDL_RenderClipEnabled(r_) && SDL_GetRenderClipRect(r_, &was);
+        const Rect any{-100000, -100000, 200000, 200000};
+        widget(w, {0, 0, 640, 480}, opacity, any, 0);
+        SDL_SetRenderClipRect(r_, clipped ? &was : nullptr);
+    }
+
 private:
     static bool same(const Rgba& a, const Rgba& b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; }
     SDL_FRect to_screen(const Rect& r) const { return {ox_ + r.x * scale_, oy_ + r.y * scale_, r.w * scale_, r.h * scale_}; }
@@ -212,14 +269,17 @@ private:
     }
     // A quad of the page, corners clockwise from the top left, through the transforms: a
     // picture's coordinates `uv` (0..1) and a colour at each corner.
-    void quad(SDL_Texture* t, const Rect& at, const SDL_FPoint uv[4], const SDL_FColor color[4], SDL_BlendMode blend) {
+    // A mod's picture drawn narrow for a 16:9 TV is drawn wider, at its shape (picture_shape.h).
+    void quad(SDL_Texture* t, const Rect& at, const SDL_FPoint uv[4], const SDL_FColor color[4], SDL_BlendMode blend,
+              float layout_width = -1.0f, bool widen = true) {
         const float xs[4] = {at.x, at.x + at.w, at.x + at.w, at.x}, ys[4] = {at.y, at.y, at.y + at.h, at.y + at.h};
         SDL_Vertex v[4];
         for (int i = 0; i < 4; ++i) v[i].position = to_screen(xs[i], ys[i]), v[i].color = color[i], v[i].tex_coord = uv[i];
         const int index[6] = {0, 1, 2, 0, 2, 3};
         if (t) SDL_SetTextureBlendMode(t, blend);
         else SDL_SetRenderDrawBlendMode(r_, blend);
-        SDL_RenderGeometry(r_, t, v, 4, index, 6);
+        if (widen) shape::render_geometry(r_, t, v, 4, index, 6, layout_width);
+        else SDL_RenderGeometry(r_, t, v, 4, index, 6);
     }
     // A clip of the page (the stack's: each cut by the one before, 0x231A50) on the screen: the program's
     // scissor is in whole lines (menu::scissor; ❓ Prologue's is not read and kept as it is).
@@ -242,6 +302,7 @@ private:
             t = SDL_CreateTexture(r_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(image->width), int(image->height));
             if (t) {
                 SDL_UpdateTexture(t, nullptr, image->rgba.data(), int(image->width * 4));
+                shape::mark(t, *image);
                 SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
                 SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
             }
@@ -254,8 +315,8 @@ private:
     // of corners whole (0x49A150: 255 makes it twice as bright, up to white).
     // `uv`: the picture's coordinates of the four corners clockwise from the top left (mImageFace's `texcoord`); none: the
     // whole picture. `held`: the picture itself; else `path`'s of the page, or with `from_disk` of the disc.
-    void image(const std::string& path, const Rect& at, const std::vector<Rgba>& colors, float opacity, bool add, const SDL_FPoint* uv = nullptr,
-               bool from_disk = false, const gt3r::Tex1::Image* held = nullptr) {
+    void image(const std::string& path, Rect at, const std::vector<Rgba>& colors, float opacity, bool add, const SDL_FPoint* uv = nullptr,
+               bool from_disk = false, const gt3r::Tex1::Image* held = nullptr, float base_w = -1.0f, bool widen = true) {
         const gt3r::Tex1::Image* img = held ? held : path.empty() ? nullptr : from_disk ? disk_image(path) : pack_image(path);
         SDL_Texture* t = texture(img, path);
         if (!t) return;
@@ -264,12 +325,25 @@ private:
         const bool corners = colors.size() >= 4;
         const Rgba tint = colors.empty() ? Rgba{} : colors[0];
         const SDL_BlendMode blend = add ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND;
+        // Convert un-animated page width (640-wide canvas) to 480-wide UI units so widening never depends on
+        // offscreen target pixel scale (transitions, car fades) or zoom/bounce animation.
+        float layout_w = (base_w >= 0 ? base_w : at.w) * (shape::kPageWidth / 640.0f);
+        // A pack's picture is drawn wider when its art is narrow against the disc's, whatever its size (not a plate or a background
+        // that fills its box as the disc's does), and then with its art on the disc's, not only its middle.
+        if (widen && shape::g_widen) {
+            const auto disk = disk_places_.find(img);
+            if (const menu::PicturePlace* place = disk != disk_places_.end() ? &disk->second : project_ ? project_->place(img) : nullptr) {
+                widen = place->narrow, layout_w = 0;
+                if (widen && !uv) at.x += place->move(shape::factor(t, 0, 0)) * at.w;
+            }
+        }
         if (m_.identity() && !uv && !corners && at.w >= 0 && at.h >= 0) {
             SDL_SetTextureColorMod(t, tint.r, tint.g, tint.b);
             SDL_SetTextureAlphaMod(t, u8(std::clamp(tint.a * opacity, 0.0f, 255.0f)));
             SDL_SetTextureBlendMode(t, blend);
             const SDL_FRect dst = to_screen(at);
-            SDL_RenderTexture(r_, t, nullptr, &dst);
+            if (widen) shape::render_texture(r_, t, nullptr, &dst, layout_w);
+            else SDL_RenderTexture(r_, t, nullptr, &dst);
             return;
         }
         static const SDL_FPoint whole[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
@@ -278,12 +352,15 @@ private:
             const std::array<float, 4> k = menu::corner_color(corners ? colors[i] : tint, opacity, corners);
             c[i] = {k[0], k[1], k[2], k[3]};
         }
-        quad(t, at, uv ? uv : whole, c, blend);
+        quad(t, at, uv ? uv : whole, c, blend, layout_w, widen);
     }
     // A picture of the page's packs; a mod car's stands in by its body car's, a mod maker's is its own (mod_car_pictures.h).
     const gt3r::Tex1::Image* pack_image(const std::string& path) {
         const gt3r::Tex1::Image* img = project_->image(page_, path);
-        if (img || (path.find("piece/car_") == std::string::npos && path.find("piece/tune") == std::string::npos)) return img;
+        if (img || (path.find("piece/car_") == std::string::npos && path.find("piece/tune") == std::string::npos &&
+                    path.find("piece/wheel_mini/") == std::string::npos && path.find("gtauto/logo/") == std::string::npos &&
+                    path.find("gtmode/event/ticket/") == std::string::npos))
+            return img;
         const std::string key = page_ + "|" + path;
         if (const auto it = mod_pack_images_.find(key); it != mod_pack_images_.end()) return it->second.get();
         std::unique_ptr<gt3r::Tex1::Image>& slot = mod_pack_images_[key];
@@ -298,7 +375,32 @@ private:
                 return i ? std::optional<gt3r::Tex1::Image>(*i) : std::nullopt;
             }))
             slot = std::make_unique<gt3r::Tex1::Image>(std::move(*own));
+        else if (path.find("piece/wheel_mini/") != std::string::npos) slot = drawn_wheel_tile(path);
         return slot.get();
+    }
+    // A wheel's tile the disc and its mod lack (a car model's stock rim: formats/db/mod_wheels.h): drawn from the face texture of
+    // its showroom rim (wheel/menu/<label>, an MDLS set's first texture; app/wheel_icon.h). None for a glTF rim.
+    std::unique_ptr<gt3r::Tex1::Image> drawn_wheel_tile(const std::string& path) {
+        const size_t at = path.rfind('/');
+        if (!vfs_ || at == std::string::npos || path.size() < at + 6) return nullptr;
+        const std::string label = path.substr(at + 1, path.size() - at - 5);
+        try {
+            const std::optional<Bytes> file = vfs_->read("wheel/menu/" + label);
+            if (!file) return nullptr;
+            const std::vector<size_t> sets = gt3r::find_tex1_sets(*file);
+            if (sets.empty()) return nullptr;
+            const ByteSpan data = ByteSpan(*file).subspan(sets.front());
+            const gt3r::Tex1 set = gt3r::Tex1::parse(data);
+            if (set.textures.empty()) return nullptr;
+            gt3r::GsMemory gs;
+            set.upload(data, gs);
+            const gt3r::Tex1::Image face = set.decode(gs, 0);
+            if (face.width == 0 || face.width != face.height) return nullptr;
+            return std::make_unique<gt3r::Tex1::Image>(angled_wheel_icon(face));
+        } catch (const std::exception& e) {
+            LOG_WARN("Wheel tile %s: %s", label.c_str(), e.what());
+            return nullptr;
+        }
     }
     // A picture face's `from_disk` picture: a Tex1 file of the disc (`piece/nation_bg/japan.img`).
     const gt3r::Tex1::Image* disk_image(const std::string& path) {
@@ -313,8 +415,17 @@ private:
                 const gt3r::Tex1 set = gt3r::Tex1::parse(*data);
                 if (!set.textures.empty()) {
                     gt3r::GsMemory gs;
-                    set.upload(fonts_.count("hn_14") ? *data : menu::Project::face_alpha(set, *data), gs);
-                    slot = std::make_unique<gt3r::Tex1::Image>(set.decode(gs, 0));
+                    set.upload(*data, gs);
+                    if (auto replacement = gt3r::texture_pack::pcsx2_ui_picture(set, gs, 0)) {
+                        if (!fonts_.count("hn_14"))
+                            for (u32& c : replacement->rgba) c = (c & 0x00ffffffu) | ((c >> 24) * 63 / 128) << 24;
+                        const std::optional<menu::PicturePlace> place = menu::PicturePlace::of_wide(*replacement, set, gs);
+                        slot = std::make_unique<gt3r::Tex1::Image>(std::move(*replacement));
+                        if (place) disk_places_.emplace(slot.get(), *place);
+                    } else {
+                        if (!fonts_.count("hn_14")) set.upload(menu::Project::face_alpha(set, *data), gs);
+                        slot = std::make_unique<gt3r::Tex1::Image>(set.decode(gs, 0));
+                    }
                 }
             }
             if (!data) // a mod car's (mod_car_pictures.h)
@@ -333,18 +444,18 @@ private:
     // from one to the next), the gloss picture added to them: the first for a metallic paint, the
     // second for a solid one. With no colour nothing is drawn.
     void chip(const Widget& w, const Rect& at, float opacity, const std::vector<Rgba>& tint) {
-        u32 word[4] = {};
+        const auto& word = w.chip;
         int n = 0;
-        for (int i = 0; i < 4; ++i) {
-            word[i] = u32(s32(w.number("chip_" + std::to_string(i))));
-            n += (word[i] >> 24) & 1;
-        }
+        for (u32 band : word) n += (band >> 24) & 1;
         if (n <= 0) return;
         const bool metallic = (word[0] >> 25) & 1, shaded = (word[0] >> 26) & 1, reversed = (word[0] >> 27) & 1;
         // The bands' ends, as parts of the height from the first color on.
         static const float ends[4][4] = {{1, 1, 1, 1}, {0.5f, 1, 1, 1}, {0.5f, 0.75f, 1, 1}, {0.5f, 0.75f, 0.875f, 1}};
         static const float shades[4][4] = {{1, 1, 1, 1}, {1, 1, 1, 1}, {0.5f, 1, 1, 1}, {0.5f, 0.75f, 1, 1}};
-        auto color = [&](int i) { return Rgba{u8(word[i]), u8(word[i] >> 8), u8(word[i] >> 16), 255}; };
+        auto color = [&](int i) {
+            const u32 band = word[size_t(i)];
+            return Rgba{u8(band), u8(band >> 8), u8(band >> 16), 255};
+        };
         const int bands = shaded && n > 1 ? n - 1 : n;
         float from = 0;
         for (int i = 0; i < bands; ++i) {
@@ -355,7 +466,7 @@ private:
             fill({at.x, at.y + at.h * y0, at.w, at.h * (y1 - y0)}, {top, top, bottom, bottom}, opacity, false);
             from = to;
         }
-        image(w.text(metallic ? "image_path0" : "image_path1"), at, tint, opacity, true); // (blend mode 1, ALPHA 0x48: 0x1598B8, 0x215ED0)
+        image(w.text(metallic ? "image_path0" : "image_path1"), at, tint, opacity, true, nullptr, false, nullptr, -1.0f, false); // (blend mode 1, ALPHA 0x48: 0x1598B8, 0x215ED0)
     }
 
     // One colour, or four for the corners clockwise from the top left.
@@ -448,10 +559,14 @@ private:
         const float ox = at.x + (at.w - f.movie.width * k) / 2, oy = at.y + (at.h - f.movie.height * k) / 2;
         for (const menu::FlashQuad& q : f.movie.at(time)) {
             if (q.image < 0 || size_t(q.image) >= f.textures.size() || !f.textures[size_t(q.image)]) continue;
-            const SDL_FPoint uv[4] = {{q.u0, q.v0}, {q.u1, q.v0}, {q.u1, q.v1}, {q.u0, q.v1}};
+            SDL_Texture* tex = f.textures[size_t(q.image)];
+            // The texture matrix gives the GS's coordinates, which run over the texture's power-of-two size (TW, TH): a 320 x 240
+            // picture (Photo Travel's previews) is 512 x 256 to them, its whole width u = 0.625.
+            auto pow2 = [](int n) { int p = 1; while (p < n) p <<= 1; return p; };
+            const float ku = float(pow2(tex->w)) / float(tex->w), kv = float(pow2(tex->h)) / float(tex->h);
+            const SDL_FPoint uv[4] = {{q.u0 * ku, q.v0 * kv}, {q.u1 * ku, q.v0 * kv}, {q.u1 * ku, q.v1 * kv}, {q.u0 * ku, q.v1 * kv}};
             const SDL_FColor col{std::min(q.r, 1.0f), std::min(q.g, 1.0f), std::min(q.b, 1.0f), std::clamp(q.a * opacity, 0.0f, 1.0f)};
             const SDL_FColor cols[4] = {col, col, col, col};
-            SDL_Texture* tex = f.textures[size_t(q.image)];
             SDL_SetTextureColorMod(tex, 255, 255, 255), SDL_SetTextureAlphaMod(tex, 255);
             quad(tex, {ox + q.x0 * k, oy + q.y0 * k, (q.x1 - q.x0) * k, (q.y1 - q.y0) * k}, uv, cols, SDL_BLENDMODE_BLEND);
         }
@@ -486,11 +601,18 @@ private:
     // picture stretched over it in the face's colour; with four, each part's corners have the face's own colours there
     // (0x2979A8). A part without a picture is filled with the colour.
     void frame(const Widget& w, const Rect& at, const std::vector<Rgba>& colors, float opacity, bool add) {
-        for (const menu::FramePart& part : menu::frame_parts(w, at.w, at.h)) {
+        std::vector<menu::FramePart> parts;
+        if (online_test_) parts = menu::pictured_frame_parts(w, at.w, at.h);
+        if (parts.empty()) {
+            const auto nine = menu::frame_parts(w, at.w, at.h);
+            parts.assign(nine.begin(), nine.end());
+        }
+        for (const menu::FramePart& part : parts) {
             const Rect r{at.x + part.at.x, at.y + part.at.y, part.at.w, part.at.h};
             const std::vector<Rgba> c = menu::frame_part_colors(colors, part.at, at.w, at.h);
             const std::string path = w.text(part.picture);
-            if (const gt3r::Tex1::Image* picture = path.empty() ? nullptr : project_->image(page_, path, true)) image(path, r, c, opacity, add, nullptr, false, picture);
+            // A 9-slice frame's parts join edge-to-edge (and mix pictures with plain fills), so keep each part's own outline.
+            if (const gt3r::Tex1::Image* picture = path.empty() ? nullptr : project_->image(page_, path, true)) image(path, r, c, opacity, add, nullptr, false, picture, -1.0f, false);
             else fill(r, c.empty() ? std::vector<Rgba>{Rgba{}} : c, opacity, add);
         }
     }
@@ -520,6 +642,7 @@ private:
         if (const auto g = fonts_.find("Gaiji"); g != fonts_.end()) st.gaiji = g->second;
         st.button_colors = button_colors_;
         st.scale_x = w.number("scale_x", 1), st.scale_y = w.number("scale_y", 1);
+        st.last_by_width = !st.spacing.gt3; // (❓ Prologue's renderer is not read for it)
         // ❓ The double-byte face nearest the font's cell (unicode.kf has one).
         if (kanji_ && st.font) st.kanji = kanji_->face_for_height(st.font->kanji_height);
         return st;
@@ -529,7 +652,7 @@ private:
         project_ = &project;
         auto [it, fresh] = kanji_fonts_.try_emplace(project.language());
         if (fresh && vfs_)
-            for (const std::string& path : menu::kanji_font_paths(project.language())) {
+            for (const std::string& path : menu::kanji_font_paths(project.language(), online_test_)) {
                 const std::optional<Bytes> file = vfs_->read(path);
                 if (!file) continue;
                 try {
@@ -543,39 +666,24 @@ private:
     }
     // A double-byte cell in a palette: its place in the face's atlas, filled on first use.
     SDL_Texture* kanji_cell(const menu::KanjiFace& face, size_t palette, u32 code, SDL_FRect& src) {
-        if (!kanji_) return nullptr;
-        const int cell = face.cell(code);
-        if (cell < 0 || face.cell_width <= 0 || face.cell_height <= 0) return nullptr;
-        KanjiAtlas& a = kanji_atlases_[&face];
-        constexpr int kSide = 2048;
-        // Each cell with a pixel of clear border, so that its neighbours do not bleed in.
-        const int pw = face.cell_width + 2, ph = face.cell_height + 2;
-        const int cols = kSide / pw, rows = kSide / ph;
-        if (!a.texture) {
-            a.texture = SDL_CreateTexture(r_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, kSide, kSide);
-            if (!a.texture) return nullptr;
-            SDL_SetTextureBlendMode(a.texture, SDL_BLENDMODE_BLEND);
-            SDL_SetTextureScaleMode(a.texture, SDL_SCALEMODE_LINEAR);
-        }
-        auto [it, fresh] = a.slots.try_emplace({palette, code}, int(a.slots.size()));
-        if (fresh) {
-            if (it->second >= cols * rows) { // full: start again
-                a.slots.clear();
-                it = a.slots.try_emplace({palette, code}, 0).first;
-            }
-            const std::vector<u32> px = menu::cell_rgba(*kanji_, face, cell, palette);
-            std::vector<u32> padded(size_t(pw) * size_t(ph), 0);
-            for (int y = 0; y < face.cell_height; ++y)
-                std::copy_n(px.begin() + std::ptrdiff_t(y * face.cell_width), face.cell_width, padded.begin() + std::ptrdiff_t((y + 1) * pw + 1));
-            const SDL_Rect at{(it->second % cols) * pw, (it->second / cols) * ph, pw, ph};
-            SDL_UpdateTexture(a.texture, &at, padded.data(), pw * 4);
-        }
-        src = {float((it->second % cols) * pw + 1), float((it->second / cols) * ph + 1), float(face.cell_width), float(face.cell_height)};
-        return a.texture;
+        return kanji_ ? kanji_cells_.cell(*kanji_, face, palette, code, src) : nullptr;
     }
     float width_of(const std::string& line, menu::TextStyle st) const {
         st.align = gt3r::text::HAlign::Left, st.valign = gt3r::text::VAlign::Top;
         return menu::layout_menu_text(line, st, 0, 0).width;
+    }
+    // abbreviate() (0x48F790): a text not narrower than `w` keeps as many letters as stay narrower with three dots, at most its
+    // share w / width of them. It measures as a text of several lines does, half a space less than the pen's way.
+    std::string abbreviated(std::string s, menu::TextStyle st, float w) const {
+        st.one_line = false;
+        const float width = width_of(s, st);
+        if (width < w || s.empty()) return s;
+        std::vector<size_t> ends{0}; // where each letter ends
+        for (size_t i = 1; i <= s.size(); ++i)
+            if (i == s.size() || (u8(s[i]) & 0xC0) != 0x80) ends.push_back(i);
+        for (size_t n = size_t(float(ends.size() - 1) * (w / width)); n > 0; --n)
+            if (std::string cut = s.substr(0, ends[n]) + "..."; width_of(cut, st) < w) return cut;
+        return "...";
     }
     // Whether the program's word wrapper spreads an `equalized` face's lines: not in Japanese,
     // Korean and Chinese (0x245568: language 0 and 9 to 11), nor in Prologue.
@@ -620,6 +728,18 @@ private:
         const float pen_extra = float(advance / 2) * st.scale_x; // (a line's width is its pen less that)
         const float limit = width - float(st.spacing.wide_advance) * st.scale_x;
         std::string out, line;
+        // The widths of the line's beginnings, from one walk of the line (to its line end) where it starts.
+        size_t start = 0;
+        std::vector<std::pair<size_t, float>> widths;
+        auto line_width = [&] {
+            if (widths.empty()) {
+                const size_t end = s.find('\n', start);
+                widths = menu::menu_text_widths(std::string_view(s).substr(start, end == std::string::npos ? std::string::npos : end - start), st);
+            }
+            const auto it = std::lower_bound(widths.begin(), widths.end(), line.size(), [](const auto& w, size_t at) { return w.first < at; });
+            return it != widths.end() && it->first == line.size() ? it->second : width_of(line, st); // (inside a mark: laid out by itself)
+        };
+        auto new_line = [&](size_t at) { line.clear(), widths.clear(), start = at; };
         for (size_t at = 0; at < s.size();) {
             const u8 c = u8(s[at]);
             size_t n = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
@@ -628,58 +748,66 @@ private:
             const std::string ch = s.substr(at, n);
             at += n;
             if (c == '\n') {
-                out += line, out += '\n', line.clear();
+                out += line, out += '\n', new_line(at);
                 continue;
             }
             line += ch;
-            if (at >= s.size() || s[at] == '\n' || width_of(line, st) + pen_extra < limit) continue;
+            if (at >= s.size() || s[at] == '\n' || line_width() + pen_extra < limit) continue;
             const std::string rest = s.substr(at, 3);
             bool stays = rest[0] == '.' || rest[0] == ',' || rest[0] == '\'';
             if (c >= 0xE0)
                 for (const char* k : {"\u3001", "\u3002", "\u300C", "\u3083", "\u3085", "\u3087", "\u3063", "\uFF0D"}) stays |= rest == k;
             if (stays) continue;
-            out += line, out += '\n', line.clear();
+            out += line, out += '\n', new_line(at);
         }
         return out + line;
     }
-    std::string wrapped_words(const std::string& s, const menu::TextStyle& st, float width) const {
-        // The program's word wrapper (0x245C90): each word measured by itself; a word starts a new
-        // line when the line so far (its words, each with a space after it) and it reach the
-        // width less the font's double-byte step (❓ that margin: the renderer's own right edge,
-        // 0x490660, which the four reference texts' breaks agree with; the comparison read at
-        // 0x245F1C is against the bare width).
+    // The program's word wrapper (0x245C90, the online public test's 0x3BA5D0): each word measured by itself, its last letter
+    // by its own width, then a space. The word that reaches the face's width starts the next line; one with hyphens leaves there
+    // the part up to the last hyphen that fits, judged by the word's mean letter (0x245B48). Spaces before a word are skipped.
+    std::string wrapped_words(const std::string& s, menu::TextStyle st, float width) const {
         const gt3r::text::FontGlyph* space_glyph = st.font ? st.font->glyph(' ') : nullptr;
-        const int advance = space_glyph ? int(space_glyph->advance) : st.font ? int(st.font->size / 2) : 8;
-        const float space = float(advance) * st.scale_x;
-        // (A word's width is its pen's: width_of() gives a line's, half a space less.)
-        const float pen_extra = float(advance / 2) * st.scale_x;
-        const float limit = width - float(st.spacing.wide_advance) * st.scale_x;
+        const float space = float(space_glyph ? int(space_glyph->advance) : st.font ? int(st.font->size / 2) : 8) * st.scale_x;
+        st.one_line = true, st.last_by_width = true, st.justify_width = 0; // (a word's width is its pen's)
         std::string out, line;
         float cur = 0;
-        auto flush = [&] { out += line, line.clear(), cur = 0; };
-        size_t at = 0;
-        while (at <= s.size()) {
+        auto flush = [&](const char* end) { out += line, out += end, line.clear(), cur = 0; };
+        for (size_t at = 0; at < s.size();) {
+            at = std::min(s.find_first_not_of(' ', at), s.size());
             const size_t end = std::min(s.find_first_of(" \n", at), s.size());
-            const std::string word = s.substr(at, end - at);
-            const float x = word.empty() ? 0.0f : width_of(word, st) + pen_extra;
-            if (!line.empty() && cur + x >= limit) flush(), out += '\v';
-            line = line.empty() ? word : line + " " + word;
-            cur += x + space;
-            if (end < s.size() && s[end] == '\n') flush(), out += '\n';
+            std::string word = s.substr(at, end - at);
+            float w = word.empty() ? 0.0f : width_of(word, st);
+            while (!line.empty() && cur + w >= width) {
+                size_t hyphen = std::string::npos;
+                if (w > 0 && word.size() < 64) {
+                    const int letters = int((width - cur) / (w / float(word.size())));
+                    for (int k = 0; k < letters && size_t(k) + 1 < word.size(); ++k)
+                        if (word[size_t(k)] == '-') hyphen = size_t(k);
+                }
+                if (hyphen == std::string::npos) {
+                    flush("\v");
+                    break;
+                }
+                line += " " + word.substr(0, hyphen + 1), flush("\x0e");
+                word.erase(0, hyphen + 1), w = width_of(word, st);
+            }
+            if (!word.empty()) line = line.empty() ? word : line + " " + word;
+            cur += w + space;
+            if (end < s.size() && s[end] == '\n') flush("\n");
             at = end + 1;
         }
-        flush();
-        return out;
+        return out + line;
     }
 
     SDL_Texture* atlas_of(const gt3r::text::LatinFont& font, gt3r::text::FontVariant variant) {
         SDL_Texture*& atlas = atlases_[{&font, int(variant)}];
         if (!atlas) {
-            const gt3r::Tex1::Image& img = font.atlas[size_t(variant)];
+            const gt3r::Tex1::Image& img = menu::shown_atlas(font, int(variant));
             if (!img.width || !img.height) return nullptr;
             atlas = SDL_CreateTexture(r_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img.width), int(img.height));
             if (!atlas) return nullptr;
             SDL_UpdateTexture(atlas, nullptr, img.rgba.data(), int(img.width * 4));
+            shape::mark(atlas, img);
             SDL_SetTextureBlendMode(atlas, SDL_BLENDMODE_BLEND);
             SDL_SetTextureScaleMode(atlas, SDL_SCALEMODE_LINEAR);
         }
@@ -688,7 +816,9 @@ private:
 
     // An input's caret (0x2A8170): 4 wide and as high as a line where the next letter goes, in half the text's color, while the face
     // has the focus state, 15 pictures of 30 (0x2A8480).
-    void caret(const Widget& w, const std::string& s, float x, float y, float line, menu::TextStyle st, const Rgba& color, float opacity) {
+    // `anchor`, `widen`: the line's widening about where it is aligned (a font drawn narrow for a 16:9 TV: picture_shape.h).
+    void caret(const Widget& w, const std::string& s, float x, float y, float line, menu::TextStyle st, const Rgba& color, float opacity,
+               float anchor, float widen) {
         if (menu_frame % 30 >= 15) return;
         const size_t after = size_t(std::max(w.number("input_after"), 0.0f));
         size_t cut = s.size();
@@ -697,7 +827,7 @@ private:
         st.align = gt3r::text::HAlign::Left, st.valign = gt3r::text::VAlign::Top;
         const menu::TextLayout next = menu::layout_menu_text(s.substr(0, cut) + "M", st, 0, 0), alone = menu::layout_menu_text("M", st, 0, 0);
         const float pen = next.glyphs.empty() || alone.glyphs.empty() ? 0.0f : next.glyphs.back().x - alone.glyphs[0].x;
-        fill({x + pen, y, 4, line}, {Rgba{color.r, color.g, color.b, u8(color.a / 2)}}, opacity, false);
+        fill({anchor + (x + pen - anchor) * widen, y, 4, line}, {Rgba{color.r, color.g, color.b, u8(color.a / 2)}}, opacity, false);
     }
 
     // `id`: the live face (a tool tip's motion is kept by it).
@@ -721,7 +851,8 @@ private:
         gt3r::text::FontVariant variant = gt3r::text::FontVariant::Plain;
         menu::TextStyle st = style_of(w, &variant);
         if (!st.font) return;
-        st.one_line = w.type == "TextFace" && w.number("multiline") == 0;
+        // (A text face's or tool tip's line ends do nothing without `multiline`, 0x490760: the cars' descriptions run on one line.)
+        st.one_line = (w.type == "TextFace" || w.type == "ToolTipFace") && w.number("multiline") == 0;
         // adjustScale(): drawn narrower when it would pass the face's width; abbreviate(): cut
         // there and ended in dots.
         if (at.w > 0) {
@@ -733,10 +864,7 @@ private:
                 const float height = menu::layout_menu_text(s, plain, 0, 0).height;
                 if ((adjust & 1) && width > at.w) st.scale_x *= at.w / width;
                 if ((adjust & 2) && height > at.h && at.h > 0) st.scale_y *= at.h / height;
-            } else if (width > at.w && w.number("abbreviate") != 0 && s.find('\n') == std::string::npos) {
-                while (s.size() > 1 && width_of(s + "...", st) > at.w) s.pop_back();
-                s += "...";
-            }
+            } else if (w.number("abbreviate") != 0 && s.find('\n') == std::string::npos) s = abbreviated(std::move(s), st, at.w);
         }
         if ((w.number("multiline") != 0 || w.type == "TextBoxFace") && w.number("packing") == 0 && at.w > 0) s = wrapped(s, st, at.w, w);
         // Where in its rectangle: 0..8, rows from the top, columns from the left; the middle (4)
@@ -748,7 +876,9 @@ private:
         const bool spread = w.number("equalized") != 0 && at.w > 0 && word_wrapper();
         const bool unaligned = w.type == "TextFace" && w.has("aligned") && w.number("aligned") == 0;
         const int align = spread || unaligned ? 0 : w.has("align") ? int(w.number("align")) : 4;
-        const int col = align % 3, row = align / 3;
+        // (An input's letters start at the left whatever `align` says, 0x411028; its row is kept.)
+        const bool input = w.type == "InputTextFace";
+        const int col = input ? 0 : align % 3, row = align / 3;
         st.align = col == 0 ? gt3r::text::HAlign::Left : col == 1 ? gt3r::text::HAlign::Center : gt3r::text::HAlign::Right;
         st.valign = row == 0 ? gt3r::text::VAlign::Top : row == 1 ? gt3r::text::VAlign::Middle : gt3r::text::VAlign::Bottom;
         float x = col == 0 ? at.x : col == 1 ? at.x + at.w / 2 : at.x + at.w;
@@ -766,7 +896,7 @@ private:
                 tip.scroll.start(tw, at.w, at.h);
                 tip.stepped = menu_frame;
             }
-            for (int n = 0; tip.stepped < menu_frame && n < 600; ++n, ++tip.stepped) tip.scroll.step();
+            for (int n = 0; tip.stepped < menu_frame && n < 600; ++n, ++tip.stepped) tip.scroll.step(tip_hold);
             tip.stepped = menu_frame;
             tip.seen = menu_frame;
             x = at.x + tip.scroll.x(), y = at.y + tip.scroll.y();
@@ -775,16 +905,25 @@ private:
         const Rgba base = w.color("text_color").value_or(Rgba{212, 212, 212, 255}); // the text style's default
         st.color = {base.r, base.g, base.b, base.a};
         if (spread) st.justify_width = at.w;
+        // An input's line longer than the face runs on to the left, with 16 kept for the caret after it.
+        if (input && at.w > 0)
+            if (const float over = width_of(s, st) + 16 - at.w; over > 0) x -= over, tip_clip = menu::cut(clip, bounds(at));
         const menu::TextLayout lay = menu::layout_menu_text(s, st, x, y);
 
-        // A pass of the glyphs; `shadow`: all in one colour, offset.
+        // A pass of the glyphs; `shadow`: all in one colour, offset. A font drawn narrow for a 16:9 TV widens the line about where
+        // its alignment holds it (picture_shape.h).
         auto pass = [&](const Rgba* shadow, float dx, float dy) {
+            const shape::Anchor anchor(to_screen(x + dx, y + dy).x);
             for (const menu::PlacedGlyph& g : lay.glyphs) {
                 if (!g.sw || !g.sh) continue;
                 SDL_Texture* atlas = nullptr;
                 SDL_FRect src{float(g.sx), float(g.sy), float(g.sw), float(g.sh)};
-                if (g.font) atlas = atlas_of(*g.font, g.font == st.font ? variant : gt3r::text::FontVariant::Plain);
-                else if (st.kanji) {
+                if (g.font) {
+                    const gt3r::text::FontVariant v = g.font == st.font ? variant : gt3r::text::FontVariant::Plain;
+                    atlas = atlas_of(*g.font, v);
+                    const auto k = menu::atlas_scale(*g.font, int(v));
+                    src = {src.x * k[0], src.y * k[1], src.w * k[0], src.h * k[1]};
+                } else if (st.kanji) {
                     // A double-byte cell: the face's pair of palettes, the font's variant of it.
                     const size_t face_index = size_t(st.kanji - kanji_->faces.data());
                     atlas = kanji_cell(*st.kanji, face_index * 2 + size_t(variant), g.code, src);
@@ -795,7 +934,7 @@ private:
                 SDL_SetTextureAlphaMod(atlas, u8(std::clamp(c.a * opacity, 0.0f, 255.0f)));
                 if (m_.identity()) {
                     const SDL_FRect dst = to_screen({g.x + dx, g.y + dy, g.w, g.h});
-                    SDL_RenderTexture(r_, atlas, &src, &dst);
+                    shape::render_texture(r_, atlas, &src, &dst);
                     continue;
                 }
                 float aw = 1, ah = 1;
@@ -815,18 +954,23 @@ private:
             pass(&sc, shadow, shadow);
         }
         pass(nullptr, 0, 0);
-        if (typing) caret(w, empty ? std::string() : s, lay.x, lay.y, lay.height, st, base, opacity);
+        if (typing) {
+            SDL_Texture* atlas = st.font ? atlas_of(*st.font, variant) : nullptr;
+            caret(w, empty ? std::string() : s, lay.x, lay.y, lay.height, st, base, opacity, x, atlas ? shape::factor(atlas, 0) : 1.0f);
+        }
         if (tip_clip) set_clip(clip);
     }
 
     // A face is drawn in its parent's state, any other widget in its own (0x231508), shown by its condition (0x265DC8).
-    void widget(const LiveWidget& live, const Rect& parent, float opacity, const Rect& clip, int parent_state) {
+    void widget(const LiveWidget& live, const Rect& parent, float opacity, const Rect& clip, int parent_state, bool on_plate = false) {
         const Widget& w = live.data;
         const int state = menu::drawn_state(live, parent_state) | forced_;
-        if (w.has("visible") && w.number("visible") == 0) return;
+        // (The present page hides its car face while its roulette runs in the face's place.)
+        if (w.has("visible") && w.number("visible") == 0 && !(w.type == "CarFace" && menu::prize_roulette_of(live))) return;
         if (!menu::state_shows(state, int(w.number("visible_condition")), int(w.number("visible_compare")))) return;
         Rect at = parent;
         if (const std::optional<Rect> g = w.rect("geometry")) at = {parent.x + g->x, parent.y + g->y, g->w, g->h};
+        const Rect base_at = at;
         opacity *= std::clamp(w.number("opacity", 1), 0.0f, 1.0f);
         if (opacity <= 0) return;
         // A widget made larger (a move actor's, a list's chosen row) grows about its middle.
@@ -892,10 +1036,10 @@ private:
                 fill({640, at.y, beside, at.h}, black, face, false);
                 set_clip(clip);
             }
-            image(w.text("image_path"), at, colors, face, add, has_uv ? uv : nullptr, w.number("from_disk") != 0, chunk);
+            image(w.text("image_path"), at, colors, face, add, has_uv ? uv : nullptr, w.number("from_disk") != 0, chunk, base_at.w, !on_plate);
         }
         else if (t == "FrameImageFace") frame(w, at, colors, face, add);
-        else if (t == "ToolTipFace" && w.number("detached") == 0 && w.text("value").empty() && w.text("text").empty() && !w.has("key")) {
+        else if (t == "ToolTipFace" && w.number("detached") == 0 && w.number("told") == 0 && w.text("value").empty() && w.text("text").empty() && w.text("key").empty()) {
             // An attached tip: the focused widget's own tool tip (0x235CF8 on focus entry: the root's focus
             // +0xC8, its `tooltip` flag +0x98 bit 25 and `tooltip_key` +0x8C; no parent's), none without.
             Widget tip = w;
@@ -908,9 +1052,13 @@ private:
             };
             LiveWidget* page = const_cast<LiveWidget&>(live).page();
             std::shared_ptr<LiveWidget> focus = page ? page->focus.lock() : nullptr;
-            if (const LiveWidget* f = focus.get(); f && f->data.number("tooltip") != 0 && !f->data.text("tooltip_key").empty()) {
-                put("key", f->data.text("tooltip_key"));
-                if (LiveWidget* fp = const_cast<LiveWidget*>(f)->page()) put("key_page", fp->name);
+            if (LiveWidget* f = focus.get(); f && f->data.number("tooltip") != 0) {
+                // Added wheel makers supply the name directly, without a translation key on the disc.
+                if (f->data.has("tooltip_text")) put("text", f->data.text("tooltip_text"));
+                else if (!f->data.text("tooltip_key").empty()) {
+                    put("key", f->data.text("tooltip_key"));
+                    if (LiveWidget* fp = f->page()) put("key_page", fp->name);
+                }
             }
             text(tip, at, face, clip, &live);
         } else if (t == "TextFace" || t == "InputTextFace" || t == "InputNumberFace" || t == "ToolTipFace" || t == "TextBoxFace")
@@ -937,12 +1085,23 @@ private:
             set_clip(inner);
         }
         const bool open_menu = t == "OptionMenu" && w.number("is_popuped") != 0;
+        // A texture pack's plate (a picture that fills its box, not drawn wider): the pictures over it are drawn to match it, the
+        // A-spec and B-spec over an event ticket's. Not the whole page's background.
+        std::optional<Rect> plate;
         for (const auto& c : live.children) {
             if (open_menu && c->name == "popup") {
                 over_.push_back({c.get(), at, opacity, state, m_});
                 continue;
             }
-            widget(*c, at, opacity, inner, state);
+            bool over = false;
+            if (shape::g_widen && c->data.type == "ImageFace") {
+                Rect r = at;
+                if (const std::optional<Rect> g = c->data.rect("geometry")) r = {at.x + g->x, at.y + g->y, g->w, g->h};
+                over = plate && r.x >= plate->x - 1 && r.y >= plate->y - 1 && r.x + r.w <= plate->x + plate->w + 1 && r.y + r.h <= plate->y + plate->h + 1;
+                if (const std::string path = c->data.text("image_path"); !path.empty() && c->data.number("from_disk") == 0 && r.w < 640)
+                    if (const menu::PicturePlace* place = project_->place(project_->image(page_, path)); place && !place->narrow) plate = r;
+            }
+            widget(*c, at, opacity, inner, state, over);
         }
         if (clips) set_clip(clip);
     }
@@ -963,8 +1122,15 @@ private:
         u64 stepped = 0, seen = 0;
     };
     std::map<const void*, Tip> tips_; // by the live tool tip face
+    struct Measured {
+        std::string key; // what the size was measured from
+        float w = 0, h = 0;
+        u64 seen = 0;
+    };
+    std::unordered_map<const LiveWidget*, Measured> measured_; // by the live text face
     menu::Project* project_ = nullptr;
     SDL_Renderer* r_;
+    KanjiCells kanji_cells_; // the double-byte fonts' cells
     std::vector<gt3r::text::FontFile> files_;
     std::map<std::string, const gt3r::text::LatinFont*> fonts_;
     std::map<std::string, menu::FontSpacing> spacing_;
@@ -977,15 +1143,11 @@ private:
     std::map<std::pair<const gt3r::text::LatinFont*, int>, SDL_Texture*> atlases_;
     std::map<std::string, std::optional<menu::KanjiFont>> kanji_fonts_; // by language
     const menu::KanjiFont* kanji_ = nullptr;                           // the drawn project's
-    struct KanjiAtlas {
-        SDL_Texture* texture = nullptr;
-        std::map<std::pair<size_t, u32>, int> slots; // (palette, code point) to a cell's place
-    };
-    std::map<const menu::KanjiFace*, KanjiAtlas> kanji_atlases_;
     float ox_ = 0, oy_ = 0, scale_ = 1;
     Affine m_; // the transforms of the widgets being drawn
     gt3r::Vfs* vfs_ = nullptr;
     App* app_ = nullptr;
+    bool online_test_ = false; // the online public test: its frames (menu::pictured_frame_parts) and double-byte font
     std::map<std::string, std::unique_ptr<gt3r::Tex1::Image>> mod_pack_images_; // (pack_image: by page and path)
     struct Flash {
         bool tried = false, ok = false;
@@ -1001,6 +1163,7 @@ private:
     };
     std::map<const LiveWidget*, Clock> clocks_;
     std::map<std::string, std::unique_ptr<gt3r::Tex1::Image>> disk_images_;
+    std::unordered_map<const gt3r::Tex1::Image*, menu::PicturePlace> disk_places_; // of the texture packs' among them
     std::set<std::string> tried_;
     std::string page_;
 };

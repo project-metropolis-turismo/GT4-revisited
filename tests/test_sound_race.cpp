@@ -75,16 +75,23 @@ TEST(sound_race_playlist) {
     list.set_position(0);
     list.rows()[2].played = true;
     CHECK(list.next() == 5 && list.next() == 7);
+    // A round taken up at a place (the next race of a list of no saved game): the places before it played.
+    audio::RacePlaylist later = audio::RacePlaylist::in_order(8, {5, 2, 7});
+    later.resume(1);
+    CHECK(later.position() == 1 && later.next() == 2 && later.next() == 7 && later.next() == 5);
+    later.resume(5); // (a longer list's place)
+    CHECK(later.next() == 7);
     // Nothing enabled: nothing to play.
     audio::RacePlaylist empty(4);
+    empty.resume(3);
     CHECK(empty.next() == -1);
     // The program's random numbers: 2^31 is 0.5, 2^30 a quarter, and the state steps by 17 s + 17.
-    CHECK(audio::RacePlaylist::random_float(0x80000000u) == 0.5f && audio::RacePlaylist::random_float(0x40000000u) == 0.25f);
-    u32 state = 1;
-    const u32 r = audio::RacePlaylist::random_step(state);
-    CHECK(state == 34 && r == (34u ^ (34u << 16)));
+    CHECK(ProgramRandom::float_bits(0x80000000u) == 0x3F000000u && ProgramRandom::float_bits(0x40000000u) == 0x3E800000u);
+    ProgramRandom random{1};
+    const u32 r = random.step();
+    CHECK(random.s == 34 && r == (34u ^ (34u << 16)));
     for (int i = 0; i < 1000; ++i) {
-        const float f = audio::RacePlaylist::random_float(audio::RacePlaylist::random_step(state));
+        const float f = random.next01();
         CHECK(f >= 0.0f && f < 1.0f);
     }
     // Shuffled: each of the enabled rows has one place of 0..n-1, and the same seed the same order.
@@ -99,6 +106,18 @@ TEST(sound_race_playlist) {
     std::sort(places.begin(), places.end());
     CHECK((places == std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7}));
     CHECK(a.seed() == b.seed() && a.seed() != 0x1234);
+    // The online public test draws another order from the same seed, and still one place for each enabled row.
+    audio::RacePlaylist o = audio::RacePlaylist::in_order(20, {1, 3, 4, 8, 9, 10, 15, 19});
+    o.set_shuffle(true, 0x1234, true);
+    o.build();
+    bool same = true;
+    std::vector<int> theirs;
+    for (size_t i = 0; i < o.rows().size(); ++i) {
+        same = same && o.rows()[i].order == a.rows()[i].order;
+        if (o.rows()[i].enabled) theirs.push_back(o.rows()[i].order);
+    }
+    std::sort(theirs.begin(), theirs.end());
+    CHECK(!same && theirs == places && o.seed() != a.seed());
 }
 
 // The game record's options as the race takes them (the option page's names for the output).
@@ -111,6 +130,28 @@ TEST(sound_race_options_from_record) {
     CHECK(!r.effects_on && r.music == 64 && r.replay_effects == 100 && r.mode == audio::OutputMode::Surround);
     o["sound_type"] = std::string("MONOPHONIC");
     CHECK(audio::race_sound_options(o).mode == audio::OutputMode::Mono);
+}
+
+// The camera's velocity from its eyes a step apart (0x398D54): none for one standing beside the course, its own for one
+// that moves, and nothing at a cut, another view or another camera's place, where a step's distance would be heard as speed.
+TEST(sound_race_camera_velocity) {
+    audio::CameraVelocity v;
+    const audio::CameraVelocity::View chase{0, 1}, bumper{0, 2};
+    CHECK(!v.step({10, 2, 0}, chase));
+    std::optional<race::Vec3> u = v.step({10, 2, 0}, chase);
+    CHECK(u && u->x == 0 && u->y == 0 && u->z == 0);
+    u = v.step({10, 2, 0.5f}, chase); // 0.5 m in 1/60 s
+    CHECK(u && near(u->x, 0, 1e-4) && near(u->y, 0, 1e-4) && near(u->z, 30.0, 1e-3));
+    // The view changed while driving: the eye 5 m on, under the jump's limit.
+    CHECK(!v.step({10, 2, 5.5f}, bumper));
+    u = v.step({10, 2, 6.0f}, bumper);
+    CHECK(u && near(u->z, 30.0, 1e-3));
+    CHECK(!v.step({100, 5, 200}, bumper)); // a jump
+    CHECK(!v.step({100, 5, 200.25f}, bumper, true)); // a cut
+    u = v.step({100, 5, 200.5f}, bumper);
+    CHECK(u && near(u->z, 15.0, 1e-3));
+    v.reset();
+    CHECK(!v.step({100, 5, 200.5f}, bumper));
 }
 
 // The seam's contacts as the program records them (0x350328), and a landing.
@@ -300,6 +341,10 @@ TEST(sound_race_tables_on_disc) {
         CHECK(near(t.mic(audio::OutputMode::Stereo, 1).slope, 0.1, 1e-6) && near(t.mic(audio::OutputMode::Surround, 2).slope, 0.16, 1e-6));
         CHECK(near(t.params.engine_level, 0.1, 1e-6) && near(t.params.exhaust_level, 0.1, 1e-6));
         CHECK(near(t.params.turbine_level, 0.2, 1e-6) && near(t.params.blowoff_scale, 2.5, 1e-6));
+        // The slipstream's share taken off the wind: all of it, the online public test's 0.8 (its wind group's eighth byte).
+        const bool online_test = sim::Program::load(*disc).release() == sim::Release::OnlineTest;
+        CHECK(near(t.params.wind_share, online_test ? 0.8 : 1.0, 1e-6));
+        CHECK(t.online_test == online_test);
     }
 }
 
@@ -894,6 +939,125 @@ TEST(sound_race_rolling_start_and_replay) {
     CHECK(near(sound.master() / race_level, 0.45, 0.01));
 }
 
+// A standing start's replay runs the start again (issue #393): the start's jingle as it begins, the count's beeps and the
+// start's sound, then the race's first piece from the step the run started, at the replay's level; the finish's jingle at the
+// player's finish.
+TEST(sound_race_standing_start_replay) {
+    Disc* disc = nullptr;
+    for (Disc* d : test::reference_discs())
+        if (d->info().game == Game::GT4 && d->volume().find("bgm/us/ads.inf")) disc = d;
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    gt3r::Vfs vfs(&disc->volume());
+    audio::OfflineSound s(false);
+    auto library = std::make_shared<audio::SoundLibrary>(vfs);
+    std::vector<std::pair<std::string, float>> played;
+    audio::StreamPlayer music;
+    music.play = [&](const std::string& path, bool, float level) { return played.emplace_back(path, level), true; };
+    audio::RaceSound sound(vfs, s.mixer(), s.driver(), library, audio::RaceSoundTables::from_core(disc->read_program()), music);
+    audio::RaceSoundOptions o;
+    o.music = 64, o.replay_music = 128;
+    sound.set_options(o);
+    const int racing = sound::stream_group("racing"), start = sound::stream_group(audio::race_start_group(audio::RaceMusic::Race));
+    const size_t pieces = library->streams().groups[size_t(racing)].size();
+    sound.set_playlist(std::make_shared<audio::RacePlaylist>(audio::RacePlaylist::in_order(pieces, {20, 16})));
+    const auto count = [&] {
+        for (int left = 240; left >= 0; --left) sound.update(std::span<const audio::CarSoundState>{}, audio::SoundListener{}, -1), sound.count(left);
+    };
+    sound.begin_run(audio::RaceMusic::Race, 2);
+    CHECK(played.size() == 1 && played[0].first == library->stream_file(start, 0));
+    count();
+    CHECK(sound.report().beeps == 3 && sound.report().starts == 1);
+    CHECK(played.size() == 2 && played[1].first == library->stream_file(racing, 20));
+    played.clear();
+    sound.replay();
+    CHECK(played.size() == 1 && played[0].first == library->stream_file(start, 0));
+    count();
+    std::printf("  replay: %d beeps, %d starts, %zu pieces\n", sound.report().beeps, sound.report().starts, played.size());
+    CHECK(sound.report().beeps == 6 && sound.report().starts == 2 && played.size() == 1);
+    sound.update(std::span<const race::CarState>{}, audio::SoundListener{}, -1);
+    const float table = library->levels().level(int(audio::OutputMode::Stereo), sound::VolumeTable::Stream);
+    CHECK(played.size() == 2 && played[1].first == library->stream_file(racing, 20) && near(played[1].second, table, 1e-6));
+    // The player's finish in the replay: the finish's jingle again (RaceDisplay::vf36 posts it in a replay too).
+    sound.finish();
+    const int goal = sound::stream_group(audio::race_goal_group(audio::RaceMusic::Race));
+    CHECK(played.size() == 3 && played[2].first == library->stream_file(goal, 0) && near(played[2].second, table, 1e-6));
+}
+
+// A recorded race of the disc's run again as its replay (the Replay Theater's, issue #558): heard with the replay's options
+// (the race's music at 0 does not silence it), its first piece chosen at once for the caption, played at the start after
+// the jingle and the count.
+TEST(sound_race_recorded_race_as_replay) {
+    Disc* disc = nullptr;
+    for (Disc* d : test::reference_discs())
+        if (d->info().game == Game::GT4 && d->volume().find("bgm/us/ads.inf")) disc = d;
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    gt3r::Vfs vfs(&disc->volume());
+    audio::OfflineSound s(false);
+    auto library = std::make_shared<audio::SoundLibrary>(vfs);
+    std::vector<std::pair<std::string, float>> played;
+    audio::StreamPlayer music;
+    music.play = [&](const std::string& path, bool, float level) { return played.emplace_back(path, level), true; };
+    audio::RaceSound sound(vfs, s.mixer(), s.driver(), library, audio::RaceSoundTables::from_core(disc->read_program()), music);
+    audio::RaceSoundOptions o;
+    o.music = 0, o.replay_music = 128;
+    sound.set_options(o);
+    const int racing = sound::stream_group("racing"), start = sound::stream_group(audio::race_start_group(audio::RaceMusic::Race));
+    const size_t pieces = library->streams().groups[size_t(racing)].size();
+    sound.set_playlist(std::make_shared<audio::RacePlaylist>(audio::RacePlaylist::in_order(pieces, {20, 16})));
+    sound.begin_run(audio::RaceMusic::Race, 2, true);
+    CHECK(sound.first_song().piece == 20 && !sound.now_playing().valid());
+    CHECK(played.size() == 1 && played[0].first == library->stream_file(start, 0));
+    for (int left = 240; left >= 0; --left) sound.count(left);
+    const float table = library->levels().level(int(audio::OutputMode::Stereo), sound::VolumeTable::Stream);
+    CHECK(sound.report().beeps == 3 && played.size() == 2 && played[1].first == library->stream_file(racing, 20) && near(played[1].second, table, 1e-6));
+    CHECK(sound.now_playing().piece == 20);
+    // A rolling start's: the chosen piece at once.
+    played.clear();
+    sound.begin_run(audio::RaceMusic::Race, -1, true);
+    CHECK(played.size() == 1 && played[0].first == library->stream_file(racing, 16) && sound.first_song().piece == 16);
+}
+
+// License & coffee-break demonstrations run in mode 2 (replay): start/finish jingles follow replay_bgm (not race_bgm),
+// no racing music starts after the countdown, and finish() plays license_gold / coffee_goal.
+TEST(sound_race_license_demo_as_replay) {
+    Disc* disc = nullptr;
+    for (Disc* d : test::reference_discs())
+        if (d->info().game == Game::GT4 && d->volume().find("bgm/us/ads.inf")) disc = d;
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    gt3r::Vfs vfs(&disc->volume());
+    audio::OfflineSound s(false);
+    auto library = std::make_shared<audio::SoundLibrary>(vfs);
+    std::vector<std::pair<std::string, float>> played;
+    audio::StreamPlayer music;
+    music.play = [&](const std::string& path, bool, float level) { return played.emplace_back(path, level), true; };
+    audio::RaceSound sound(vfs, s.mixer(), s.driver(), library, audio::RaceSoundTables::from_core(disc->read_program()), music);
+    audio::RaceSoundOptions o;
+    o.music_on = false, o.music = 0;
+    o.replay_music_on = true, o.replay_music = 128;
+    o.effects_on = false, o.replay_effects_on = true;
+    sound.set_options(o);
+    const float table = library->levels().level(int(audio::OutputMode::Stereo), sound::VolumeTable::Stream);
+
+    // License test (8 s hold, start type 1): license_start -> 3 countdown beeps + no racing music -> license_gold on finish.
+    const int lic_start = sound::stream_group(audio::race_start_group(audio::RaceMusic::License));
+    const int lic_goal = sound::stream_group(audio::race_goal_group(audio::RaceMusic::License));
+    sound.begin_run(audio::RaceMusic::License, 1, true);
+    CHECK(played.size() == 1 && played[0].first == library->stream_file(lic_start, 0) && near(played[0].second, table, 1e-6));
+    for (int left = 240; left >= 0; --left) sound.count(left);
+    CHECK(sound.report().beeps == 3 && played.size() == 1 && !sound.now_playing().valid());
+    sound.finish();
+    CHECK(played.size() == 2 && played[1].first == library->stream_file(lic_goal, 0) && near(played[1].second, table, 1e-6));
+
+    // Coffee break: coffee_start -> coffee_goal on finish.
+    played.clear();
+    const int cof_start = sound::stream_group(audio::race_start_group(audio::RaceMusic::Coffee));
+    const int cof_goal = sound::stream_group(audio::race_goal_group(audio::RaceMusic::Coffee));
+    sound.begin_run(audio::RaceMusic::Coffee, 1, true);
+    CHECK(played.size() == 1 && played[0].first == library->stream_file(cof_start, 0));
+    sound.finish();
+    CHECK(played.size() == 2 && played[1].first == library->stream_file(cof_goal, 0));
+}
+
 // The afterfire by the program's rule: at the shift's end at full throttle, with the car's chance
 // (a certain one fires every time, none never), once per rise.
 TEST(sound_race_afterfire_rule) {
@@ -1133,4 +1297,39 @@ TEST(sound_race_music_by_kind) {
     CHECK(sound.master() > 0.3f);
     sound.count(180), sound.count(120), sound.count(60);
     CHECK(sound.report().beeps >= 3); // (a retry counts again)
+}
+
+TEST(sound_race_bspec_chime) {
+    audio::BspecOrderChime chime;
+    const std::vector<size_t> initial = {0, 1, 2, 3};
+    const std::vector<size_t> swapped = {1, 0, 2, 3};
+    const std::vector<size_t> swapped2 = {1, 2, 0, 3};
+    // First observation records the grid without chiming.
+    CHECK(!chime.step(initial, 0));
+    // Before 1,000 ms (0x3E8), an order change updates the stored order without chiming.
+    CHECK(!chime.step(swapped, 500));
+    // Staying in that order past 1,000 ms does not chime retroactively.
+    CHECK(!chime.step(swapped, 1200));
+    // A position change at or after 1,000 ms chimes once.
+    CHECK(chime.step(swapped2, 1250));
+    CHECK(!chime.step(swapped2, 1300));
+    // Resetting (leaving B-spec or restarting) suppresses a spurious chime on the next observation.
+    chime.reset();
+    CHECK(!chime.step(initial, 5000));
+    CHECK(chime.step(swapped, 5100));
+}
+
+TEST(sound_race_bspec_effects_on_disc) {
+    Disc* disc = nullptr;
+    for (Disc* d : test::reference_discs())
+        if (d->info().game == Game::GT4 && d->volume().find("sound/gt4count.ins")) disc = d;
+    if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
+    gt3r::Vfs vfs(&disc->volume());
+    for (const char* name : {"chime", "ok", "cursor", "disable"}) {
+        audio::OfflineSound s;
+        audio::MenuSound menu(vfs, s.driver());
+        CHECK(menu.play(name));
+        s.advance_seconds(0.5);
+        CHECK(audio::measure(s.pcm).peak > 500);
+    }
 }

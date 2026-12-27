@@ -5,34 +5,47 @@
 // pad, as GT3 Revisited's own screens do.
 
 #include "app/screen_touch_overlay.h"
+#include "app/shader_wait.h"
 #include "app/ui.h"
 #include "audio/audio_engine.h"
 #include "base/config.h"
-#include "gt4r/app/pipeline_warm.h"
+#include "gt4r/app/benchmark.h"
+#include "gt4r/app/performance_hint.h"
+#include "gt4r/app/touch_top.h"
 #include "gt4r/video/video_recorder.h"
 #include "gt4r/audio/app_sound.h"
 #include "gt4r/audio/your_music.h"
 #include "gt4r/disc/disc.h"
 #include "gt4r/formats/db/specdb.h"
+#include "gt4r/race/course_ahead.h"
+#include "gt4r/race/replay_effects.h"
 #include "gt4r/settings/run_mode.h"
 #include "gt4r/settings/video.h"
 #include "input/input_manager.h"
+#include "render/detail_budget.h"
+#include "render/device_test_run.h"
+#include "race/custom_cameras.h"
+#include "platform/file_window.h"
 #include "platform/display_insets.h"
+#include "platform/memory_usage.h"
 #include "platform/recent_discs.h"
+#include "platform/thermal.h"
 #include "render/dynamic_scale.h"
 #include "render/gamma_pass.h"
 #include "render/gpu_context.h"
+#include "render/race_timing.h"
+#include "render/thermal_governor.h"
 #include "scene/model.h"
+#include "vfs/pcsx2_relister.h"
 #include "vfs/vfs.h"
 
 #include <SDL3/SDL.h>
 
+#include <atomic>
 #include <functional>
-#include <map>
 #include <memory>
 #include <optional>
 #include <string>
-#include <variant>
 #include <vector>
 
 namespace gt4r {
@@ -54,16 +67,21 @@ public:
     virtual void update(App& app, double dt) = 0;
     virtual void render(App& app, Ui& ui) = 0;
     virtual void on_event(App&, const SDL_Event&) {} // pointer coordinates in UI units
+    virtual void cancel_contact() {} // an update notice interrupts a press or drag
+    // Desktop window close / SDL_EVENT_QUIT: best-effort quiet save hook before the app exits.
+    virtual void on_quit(App&) {}
     // The game's own pictures (its menus, its races): laid out over the picture of Settings > Display > Aspect ratio (Ui::width() is
-    // 640 at 16:9, 480 at 4:3, the window's shape with fill; 360 tall). The app's own pages keep 640 x 360.
+    // 640 at 16:9, 480 at 4:3, the window's shape with fill; 360 tall). Revisited pages use the window's full landscape width.
+    virtual bool landscape_ui() const { return false; } // Revisited pages with device-specific density
     virtual bool follows_aspect() const { return false; }
     // A race's or replay's picture now (the 3D view with the race display, no page of the menus over it): with fill it may be
     // narrower than 4:3, down to 1:1, the view keeping 4:3's width of the scene and the display's parts at the screen's corners.
     // Else the game's picture is never narrower than 4:3 (the menus' pages: bars above and below).
     virtual bool view_fills_narrow() const { return false; }
-    // A race's display under the menu layout's touch buttons (its pause, its replays): L1, SEL, START and R1 in one row at the top's
-    // middle, clear of the display's place and best lap at the corners (a place the player gave them in [touch] stays theirs).
-    virtual bool touch_top_row() const { return false; }
+    // Active driving or replay frames, excluding a paused or still picture.
+    virtual bool active_race() const { return false; }
+    // Position the menu pad's shoulder buttons, Select and Start around this screen's display.
+    virtual TouchTop touch_top(const gt3r::TouchControls&) const { return {}; }
     // Read from every controller and the keyboard, whatever player 1's are: pages that choose the controllers.
     virtual bool menu_input_any_device() const { return false; }
     // A file dropped on the window that this screen takes itself (it gets the event); else a .zip is a mod to install and
@@ -79,6 +97,15 @@ public:
     // The on-screen controls fade out 3 s after the last touch while this screen only shows something watched (a replay, a
     // demonstration); a touch then brings them back and presses nothing (TouchControls::set_fade).
     virtual bool touch_fades() const { return false; }
+    // The driving layout shows NOS, held the nitrous (input/player_controls.h kNitrousControl): while the player's own car,
+    // driven, has nitrous to fire.
+    virtual bool touch_nitrous() const { return false; }
+    // The driving layout's ghost and racing line buttons (the engine's, TouchControls::set_switches): while the run driven has a
+    // ghost, a driving line.
+    virtual gt3r::TouchSwitches touch_switches() const { return {}; }
+    // A finger that goes down at (x, y), UI units, on something of this screen's own drawn over the on-screen controls (the pit
+    // stop menu's items over the driving controls): this screen gets it, the controls do not.
+    virtual bool takes_touch(float /*x*/, float /*y*/) const { return false; }
     // Android's back button here: Start (a race the player drives pauses), else Triangle (back). Either is pressed for one frame
     // only, so what it closes does not see it held after (App::event).
     virtual bool back_is_start() const { return false; }
@@ -94,7 +121,7 @@ public:
     void shutdown();
 
     // Opens a disc image and makes it the current one; an error message for the player on
-    // failure (the open disc stays), empty on success.
+    // failure (the open disc stays), empty on success (every screen closed: the caller opens the next).
     std::string open_disc(const std::string& path);
     void show_open_dialog();
     // A disc to open on the next frame (the dialog's answer, a dropped file).
@@ -106,15 +133,54 @@ public:
 
     // The display's settings (settings/video.h), applied at once and kept in config.ini; the 3D renderer is taken at the start.
     const settings::Video& video() const { return video_; }
+    // Stretch images to 16:9 now: on, or automatic with an enabled mod's pictures squeezed for a 16:9 TV (settings::squeezed_for_16_9).
+    bool stretches_16_9() const {
+        return video_.stretch_16_9 == settings::Stretch::On || (video_.stretch_16_9 == settings::Stretch::Automatic && mods_squeezed_);
+    }
     void set_video(const settings::Video& v);
     bool renderer_needs_restart() const { return video_.gpu != video_started_; }
     bool fullscreen() const;
     double refresh_rate() const; // the display's, 0 when it is not known
+    // "Display: ..." in the log (the window, the display's rate and the [video] settings) when it differs from the last one written:
+    // at the start, after a setting changes and as a race starts (a window resized meanwhile).
+    void log_display();
+    // The device test (render/device_test.h; docs/ARCHITECTURE.md "Device test", app/device_test.cpp): Settings > Display's
+    // "Performance benchmark" starts a copy of the game that measures a section of a race and writes what each Automatic setting means on
+    // this device; a hand-set value always wins.
+    void start_device_test();
+    struct DeviceTestStatus {
+        bool running = false, done = false, failed = false, stopped = false;
+        std::string text; // what it chose (beside the row's value)
+    };
+    DeviceTestStatus device_test_status() const;
+    // The last result for this GPU (null: none), and the GPU it names ("Apple M1 Max"; the driver's word left out).
+    const gt3r::render::device_test::FileState* device_test_result() const;
+    std::string device_test_gpu() const;
+    // The result's settings the player chose by hand, which win over it: how many, and using the result's instead.
+    int device_test_hand_set() const;
+    void use_device_result();
+    // The test's value for a setting of [video] the player has not set (none: the setting's own Automatic).
+    std::optional<std::string> device_value(const std::string& key) const;
+    // What a setting's Automatic is on this device, chosen or not: the test's value, else `otherwise`.
+    std::string automatic_value(const std::string& key, const std::string& otherwise) const;
+    // The settings the test may choose, as the race and the GPU take them.
+    int msaa() const;
+    settings::CarDetail car_detail() const;
+    bool smaller_smoke() const;
+    // The replays' and races' optional passes as the config chooses them, with the test's Automatic lighting and ray tracing
+    // where the player set none (race/replay_effects.h).
+    race::ReplayEffectSettings effect_settings() const;
+    // The test's copy offers its ray tracing trial: the race's models keep their triangles to trace (set_ray_tracing).
+    bool device_test_ray_tracing() const { return device_testing() && device_test_rt_; }
+    // This run is the test's copy (--device-test <file>); its race tells it that it is under way, with what puts it back to its
+    // section's start, and each frame what it ran of it.
+    bool device_testing() const { return !device_test_file_.empty(); }
+    void device_test_ready(std::function<void()> rewind);
+    void device_test_race(const gt3r::render::device_test::RaceTime& t) { device_race_ = t; }
     // The scale dynamic resolution has settled on now, null while it is off.
     const gt3r::render::DynamicScale* dynamic_scale() const { return dynamic_on_ ? &dynamic_ : nullptr; }
-    // The menus' cars and prizes as the console draws them (640 x 448) while Settings says so: the fixed size of a 3D view over
-    // `dst` (UI units), 0 x 0 for the screen's own.
-    SDL_Point menu_model_size(const SDL_FRect& dst) const;
+    // Automatic car detail: how much the race view's picture may have.
+    gt3r::render::DetailBudget& detail_budget() { return detail_; }
 
     // The sound's settings ([audio]): the output device, the music's and the effects' level (on top of the game's own options), the
     // rear cue. Both levels start at 1: what plays is the game's options alone (a new game's 115 / 128, docs/formats/sound.md).
@@ -122,6 +188,8 @@ public:
         std::string device; // empty: the system's
         float music = 1.0f, effects = 1.0f;
         bool rear_cue = true;
+        int interpolation = 0;                       // gt3r::VoiceMixer::Interpolation: 0 the console's Gaussian, 1 cubic, 2 sinc
+        int voices = gt3r::VoiceMixer::kVoices; // sounds at once: 46 as on the console, up to kMaxVoices
     };
     const Sound& sound_settings() const { return sound_settings_; }
     void set_sound(const Sound& s);
@@ -144,14 +212,23 @@ public:
 
     // Where the saved games, the replays and the photos are: [saves] folder, by default the data folder; ends with a separator.
     std::string save_dir() const;
+    // Where the open disc's are: that folder, but for a disc whose games would stand in another's place (Gran Turismo 4 Spec II
+    // has the online public test's product code): a folder of its own in it.
+    std::string games_dir() const;
+    void show_disc_notice();
     bool save_dir_chosen() const;
     // Another folder (empty: the data folder again): what the new one does not have of the saves is copied there first. An error
     // for the player, empty when it is done.
     std::string set_save_dir(const std::string& path, bool* has_its_own = nullptr); // (the folder has games already: those are used)
+    // Whether the chosen folder is there and the game may use it (Android: a picked folder's access can be taken back, its
+    // provider gone); true for the data folder.
+    bool save_dir_reachable() const;
 
     // The mods folder read again; a mod switched on or off for this disc.
     void rescan_mods();
     void set_mod_enabled(const std::string& id, bool on);
+    // The active mods' shader passes to the 3D renderer (the engine's render/mod_shaders.h), after the mods change.
+    void apply_mod_shaders();
     // Counts those: the running menus add the mods' cars installed since they last looked (menu::refresh_mod_cars).
     u32 mods_generation() const { return mods_generation_; }
 
@@ -159,12 +236,14 @@ public:
     const std::vector<gt3r::PointerInput::Action>& pointer() const { return pointer_actions_; }
     bool mouse_at(float& x, float& y) const { return !cursor_hidden_ && pointer_.hover_pos(x, y); }
     SDL_Window* window() { return window_; }
+    double menu_dt() const { return menu_dt_; }
+    const Ui& ui() const { return *ui_; }
     bool touch_ui() const { return touch_ui_; } // phones and tablets: a touch screen, the on-screen controls
     // The on-screen controls' settings ([touch], input/touch_controls.h), applied at once and kept in config.ini.
-    const gt3r::TouchConfig& touch_config() { return touch_.controls().config(); }
+    gt3r::TouchConfig touch_config() const { return gt3r::TouchConfig::load(config_); }
     void set_touch_config(const gt3r::TouchConfig& c) {
-        touch_.controls().configure(c);
-        touch_.save(config_);
+        c.save(config_);
+        touch_.controls().configure(place_touch_top(c, touch_top_));
         save_config();
     }
     // The on-screen controls showing now (UI units of the game's picture, the bars beside it outside 0..width); none when hidden.
@@ -176,9 +255,18 @@ public:
     }
     // The page's "< Back" (page_header) as drawn this frame, UI units: a click or tap on it is Triangle on the next.
     void set_back_button(const gt3r::UiRect& r) { back_button_ = r; }
+    // Whether a point is on that "< Back" (the header's height, a little past its sides: a finger's reach).
+    bool on_back_button(float x, float y) const {
+        const gt3r::UiRect& b = back_button_;
+        if (ui_ && ui_->landscape()) return b.contains(x, y);
+        return b.w > 0 && x >= b.x - 4 && x < b.right() + 4 && y >= 0 && y < 22;
+    }
     // The on-screen controls' overlay: a screen's own button moved clear of them (clear_above) or drawn in the window's bars
     // beside the game area (draw_whole_window).
     const gt3r::TouchOverlay& touch_overlay() const { return touch_; }
+    // A picture over the 640 x 480 page, drawn after the screen and fading out over `seconds` from its first drawing (the loading
+    // page's capture leaving as the race's menus come in); the app owns it from here.
+    void fade_out_picture(SDL_Texture* picture, float seconds);
     // The on-screen song buttons (drive.music, shown from the layout editor): the direction pressed now and the one held (1 next,
     // -1 the song before, 0 none).
     std::pair<int, int> touch_song_buttons() {
@@ -187,8 +275,28 @@ public:
         const int held = c.action_held(gt3r::TouchAction::NextSong) ? 1 : c.action_held(gt3r::TouchAction::PreviousSong) ? -1 : 0;
         return {touch_ui_ ? pressed : 0, touch_ui_ ? held : 0};
     }
+    // The on-screen controls' CAM held this frame (input::take_touch_camera): the race's Change view.
+    bool touch_camera() const { return touch_camera_; }
+    // Their REAR held this frame (input::take_touch_look_back): the race's Look back.
+    bool touch_look_back() const { return touch_look_back_; }
+    // Where a finger on their open screen looks this frame (input::take_touch_look: x right, y ahead); nullopt: none looks.
+    const std::optional<std::array<float, 2>>& touch_look() const { return touch_look_; }
+    // An action of the on-screen controls held this frame (the ghost's, the racing line's: the race's kGhost, kBestLine).
+    bool touch_action(gt3r::TouchAction a) { return touch_ui_ && touch_.controls().action_held(a); }
+    // A control of the on-screen controls held this frame, by its key ("drive.pause"); none without them.
+    bool touch_held(std::string_view key) {
+        if (!touch_ui_) return false;
+        for (const gt3r::TouchControls::Widget& w : touch_.controls().widgets())
+            if (w.active && key == w.key) return true;
+        return false;
+    }
+    // The on-screen controls themselves (the free photo mode's Photo layout: its gestures, its camera menu's rows).
+    gt3r::TouchControls& touch_controls() { return touch_.controls(); }
     bool scripted() const { return scripted_; } // opens nothing on the screen, reads no real input (settings/run_mode.h)
     bool recording() const { return recorder_ != nullptr; } // --record: a video of the run (video/video_recorder.h)
+    // A replay's video export (screen_race.cpp): the frames as fast as they draw, without vsync or the frame limit, until
+    // it is set off again (the settings' put back).
+    void set_unpaced(bool on);
     const std::string& config_path() const { return config_path_; }
 
     void push(std::unique_ptr<Screen> s) { pending_.push_back(std::move(s)); }
@@ -200,28 +308,44 @@ public:
     void save_picture(std::string path) { pictures_.push_back(std::move(path)); }
     // The process's resident memory in MB (0 where it is not read).
     static double resident_mb();
+    void begin_race_load(const std::string& course) { memory_log_.entering(course); }
     void quit() { quit_ = true; }
     // The Discord status's text: the top screen's, else the first screen below that has one.
     bool screen_presence(net::PresenceText& t);
 
     Disc* disc() { return disc_.get(); }
     gt3r::Vfs* vfs() { return vfs_.get(); }
+    // The next race's course, read and built while the menus are up.
+    race::CourseAhead& course_ahead() { return course_ahead_; }
     // The open disc's car database, read on first use; null when the disc has none (Prologue's is
     // read in Gran Turismo 4's layout: formats/db/specdb_prologue.h).
     db::SpecDb* db();
     gt3r::InputManager& input() { return *input_; }
+    // A race calls this on each frame a player drives (not paused, not a replay): with mouse steering on (ours, the engine's
+    // [playerN] mouse_steering), the arrow stays in view and in the window (idle_cursor).
+    void note_driving() { driving_ = true; }
     gt3r::AudioEngine& audio() { return *audio_; }
     // The open disc's sound (the menus' effects and music, the bank library the cars' sounds
     // use), made on first use; null without a disc.
     audio::AppSound* sound();
     gt3r::IniDocument& config() { return config_; }
     void save_config();
+    // The GPU builds the optional lighting and spray passes' pipelines in the background when the config
+    // uses them (race/replay_effects.h), so a race does not wait for them: at startup and as a setting changes.
+    void prepare_rendering_passes();
     const MenuInput& menu() const { return menu_; }
+    MenuInput& menu() { return menu_; } // (a page that types text suppresses the keys typed)
     // The pad the menus read this frame, its sticks too.
     const gt3r::PadState& menu_pad() const { return menu_pad_; }
     SDL_Renderer* renderer() { return renderer_; }
     // The 3D device; null when the system has none (the 2D screens still work).
     gt3r::render::GpuContext* gpu() { return gpu_.get(); }
+    bool windowless() const { return run_.windowless; }
+    // The cars are built with their reflections per pixel (CarVisual::Options::frame_alpha): [video] car_reflection_method asks
+    // for it and the GPU context has a stencil (render/car_reflections.h). Taken as cars load, a race's and the menus'.
+    bool per_pixel_reflections() const {
+        return gpu_ && gt3r::render::per_pixel_reflections(video_.car_reflections, gt3r::platform::is_mobile(), gpu_->stencil());
+    }
 #if GT3R_XR
     // A VR headset's session (app_xr.cpp; null on a screen): the frames go into its canvas, the race may draw its eyes.
     gt3r::xr::Session* xr() { return xr_.get(); }
@@ -256,10 +380,28 @@ private:
     gt3r::PadState scripted_keys(); // this frame's --keys press, none when the script is done
     void write_stats(double frame_ms);
     // (app_settings.cpp)
-    void layout_ui(bool game, bool view = false);
+    void layout_ui(bool game, bool view = false, bool landscape = false);
     void load_settings();
     void apply_frame_limit();
+    // (app_thermal.cpp) The thermal governor ([video] thermal; the engine's render/thermal_governor.h), Android only: started
+    // again when the frame rate target or the setting changes; fed every frame; its step applied (the frame limit, the display mode).
+    void thermal_start();
+    void thermal_frame(double wall_ms, bool judged);
+    double thermal_apply(float hz); // request a refresh if needed and return SDL's limit for the current mode
+    // A finger going down (SDL's own event or the mouse it makes of it) that the top screen takes over the on-screen controls
+    // (Screen::takes_touch).
+    bool screen_takes_touch(const SDL_Event& local) const;
     void reset_dynamic_scale();
+    // (app/device_test.cpp)
+    bool device_test_args(const std::vector<std::string>& args);
+    void device_test_setup();
+    void device_test_scene(); // (the disc open)
+    void device_test_frame(double cpu_ms, double gpu_ms);
+    void device_test_scale(double frame_ms, double present_ms); // (the copy's dynamic resolution, in its final passes)
+    void poll_device_test();
+    void load_device_result();
+    void apply_device_result();
+    void apply_msaa(int samples);
     void apply_sound();
     void begin_gamma_frame();
     void draw_fps(bool own_page);
@@ -286,13 +428,34 @@ private:
 #endif
 
     settings::Video video_;
+    bool mods_squeezed_ = false; // (use_texture_packs)
+    gt3r::Pcsx2Relister pcsx2_relister_; // (registered PCSX2 packs listed again after a scan of the mods)
     settings::Gpu video_started_ = settings::Gpu::Automatic;
     Sound sound_settings_;
     settings::RunMode run_;
     bool scripted_ = false; // run_'s
-    double frame_limit_ = 0;
+    gt3r::render::FrameRates rates_;
+    gt3r::render::DrawClock draw_clock_;
+#if defined(SDL_PLATFORM_IOS)
+    gt3r::render::FrameDeadline display_link_;
+#endif
+    int unjudged_frames_ = 0; // frames after a video export the car detail and the dynamic resolution do not judge
+    bool unpaced_ = false; // set_unpaced
+    std::string display_logged_; // (log_display's last)
+    PerformanceHint performance_hint_;
     gt3r::render::DynamicScale dynamic_;
     bool dynamic_on_ = false;
+    gt3r::platform::ThermalMonitor thermal_monitor_;
+    gt3r::render::ThermalGovernor thermal_;
+    bool thermal_on_ = false;
+    bool race_logging_ = false;
+    gt3r::render::RaceDiagnostics race_diagnostics_;
+    float thermal_top_hz_ = 0;    // the player's preferred refresh, independent of thermal control
+    float thermal_hz_asked_ = -1; // the display mode last asked for (0: the system's choice)
+    void* thermal_surface_ = nullptr; // the window surface it was asked for on
+    std::atomic<bool> thermal_resumed_{false}; // reapply the preference on the game thread, even if the surface address was reused
+    double thermal_poll_s_ = 0, thermal_trace_s_ = 0;
+    gt3r::render::DetailBudget detail_;
     std::unique_ptr<gt3r::render::GammaPass> gamma_pass_;
     bool gamma_frame_ = false;
     int fps_frames_ = 0;
@@ -300,14 +463,17 @@ private:
     Uint64 fps_last_ = 0;
     Uint64 mouse_used_ns_ = 0;
     bool cursor_hidden_ = false, screenshot_wanted_ = false;
+    bool driving_ = false, mouse_grabbed_ = false; // note_driving's frame; the window holds the mouse (mouse steering)
     gt3r::PointerInput pointer_;
-    std::vector<gt3r::PointerInput::Action> pointer_actions_, scripted_pointer_;
+    std::vector<gt3r::PointerInput::Action> pointer_actions_;
     std::string dropped_mod_;
     // Phones and tablets (and GT4R_TOUCH=1 on a computer, for pictures): the on-screen controls, the display's cutout.
     bool touch_ui_ = false;
     gt3r::TouchOverlay touch_;
-    bool touch_top_row_ = false;
-    void place_touch_top(bool row); // the menu layout's top buttons at the sides (the game's menus) or in a row (races)
+    TouchTop touch_top_;
+    bool touch_camera_ = false; // (touch_camera)
+    bool touch_look_back_ = false; // (touch_look_back)
+    std::optional<std::array<float, 2>> touch_look_; // (touch_look)
     gt3r::UiRect back_button_{};          // the page's "< Back" as last drawn (set_back_button), empty when none
     std::optional<gt3r::platform::DisplayInsets> display_insets_;
     int insets_retry_ = 0;
@@ -316,12 +482,14 @@ private:
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr; // the 3D device's when there is one
     std::unique_ptr<gt3r::render::GpuContext> gpu_;
-    PipelineWarmer gt4_pipelines_; // GT4's pipelines the engine's warm-up leaves out (stopped before gpu_ goes)
     std::unique_ptr<Ui> ui_;
+    gt3r::MenuDevices menu_devices_;
+    double menu_dt_ = 0;
     std::unique_ptr<gt3r::InputManager> input_;
     std::unique_ptr<gt3r::AudioEngine> audio_;
     std::unique_ptr<Disc> disc_;
     std::unique_ptr<gt3r::Vfs> vfs_;
+    race::CourseAhead course_ahead_; // (reads vfs_, builds for gpu_: forgotten before either goes or changes)
     std::unique_ptr<db::SpecDb> db_;
     std::unique_ptr<audio::AppSound> sound_; // (after audio_ and vfs_: gone before them)
     audio::YourMusic music_;                 // (its measuring reads vfs_: stopped before a disc goes)
@@ -333,16 +501,26 @@ private:
     gt3r::IniDocument config_;
     std::string data_dir_, config_path_;
     MenuInput menu_;
+    gt3r::ShaderWait shader_wait_;         // holds the game as it opens until its 3D pipelines are built
+    void screen_event(const SDL_Event& e); // to the screen on top, or the page that holds it (UI units)
     std::vector<std::unique_ptr<Screen>> screens_, pending_;
+    SDL_Texture* parting_ = nullptr; // fade_out_picture's
+    float parting_seconds_ = 0, parting_left_ = 0;
+    Uint64 parting_ticks_ = 0;
+    void draw_parting();
     int pops_ = 0;
     bool quit_ = false;
     Uint64 last_ticks_ = 0;
+    gt3r::memory::Log memory_log_;
     static inline Uint64 frame_time_ns_ = 1; // (never 0, which the pages take as not read yet)
     int frame_ = 0;
 
     SDL_Mutex* dialog_mutex_ = nullptr;
     std::string dialog_result_;
     std::string last_error_;
+#if defined(SDL_PLATFORM_ANDROID)
+    gt3r::platform::AndroidDiscPicker disc_picker_;
+#endif
 
     std::string browse_;                // --browse: a file the browser opens at start
     std::string start_;                 // --screen cars | courses: the hub's item opened at start
@@ -358,6 +536,24 @@ private:
     std::string stats_path_;            // --stats: frame times and memory, a line a second
     double stats_ms_ = 0, stats_max_ = 0, stats_wait_ms_ = 0;
     double gpu_wait_ms_ = 0;            // a windowless run's last frame: the wait for what it drew
+    bool profile_report_on_exit_ = false; // GT4R_PROFILE=1: log the frame profiler's report on shutdown
+    std::unique_ptr<BenchmarkSession> benchmark_; // --benchmark: deterministic replay measurement
+    // The device test: the copy's result file and window size, its runner and the values it is trying (the copy); the
+    // game's copy launcher and the last result read.
+    std::string device_test_file_;
+    int device_test_w_ = 0, device_test_h_ = 0;
+    int device_test_x_ = 0, device_test_y_ = 0; // (the game's window's place, with device_test_at_)
+    bool device_test_at_ = false;
+    bool device_test_scene_given_ = false; // (GT4R_RACE set by the run)
+    std::unique_ptr<gt3r::render::device_test::Runner> device_runner_;
+    gt3r::render::device_test::Values device_trying_;
+    gt3r::render::device_test::RaceTime device_race_; // (this frame's steps of the race)
+    bool device_test_dynamic_ = false; // (the copy: dynamic resolution runs in the final passes)
+    bool device_test_rt_ = false; // (the copy: ray tracing is tried, the device running the passes)
+    Uint64 device_rt_seen_ = 0;   // (the copy: GpuContext::ray_traced_frames at the frame before)
+    gt3r::render::device_test::Launcher device_launcher_;
+    gt3r::render::device_test::FileState device_result_;
+    std::string device_text_; // the GPU and its driver, as the result names them
     int stats_frames_ = 0;
     Uint64 start_ticks_ = 0, end_ticks_ = 0; // the launch, the last frame's end
     std::vector<std::string> pictures_; // save_picture's, saved after this frame's drawing
@@ -366,15 +562,24 @@ private:
     int record_frames_ = 0;             // --record-frames <n>: the recording ends after n frames (0: when the run ends)
 };
 
-// The folder of the config file and mods: GT4R_DATA_DIR, else the program's folder when it has a portable.ini
-// (a macOS app's: the folder holding gt4r.app; its own resources' folder still counts), else the system's per-user
-// folder. Ends with a separator.
+// The folder of the config file and mods: GT4R_DATA_DIR, else RECOMPLAUNCHER_DATA (the folder a launcher keeps for the
+// game), else the program's folder when it has a portable.ini (a macOS app's: the folder holding gt4r.app; its own
+// resources' folder still counts), else the system's per-user folder. Ends with a separator.
 std::string user_data_dir();
 
+// True when a launcher that installs and updates the game started it (RECOMPLAUNCHER=1): the game then neither checks for
+// updates nor offers one.
+bool started_by_launcher();
+
 std::unique_ptr<Screen> make_setup_screen();
+// The game's own file browser (the engine's platform/file_window.h): a file to open, a folder, or a place to save a file.
+std::unique_ptr<Screen> make_file_browser_screen(gt3r::platform::FileWindowRequest request, gt3r::platform::FileWindowAnswer answer);
 std::unique_ptr<Screen> make_hub_screen(bool developer = false); // developer: its Developer tools
 // Quick race (screen_quick_race.cpp): any event of the game with any car, nothing saved. Throws FormatError without the disc's lists.
 std::unique_ptr<Screen> make_quick_race_screen(App& app);
+// The Event creator (screen_event_creator.cpp): the player's own Gran Turismo mode events. Throws FormatError without the
+// disc's database, and on Prologue.
+std::unique_ptr<Screen> make_event_creator_screen(App& app);
 // --sweep: the races of a list run one after another in this window, a picture of each
 // (screen_sweep.cpp).
 std::unique_ptr<Screen> make_sweep_screen(const std::string& list, const std::string& out);
@@ -385,9 +590,9 @@ class GameOptions;
 enum class ControlsSection { Top, Wheel, Rumble, Steering };
 std::unique_ptr<Screen> make_controls_screen(App& app, int player = 0, bool to_game = false, ControlsSection section = ControlsSection::Top,
                                              std::shared_ptr<GameOptions> options = nullptr);
-// The app's settings (screen_settings.cpp), from a page on (0 Display, 1 Audio, 2 Controls, 3 Views & replays, 4 Disc & saves,
-// 5 Mods: kModsPage).
-constexpr int kDiscPage = 4, kModsPage = 5;
+// The app's settings (screen_settings.cpp), from a page on (0 Display: kDisplayPage, 1 Audio, 2 Controls, 3 Views & replays,
+// 4 Disc & saves, 5 Mods: kModsPage).
+constexpr int kDisplayPage = 0, kDiscPage = 4, kModsPage = 5;
 std::unique_ptr<Screen> make_settings_screen(App& app, int page = 0, const std::string& install = {});
 // Settings > Controls > Touch screen > Layout: the on-screen controls placed, sized and hidden (screen_touch_editor.cpp).
 std::unique_ptr<Screen> make_touch_editor_screen();
@@ -395,28 +600,37 @@ std::unique_ptr<Screen> make_touch_editor_screen();
 std::unique_ptr<Screen> make_save_editor(App& app, const std::string& card = "");
 std::unique_ptr<Screen> make_database_screen(App& app); // the Car database (screen_database.cpp)
 std::unique_ptr<Screen> make_browser_screen(const std::string& open_path = "");
+// Developer tools' Car wheel texture choice: the cars whose showroom wheels keep their own texture in races.
+std::unique_ptr<Screen> make_wheel_choice_screen();
 // The menu projects' pages drawn from the disc's layouts (still pictures).
 std::unique_ptr<Screen> make_menu_viewer(App& app);
 // The game itself: the menus running from power on, over the whole window, as a player sees
 // them (screen_menu_viewer.cpp). On the title, Select or the GT4R menu button beside it leaves it.
 // (`new_card`: a new game, to be made in this folder: save/save_library.h.)
 std::unique_ptr<Screen> make_game_screen(App& app, const std::string& new_card = {});
-// The game's menus opened at Arcade's Multi-LAN Race (the home screen's Online battle): the connection's page first; back from it,
-// or the lobby left, the home screen again.
+// The game's menus opened at Arcade's Multi-LAN Race (the home screen's Online battle): the online lobby first; back from it,
+// the home screen again.
 std::unique_ptr<Screen> make_online_game_screen(App& app);
 // A list of models and a 3D view of the selected one; `load` builds the model of an item.
 using ModelLoader = std::function<gt3r::scene::Model(App& app, size_t index)>;
-std::unique_ptr<Screen> make_model_viewer(std::string title, std::vector<std::string> items, ModelLoader load);
+std::unique_ptr<Screen> make_model_viewer(std::string title, std::vector<std::string> items, ModelLoader load, int initial = 0);
 // Drive: a car on a course (screen_race.cpp). Throws FormatError when the disc's lists are not read.
 std::unique_ptr<Screen> make_race_screen(App& app);
+namespace audio {
+class RacePlaylist;
+}
 // The same for a race already chosen (the menus' request): no lists, and leaving it returns to
 // the screen below.
 namespace menu {
 class Runtime;
+struct GameState;
 struct RaceRequest;
 }
 namespace net {
 struct OnlineRace;
+}
+namespace race::suspend {
+struct Checkpoint;
 }
 
 struct RaceStart {
@@ -432,14 +646,29 @@ struct RaceStart {
     // The title's time-out plays it (a demonstration's recorded race, sequence "replay"): any button ends it and the time-out
     // (the menus' menu_result "terminate", menu::autodemo_step).
     bool attract = false;
-    // An online race the lobby loaded (net/online_race.h): its cars, rules and places in place of the fields above, and the
-    // game's options (menu::GameState::options; empty: a new game's).
+    // An online race the lobby loaded (net/online_race.h): its cars, rules and places in place of the fields above.
     std::shared_ptr<const net::OnlineRace> online;
-    std::map<std::string, std::variant<s32, float, std::string>> options;
+    // The race copies this player's options and Spec II switches at launch. A scripted lobby has no game.
+    const menu::GameState* online_game = nullptr;
+    // The races' music of a race without `menus` (an online race: the game's play list, which the lobby takes back after it);
+    // null: a new game's, from where the last race left it.
+    std::shared_ptr<audio::RacePlaylist> playlist;
     // Each entry's start place (0 the front) by the entry's number, 0 the player's (Quick race's custom race); empty: the race's own.
     std::vector<int> grid_slots;
+    // Launched from Quick race: nothing goes into the saved game (GLCH.is_quick_race = 1, never career_linked).
+    bool quick_race = false;
 };
 std::unique_ptr<Screen> make_race_screen(App& app, const RaceStart& start);
+// Deterministic replay benchmark (--benchmark): plays a host GT4RRPL2 replay forward with locked input.
+std::unique_ptr<Screen> make_benchmark_race_screen(App& app, BenchmarkSession* benchmark);
+// Replacement-shell resume: builds a fresh RaceScreen from a parsed GT4SUSP1 checkpoint, installs state paused at
+// tick T, verifies the snapshot hash, and leaves the normal launch/result pipeline intact.
+std::unique_ptr<Screen> make_suspended_race_screen(App& app, race::suspend::Checkpoint&& cp, menu::Runtime* menus = nullptr,
+                                                   std::unique_ptr<menu::Runtime> owned_menus = nullptr);
+// Settings -> Cameras: the camera editor (engine app/camera_editor.h) over a moment of a race on the course and with the car of
+// the player's last race, through `camera` ([custom_camera<n>]): Save writes it to config.ini (its id's replaced, or added last
+// when `is_new`); either way the screen closes.
+std::unique_ptr<Screen> make_camera_editor_screen(App& app, gt3r::race::CustomCamera camera, bool is_new);
 // The photo shoot the menus ask for (the sequence "photo_shoot"): the location and the car of the running menus' request; it runs the
 // project photo_shoot on them and leaves them where that project ends (screen_photo.cpp).
 std::unique_ptr<Screen> make_photo_screen(App& app, menu::Runtime& menus, const menu::RaceRequest& request);

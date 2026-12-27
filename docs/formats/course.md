@@ -1,8 +1,8 @@
 # Courses
 
-Code: `src/gt4r/formats/course/` (the file and the road), `src/gt4r/race/course_scene.*` (the
-course as the race view draws it), `gt4tool race <disc> sections | models <course> [slot]`. `crs/<name>` (packed, 4-12 MB) is one course layout; the US
-disc has 110, with a `crs/<name>.ad` file each for the computer drivers (below) and the license tests'
+Code: `src/gt4r/formats/course/` (the file, the road and the file as a .glb), `src/gt4r/race/course_scene.*` (the
+course as the race view draws it), `gt4tool race <disc> sections | models <course> [slot]`, `gt4tool course-glb`, `gt4tool course-recipe`. `crs/<name>` (packed, 4-12 MB) is one course layout; the US
+disc has 110 (Spec II's 111: its own `tt_valencia`, [spec_ii.md](spec_ii.md)), with a `crs/<name>.ad` file each for the computer drivers (below) and the license tests'
 driving-line models in `crs/bestline/`.
 All 1,145 model sets of the 238 files under `crs/` decode.
 
@@ -25,7 +25,7 @@ Gran Turismo 3's table of section offsets
 | 21 / 22 | `MDLS` | Sky dome / distant backdrop |
 | 23 / 24 | `MDLS` | The reflection picture's sky / the mirror's sky |
 | 26 | `Tex1` | Tire smoke and dust: one 128x64 T8 picture (0x2480 bytes on every course) |
-| 27 | `MDLS` | The driving line of the license tests (9 courses) |
+| 27 | `MDLS` | A driving line, not drawn (9 courses): Prologue's lessons draw theirs from it ([prologue.md](prologue.md)), Gran Turismo 4's tests have `crs/bestline/` |
 | 29 | `GTFX` | Lamp glows |
 | 30 | `BLBd` | Billboards |
 | 32 | `Env0` | Environment: far clip, fog, lights, sun |
@@ -51,6 +51,234 @@ effect pictures and meshes from slots 37-40; it never opens `race/flare.bin`, `g
 `particle.img` or `reflection.img`.
 
 `Vls0`, `CRSS`, `GTFX` and `BLBd` read with the shared engine's parsers as they are.
+
+## The course as a .glb
+
+Code: `course_glb.*`, `gt4tool course-glb <disc> <course> <out.glb> [nomodels] [notextures]` and
+`gt4tool course-import <course.glb> <out>`. A course file goes into one .glb and comes back from it byte for byte
+(test `disc_course_glb_round_trip`: every course of the US, Japanese and Prologue discs):
+
+- **The sections** as they are, in the extras of the root node "course data" (the shared engine's carried data,
+  [engine/gt3r/docs/formats/gltf.md](../../engine/gt3r/docs/formats/gltf.md)): "table", the bytes before the first
+  section (the 64 offsets, or a Prologue course's 48), then "slot <n>" for each section in the order the file holds
+  them. Each section carries the padding behind it, so the import writes them one after the other behind a new
+  table (the slots are not always in the file's order).
+- **The model sets as layers to look at** (not with `nomodels`): "scenery" (slot 1), "scenery2" (5), "after_cars" (17),
+  "course_line" (27), "backdrop" (22), "sky" (21), "sky_object" (23), "sky_low" (24), "road_reflection" (9),
+  "road_reflection_mask" (13), "road_reflection_sky" (50), every level of detail and every pass. Each layer's root
+  carries the mark `"native": {"mdls": "slot <n>"}` in its extras "gt3r": the import takes such a layer's model set from
+  its section, so edits to it are not read back. A Prologue course's `GTM1` scenery has no layer.
+- **A scenery of one's own**: a layer "scenery" without that mark (a model made in a 3D program) becomes the scenery
+  (slot 1), below.
+- **Through Blender**: opened in Blender and exported with the settings the shared engine lists
+  ([engine/gt3r/docs/formats/gltf.md](../../engine/gt3r/docs/formats/gltf.md) "Through Blender": glTF Binary, Include >
+  Custom Properties, Data > Mesh > Attributes, Use Vertex Color: Active, Data > Mesh > Loose Edges), an untouched course
+  comes back byte for byte (`engine/gt3r/tools/blender_course_round_trip.py`; checked on Tsukuba, Autumn Ring, Grand
+  Canyon and Yosemite (dirt): with the road retyped, raised 1 m or a start place moved, only the road section changes,
+  the drivers' file staying the disc's). Every custom property the export writes is one Blender keeps (`glb_extras_problems`,
+  checked on every course in `disc_course_glb_round_trip`), and a file whose "gt3r" Blender wrote back as text is
+  refused, naming the object. A layout layer with none of its lines (exported without Loose Edges) is refused when the
+  course has some; deleting some of them is an edit.
+- **The road** as the layer "road", in the shared engine's form (gltf.md "Road"): the RNW4 section's triangles (on
+  Prologue's courses, the `GTRW` road of slot 28), all in the mesh "segment 0", a flat unlit material per
+  (material, flags) pair named "surface <material>[ <flag>...]": the material "tarmac" for 0 and its number for the
+  others, the flags "pit" (bit 0), "wet" (bit 1), "leaves" (bit 5) and "0x4", "0x8", "0x10", "0x40", "0x80" for the
+  rest ("surface tarmac", "surface 2 pit", "surface 1 wet 0x10"); the extras "gt3r" `{"surface": {"material",
+  "flags"}}` hold the numbers. Each vertex has `_GT3R_VERTEX`, its index in the road, and `_GT3R_LIGHT`, the bytes
+  +0x0E and +0x0F (0 to 255, the sky's bit 7 included) as they are (Prologue's `GTRW`: its two 16-bit values).
+- **The import** writes the road layer back into the road section: each triangle's material (+0x06 bits 0-4; bits
+  5-7 kept) and flags (+0x07), each vertex's two light bytes; every other byte of the file stays. A triangle takes the
+  surface its material's name gives (a 3D program's copy, "surface 2 wet.001", reads as "surface 2 wet"), else the
+  one in its extras. The triangles are matched with the road's own by their corners' `_GT3R_VERTEX` (by position to
+  1 mm without them) at their places (5 mm). A material over 31, a flag over 0x80 and a light value over 255 are
+  refused.
+- **A reshaped road** (a vertex moved, a triangle added or removed; the shared engine reads the layer as gltf.md "Road"
+  says: the road's own vertices where the file puts them and new ones after them, the road's own triangles in their
+  order and new ones after them, degenerate new ones dropped) makes the road section again (`runway_build.*`,
+  `rnw4_build`; a Prologue course's `GTRW`: the shared engine's `gtrw_build`):
+  - the vertices in that order; each of the road's own keeps its +0x0C (the lamp list on the night courses), a new one
+    takes the nearest original vertex's (copied, never mixed); a new vertex's light bytes are the file's `_GT3R_LIGHT`,
+    else the nearest original vertex's;
+  - the triangles in that order, their surface the layer's (+0x06 bits 0-4, +0x07); each of the road's own keeps +0x06
+    bits 5-7 and +0x08 (its run of the wall lookups), a new one takes +0x08 bits 5-7 from the nearest original triangle (by
+    centre) and its walls by the rule of "The wall lookups' rule" below;
+  - the bounds (the vertices'), the tree and its clusters by the rules of "How the trees are made" below; a cluster whose
+    cell, triangles and their shapes are the original's keeps the original's order and checkpoint list; another's list is
+    the lists of the original clusters its cell overlaps, and every stretch one of its triangles overlaps from above with
+    the stretches before and after it; the checkpoint lookups are the original table when every list is the original's,
+    else the checkpoints in order and the other lists after them (or where the table holds them already);
+  - everything else as it was, the tables after the remade ones moved (the header's offsets, the float lists' and the
+    sections' offsets with them): the start places, checkpoints, gadgets, lamps, walls, wall lookups, pit stops and
+    sections. The drivers' file names no triangle (its points' surface is the race's to write) and stays.
+
+  Made again from its own mesh this way, every road of the US and Japanese discs (110 each) is the same byte for byte
+  (86) or answers the road queries the same (the other 24: the height, surface and triangle under every triangle's centre
+  and corners, the start places and the drivers' lines' points, by `Runway::height_at` and by the physics' query); with
+  every cluster's list made by the rule, the distance along the course is the same at every triangle's centre (1,630,521
+  points), and the physics' query meets another triangle at 78 of 6.5 million points, where two triangles are met at once
+  and the made order puts the other first. Prologue's 62 `GTRW` roads come back byte for byte (test
+  `disc_road_build_own_road`, `disc_road_build_prologue_gtrw`). Autumn Ring with a stretch raised 1 m answers 1 m higher
+  there and the same elsewhere; a triangle added past its edge is found by both queries (`disc_road_build_reshape`).
+
+- **The layout layer** "layout" (`runway_layout.*`; a Prologue course's `GTRW`: the shared engine's layout layer) holds
+  what is laid out along the road, in the shared engine's object names (layout_glb.h), positions in the course's frame:
+  - "wall <n>": each wall chain as a line loop, `_GT3R_WALL_POINT` its vertices' numbers and `_GT3R_WALL_FLAGS` their
+    tags' high halves;
+  - "grid <n>" and "pit <n>" (from 1): the start places and pit stops as empties, their heading the empty's yaw, the
+    record's x, y, z and heading also in the extras; "section <s> grid <n>" and "section <s> staff <n>": a section's own
+    places (the count a section holds cannot change);
+  - "checkpoints": each checkpoint a line from its left end to its right end (`_GT3R_CHECKPOINT` its number,
+    `_GT3R_END` 0 or 1, `_GT3R_DISTANCE` its distance along the course);
+  - "ai line <n>" (0 to 7, from the drivers' file, which the .glb carries as the blob "drivers"; `gt4tool course-glb`
+    reads `crs/<course>.ad`, `course-import` writes `<out>.ad`): each line's points in order, at the road's height under
+    them, `_GT3R_AI_POINT` its point's number and `_GT3R_AI_RADIUS` its radius (0 on a straight). A line closes on itself
+    when its last point lies within 250 m of its first. The files of the older layout (above) have no lines here and
+    refuse them.
+
+  Untouched, the layer changes nothing: every road (US and Japanese discs, 110 each) and every drivers' file comes back
+  byte for byte. An object moved, added or taken away makes its table again by the rules below; a point or place that
+  did not move keeps its record's bytes (test `disc_course_layout_round_trip`, `disc_course_layout_edits`).
+  With every object made by the rules (the layer read as a plain one, without the numbers), US disc: the walls of 98
+  roads, the start places of 34 and the pit stops of 60 are the same bytes; every triangle's walls the same set at 99.29%
+  of 1,630,614 (the lookup words the same at 86.33%); the checkpoints' middles the same at 99.94% (the others +0 for
+  -0), their distances and the lap within 0.02 m, the distance along the course the same (1 m) at all 208,716 points
+  tried; the drivers' lines' points in place at 100%, their headings the same bits at 64.4% (within 0.001 rad at 98.4%),
+  their radii within 1 mm at 100%.
+- **A road of the file's own** (none of the original's triangles with three corners kept): the original's triangles with
+  a corner twice (which a .glb cannot hold) and the vertices no triangle uses are left out.
+
+**A course of one's own** (test `disc_course_layout_new_course`): export a course (`gt4tool course-glb <disc> autumn
+autumn.glb`), replace the road layer's meshes with the new road (a mesh "segment 0", material "surface tarmac"), and in
+the layout layer draw the walls (closed lines), the start places (empties "grid 1" to "grid 6" behind the line), the
+checkpoints (lines across the course numbered from the line, left end first as a driver sees them, wider than the
+road) and the drivers' lines ("ai line 6", the main line, and the passing lines 1 and 2, with `_GT3R_AI_RADIUS` on the
+arcs; > 0 turns left). Name it as a mod's course: `courses/<label>.ini` with `base = autumn` and `[parts] road =
+<file>.glb`. A ring of 80 m on Autumn Ring's ground this way is raced from the start places, the cars on lap 0 at the
+line, and lapped (four cars, three laps, 19 to 21 s each). Its scenery is a layer "scenery" of the .glb's own and the
+recipe's `[parts] scenery = <file>.glb`: the road's own triangles in grey, grass inside and outside, red and white walls
+1 m high (the test's model); the race draws it with the road where the cars drive (at 48 points round the ring the drawn
+road's height is the driven road's within 1 mm).
+
+### A scenery made in a 3D program
+
+Code: `course_glb.*` (`plain_scenery`), `mdls.*` (`from_gtm1`), the shared engine's `plain_source`
+([engine/gt3r/docs/formats/gltf.md](../../engine/gt3r/docs/formats/gltf.md), "A model of your own"). A course .glb's layer
+"scenery" whose root carries no mark of a carried set is made into an `MDLS` scenery, a native section of the course file:
+
+- **A model per mesh**, in the file's order, then one per mesh with blended faces, drawn after everything solid. Each is
+  pre-lit: the material's picture times its vertices' colors, or the colors alone (glTF: `COLOR_0` times the base color);
+  opaque, cut out or see-through as the material says; a double-sided material without backface culling. Normals and
+  lighting are not taken.
+- **Its textures** are written as the game's `Tex1` sets, one list: 256 or 16 colors, sides a power of two up to 1024, in
+  sets no larger than the base scenery's largest where the pictures allow it.
+- **Its draw settings** (each packet's GIF tag, its texture-and-material word, the shape's kind) and its material records
+  are those of a pre-lit draw of the scenery the .glb carries (slot 1). A .glb without a scenery section is refused with a
+  message, as is a Prologue course.
+- **Its colors** are stored at 1 / the picture's scale (`Env0` +0x38, 2.0 on every disc course; "The picture's scale"),
+  so the race shows the model's own colors.
+- **The set** is written as the disc's sets are laid out (the 0x80-byte header, a model record per model with its
+  bounding sphere and program, shapes with float vertex data: scale 0, no packed mark), its texture sets at 64-byte steps behind
+  them, no script and no relocation list (+0x04 = the block's size, +0x08 = 0; the disc's lists are an encoding not established ❓).
+- **The lists that name the old scenery's models are left out**: the visibility lists (slots 2, 3, 4, 7, 8) and the lamp
+  glows (29). Without slot 2 the race view draws every model of slot 1 (as the original draws a course without slot 8 for
+  its photos), the mirror and the two-player halves too; without slot 29 the course has no lamp glows. The other parts
+  stay the base's: the cars' reflection scenery (5, 6), the road reflection (9-14), the backdrop (22), the skies and the
+  billboards (30) are the base course's (Autumn Ring's hills stand behind the ring); a recipe's own parts replace them.
+
+`gt4tool course-import` makes such a layer the same way. A course recipe takes it with `[parts] scenery = <file>.glb`
+(the .glb's slots 1, 2, 3, 4, 7, 8, 29, 37 and 43, the lists absent).
+
+## Course recipes
+
+Code: `course_recipe.*`, `gt4tool course-recipe <disc> <mod>/courses/<label>.ini <out>`; the mods' INI keys in
+[PLAYING.md](../PLAYING.md) "Mod courses". A recipe makes a course file from a start (a course, or a file of the mod),
+parts of other courses or files, and conditions, and the course's drivers' file with it. The sections a recipe does
+not name stay the start's, byte for byte and in the start's order (a part that brings a slot the start lacks puts it
+after the others), so `base = X` alone gives `crs/X` and `crs/X.ad` unchanged (test `disc_course_recipe_identical`:
+every course of the US, Japanese and Prologue discs). A Prologue course (48 slots) can be a base alone.
+
+**The parts** (`[parts]`): each takes its slots from its source, absent where the source has none.
+
+| Part | Slots | Why together |
+|---|---|---|
+| `scenery` | 1-4, 7, 8, 29, 37, 43 | the race view's models, their visibility lists (2-4, 7, and 8 for a photo), the `GTFX` lamp glows and their meshes, which name its nodes; 43 (`ss_snow` only) ❓ |
+| `reflection_scenery` | 5, 6 | the cars' reflection picture's models and lists |
+| `road_reflection` | 9, 10, 13, 14, 50 | the scenery mirrored below the road, the road's mask, their lists, and the reflection's sky |
+| `after_cars` | 17-20 | the models drawn after the cars and their lists |
+| `sky` | 21, 23, 24 | the sky dome, the reflection picture's sky, the mirror's sky |
+| `backdrop` | 22 | the distant backdrop |
+| `smoke` | 26, 42 | the tire smoke picture; 42, the picture of the ten loose-surface courses ❓ |
+| `road` | 27, 33, 44-49, 51-53, 55, and `crs/<label>.ad` | the road (`RNW4`) and what is laid out along it: the driving line, the map and the race display's picture (49 ❓), the replay cameras and scenic shots, the cones and boards (the road's gadget records name them), the photo locations, the camera motions, and the drivers' lines and sets |
+| `billboards` | 30 | |
+| `environment` | 32 | `Env0`: the light, fog, sun and the wet settings below |
+| `ambience` | 35 | the ambience emitters |
+| `effects` | 38-40 | the sun glare, particle and lamp streak pictures |
+
+A part from a file of the mod: a course file, or a course .glb (`gt4tool course-glb`; its sections, its road layer's
+surfaces written back, or the road made again around the layer when it is reshaped, and its layout layer's objects
+made into the road); its drivers' file is the mod's file of the same path with `.ad` added (for a .glb, with the layout
+layer's drivers' lines written into it). Without a base the start
+is the mod's own `files/crs/<label>` (and `files/crs/<label>.ad`).
+
+**The conditions** (`[conditions]`). `road = wet` sets bit 1 of +0x07 (the wet flag) on every triangle of the road (slot
+55), `road = dry` clears it; no other byte of the road changes, and the road query then reports each wet triangle's wet
+surface (test `disc_course_recipe_parts_and_wet`: Autumn Ring made wet, every start place on a surface index of 20 or
+more). The course's `COURSE` row's +0x10 becomes 1 (wet: [database.md](database.md)): what reads it (the tires the race
+fits, the start) follows. `like = <course>` copies that course's wet settings into `Env0`: +0x10 bits 16 and 17 (mirrored
+cars and lamp streaks in the road reflection), the tire smoke kind of the wet surfaces (kind 5, +0x624..+0x667: the
+smoke table gives the wet surfaces 20 to 22 kind 5), the smoke picture's divisors and blend (+0x914..+0x91F), the road
+reflection's color, gain, blend, buffer size, blur passes and fog (+0xC10..+0xC57) and its lamp streaks
+(+0xE60..+0xE7F). The road reflection's models (slots 9, 10, 13, 14, 50) are the `road_reflection` part.
+
+**What makes the wet Tsukuba wet** (`tsukuba` against `tsukuba_wet`, US disc). The road: 12,098 triangles against
+12,100, laid out apart, every one of `tsukuba_wet`'s with bit 1 of +0x07 set (materials 0, 1 and 2 alike, the pit lane's
+too), none of `tsukuba`'s. `Env0` (211
+bytes differ): the settings `like` takes (flags 0x30000, kind 5 0 0 0 / opacity 1 against 1.04 1.04 1.04 / 0.07 and a
+growth of 3.2, divisors 1 / 2, blend 0x44 / 0x48, reflection color 1 1 1 x 0.5 / 0.9 0.9 0.85 x 1.0 with blend 0x58 /
+0x54, buffer 64 x 64 / 256 x 128, blur 0 / 2, the buffer's fog, streak sizes), and the overcast look, which belongs to
+the `environment` part: the fog distance (+0x70, 120 / 150), the car lights (+0xE0..+0x108), the tarmac's smoke (kind 0,
++0x4D0..+0x4DC; unused on a road all wet), the sun (+0x9C0..+0x9E8), the shadows (+0xA6C, +0xA78), the shade factors
+(+0xAB0, +0xACC) and the scene light (+0xAE0..+0xB08). The scenery, its lists, the reflection models, the skies, the
+backdrop, the replay cameras and scenic shots, the cones, the map (2 bytes) and the drivers' file (32 bytes) differ too: a
+course of its own, with slot 50 only on the wet one. The driving line, the billboards, the lamp glows and their meshes,
+the ambience, the smoke, glare, particle, streak and race display pictures and the camera motions are the same. A dry course made to look like the wet Tsukuba takes
+`sky` and `environment` from it as parts, and `like` for the wet settings alone.
+
+**The weather** (`[weather]`; the shared engine's `formats/course/course_weather.*` and `race/weather.*`). Effects the
+race draws and plays over a mod course, none of them in the course file: a recipe makes the same `crs/<label>` with or
+without `[weather]` (`gt4tool course-recipe` leaves it out; test `course_recipe_small`), and the cars drive as they would
+without it (a wet road is `[conditions] road = wet`). The database keeps it beside the course (`db::SpecDb::ModCourse::weather`,
+`course_weather(label)`); a disc course has none, and nothing of it is loaded, drawn or played there.
+
+| Key | Values | What the player sees and hears |
+|---|---|---|
+| `rain` | `off`, `light` (0.35), `heavy` (1), or 0..1 | streaks of rain falling round the camera, slanted by its movement; the rain's hiss |
+| `lightning` | `on`, `off` | the picture flashing pale blue now and then, the sky most; a peal of thunder 1 to 6 s after each flash (the weaker the flash, the later) |
+| `darkness` | 0..1 (0) | the picture darkened by that share, under the lamps' glows and the sun's glare |
+
+A key the game does not know, or a value out of range, leaves the course out of the lists with its error in the log
+(test `disc_course_recipe_mod`). The flashes come at times drawn from the course's label on the race's own clock, so a
+run, its replay and its photos show them at the same moments. The overcast look itself is the recipe's: a sky and an
+environment from an overcast course. The thunderstorm on Tsukuba:
+
+```ini
+[course]
+name = Tsukuba Thunderstorm
+base = tsukuba
+[parts]
+sky = tsukuba_wet           ; the overcast sky
+environment = tsukuba_wet   ; its light, fog and sun
+[conditions]
+road = wet
+like = tsukuba_wet
+[weather]
+rain = heavy
+lightning = on
+darkness = 0.35
+```
+
+Settings > Display > Weather effects (`[video] weather_effects`) chooses how much of it is shown: [race_flow.md](race_flow.md)
+"What runs where".
 
 ## Scenery
 
@@ -100,7 +328,7 @@ on the 110 courses fit Gran Turismo 3's field. Values f32 unless noted.
 | +0x3C | a second factor on what is drawn before the cars (below): 0.9999977 (0x3F7FFFDA) on 103 courses, 1.0 or a step over (1.00000024) on Paris, Route 5, its club layout (and their reverse layouts) and `ss_snow`; +0x38 is 1.999997 where +0x3C is 0.9999977 | read |
 | +0x4C | brake disc glow gain (the car's wheel code reads it with +0x38) | read |
 | +0x50 | texture-list threshold of the scenery ("The race view's frame"); 0 on all 110 | read |
-| +0x54 | 220 or 200 (one 440): the car LOD size threshold in the shared engine's layout | data |
+| +0x54 | the size on screen above which a car is at its nearest level of detail, half of it for the followed car ([model.md](model.md)): 220 on 57 courses, 200 on 52, 440 on `ss_gion` (Prologue's 62: 200 on 33, 220 on 29) | read (0x340950) |
 | +0x58 | headlamp pool strength (non-zero on 22 courses) | read |
 | +0x60..+0x68 | fog RGB (0..1), in the finished picture's units | read |
 | +0x70 / +0x74 | fog distance A / minimum visibility b, the shared engine's formula (per vertex from the view depth W: F = trunc(255 b + 0.1 + (255 - 255 b) min(W, A) / W)) | read |
@@ -108,7 +336,8 @@ on the 110 courses fit Gran Turismo 3's field. Values f32 unless noted.
 | +0xB0..+0xC8 | heat haze: u32 lens count (400 everywhere), lens size, box half-width, vertical cap, distance ahead, drift ranges | read (the routine is unchanged) |
 | +0xD0 + 0x80 i | car light i (4): direction towards the light, +0x10 ambient, +0x20 diffuse, +0x30 specular (RGB, w 1), then the rest of the shared engine's record (+0x40..+0x7C) | read |
 | +0x4D0 + 0x44 i | six tire smoke / dust kinds (RGB, opacity, size, growth, ...) | data |
-| +0x914 / +0x91C | u32 smoke picture divisors (1; 2 on two wet courses) | data |
+| +0x914 / +0x91C | i32 the smaller smoke picture's width and height divisors: 2 / 2 on `ss_gion` and `tsukuba_wet`, 1 / 1 on the other 108 (the Japanese disc the same; Prologue: 2 / 2 on `route5` and `route5r`, and `midfield` holds 1.0f, read as 1). Each counts as 1 under 1 or over 64 (test `course_smoke_divisions_disc`; "The tire smoke's picture" below) | read (0x3E7CC8) |
+| +0x918 | i32 the puffs' blend: 0x48 (72) on `tsukuba_wet`, 0x44 (68) on the other 109 (the Japanese disc the same; Prologue: 0x44, and `midfield` holds 68.0f, also the normal blend). Test `course_smoke_blends_disc` | read (0x3E7F08) |
 | +0x930..+0x938 | the depth of field: +0x938 the nearest focus (m); +0x930 an f-number and +0x934 a focal length (mm) with no reader: the lens is the camera's ("The passes of a replay") | read (+0x938) |
 | +0x950..+0x974 | vignette: outer / inner radius, outer RGBA, inner RGBA | read |
 | +0x980..+0x994 | color grade: a gamma per channel, black, white, saturation (the screen settings' correction with at most 235 a level, strobe.md "The pass") | read |
@@ -193,8 +422,30 @@ multiplies what is in the frame (GS blend fixed factor min(255, 128 x +0x38): 25
   ((+0xAB0 - +0xAB8) s + +0xAB8) t (0x3983E0). Times Square's road has 0 and 0 everywhere: its cars get only the
   floors +0xACC, +0xABC, +0xAC4 of the lights. The global ambient +0xEF0 (over +0x38) is not shaded. On a course with lamps the car
   is lit by the strongest four of those its triangle names: weight 1 / (c0 + c1 d + c2 d^2) of the lamp's record,
-  x cos^e inside its cone; each casts a shadow away from itself (+0xA78 long, the record's +0x60 color and alpha), and
-  up to six are drawn into the cars' reflection picture (0x38F5D0; not here).
+  x cos^e inside its cone; each casts a shadow away from itself (+0xA78 long, the record's +0x60 color over +0x38 and
+  its +0x6C alpha times the strength; two or more lamps on the car, else the course's shadow: [model.md](model.md)), and
+  up to six are drawn into the cars' reflection picture (next).
+- **The lamps' highlights in the cars' reflection picture** (0x38E7F8 lists them; `RacePS2Base::vf112` 0x340950 ->
+  0x38F5D0 -> 0x38F408 draws them). Only on 0x38E7F8's lamp path (a course whose road has lamps; it sets +0x238): down
+  the same list of the triangle's lamps, strongest first, it passes over a lamp whose +0x1C is 0 (a direction) and keeps
+  up to six records of 0x28 bytes from +0x140 (+0x234 the count): the lamp's place (its +0x10..+0x18), 1, the RGBA of its
+  car-light record (`Env0` +0xD0 + 0x80 x kind, +0x70..+0x7C), the square root of the lamp's strength, the record's +0x40
+  (the size). The cars' pass draws them for each car it draws, just before that car: a reflection camera
+  (`DynamicEnvmapCamera`, 0x44EEA8 / 0x44EF18) at the car's place, an orthographic view of -0.9..0.9 (the sphere map's
+  square), and per highlight, with p the lamp's place in that camera's space and u = p / |p|: the middle at
+  (u.x, u.y) / |(u.x, u.y, u.z + 1)| (the sphere map's own projection, sin(phi / 2) from the map's middle for phi the angle
+  from the camera's +z) and the radius size / |p| in the map's units (its edge at 1), with no limit on either. A fan of 10
+  segments (36-degree steps): the middle the record's RGB x 255 with alpha the record's alpha x sqrt(strength) x 128, each
+  rounded and held to 0..255 (0x4AA0D0), so the alpha reaches 255; the rim the same RGB with alpha 0. Blend ALPHA 0x44:
+  (Cs - Cd) As / 128 + Cd, toward the lamp's color by As (beyond it where As is over 128), not an addition; the frame's
+  alpha bits masked (0xFF000000). ❓ Not read: the depth test while the fans are drawn, and whether one car's discs stay in
+  the picture for the cars drawn after it. On the disc every lamp of the nine files is a place (+0x1C = 1), and the
+  records' sizes are 1 to 5 m with alpha 1 (lasvegas's kind 2 has red 2.0, so 255; kind 3 is black on lasvegas and
+  paris_rally). Ours (`CourseScene::add_env_highlights`): the view's car only, into the engine's cube, an additive disc
+  2 m from the eye whose angle is 2 asin(min(size / dist, 0.85)), at most 1.4 radians: the original's disc in the map
+  only near its middle (a circle of radius r about a map point at angle phi covers about 2 r / cos(phi / 2) radially and
+  2 r cos(phi / 2) across); matching it means placing the fan's 10 rim points c + r (cos, sin) through the map's inverse
+  (angle 2 asin |q| from the camera's +z for a map point q, none past the map's edge) and blending toward the color.
 - The brake disc glow reads +0x38 with +0x4C.
 - **The sun's glare, the lamp glows and the tire smoke are drawn after the multiply** in the
   one-view draw, so their `Env0` numbers mean what they mean in the shared engine. (The
@@ -278,7 +529,7 @@ screens) that differs where noted.
    lists the set has; T is 0 everywhere, so list 0) and forces the last list with two players;
    the mirror forces list 1.
 5. A model set the course object loads apart from the course file, when its switch is on
-   (🔎 the driving line of `crs/bestline/`, below).
+   (the driving line of `crs/bestline/`, below).
 6. **Road reflection** (below), in the one-view draw.
 7. The frame is multiplied by +0x3C.
 8. The cones and boards (`GDGT`) lit by scene light 0 and the pit crews (🔎 both named from
@@ -302,6 +553,30 @@ one-view draw 0x33EBC0, the photo's pictures included, and recomputed for the mi
 with their car. The tire smoke (0x3E7F08): a puff is drawn while its centre's depth is over 0.01 m and under `Env0` +0x20 (the
 whole far plane, a split half too), it is under two screen widths across and its square touches the screen (the shared
 engine's test with these two planes).
+
+### The tire smoke's picture
+
+The smoke's draw (0x3E7CC8, from the one-view draw's 0x33F2E8 and the several-view draw `RacePS2Base::vf109` 0x33FD88) reads
+`Env0` +0x914 / +0x91C as the divisors of a smaller picture (each 1 under 1 or over 64). With either over 1 and a target at most
+256 lines high (its +0x0C), the puffs are drawn whole (no ground-line split) over black into a picture of the target's size over
+the divisors, with a copy of the target's depth, and that picture is added to the target (ALPHA 0x68, FIX 1.0: Cs + Cd). Otherwise
+they go straight into the target. The one-view draw's target is the display mode's frame (the table at 0x618588, 0x3C bytes a row,
+the row by 0x618600): 640 x 448 in the original's saved races, so the one-player race and its replays draw the smoke at full size on
+every course. The several-view draw's target is as wide as its view and twice its view's +0x1C high; ❓ its height in a split
+screen's half is not measured (the table's next row, 0x618604, is 640 x 224). Gran Turismo 3's routine has no height test: its
+Route 5 (the same divisors) always takes the smaller picture.
+
+`Env0` +0x918 picks the puffs' blend in every view (0x3E7F08): 0x48 adds them weighted by their alpha (ALPHA 0x48: Cs x As + Cd)
+and leaves them unsorted; anything else blends them normally (ALPHA 0x44) after 0x3E9018 has ordered them. Only `tsukuba_wet` has
+0x48, so its spray brightens the picture, while `ss_gion`'s smoke, divided as it is, is blended as on every other course.
+
+Ours: on the courses whose divisors are over 1 (`CourseScene::smoke_division`), the engine's off-screen particles
+(`View3D::DrawOptions::offscreen_particles`) at a quarter of the view's width and height, in every view, with Settings > Display's
+Tire smoke quality at Reduced (Automatic: on phones and tablets): less work for the GPU while the smoke covers the screen, where
+the disc's division is 2. At Full, on desktops by default, and on every other course, the smoke is drawn straight into the view. The
+puffs' blend is +0x918's in every view and at either size (`course::smoke_blend`, passed to the shared engine's `TyreSmoke` as
+`LoadOptions::blend`): added weighted by their alpha on `tsukuba_wet`, blended normally on `ss_gion` and every other course,
+through the ground-line split as in the straight draw.
 
 ### The passes of a replay
 
@@ -331,7 +606,8 @@ is copied to its place on the screen.
 
 The reflection picture of the cars is drawn before all this as in the shared engine: its sky
 (slot 23) turned by +0x28 about the vertical and then +0x48, depth cleared, slot 5 by slot 6's
-list of the car's place. ✔ Its camera (`DynamicEnvmapCamera`, 0x44EEA8; the panels 0x44E660) has the shared engine's numbers: 0.8 m
+list of the car's place, all of it each picture (RacePS2Base::vf105 0x33DEA8 calls 0x33E960, which draws the three panels, with
+no picture skipped; here all six of the cube's faces each picture). ✔ Its camera (`DynamicEnvmapCamera`, 0x44EEA8; the panels 0x44E660) has the shared engine's numbers: 0.8 m
 above the car, tilted 15 degrees, three panels (79.975 degrees, 120 degrees apart) to 200 m from 0.005 m, warped at 0.9 into the
 sphere map. The race's map is 128 x 256 pixels (race + 0xE330 = 256 from the race's start 0x33DD18, halved across; 512 for a photo's
 exposure, 0x3338A8, back to 256 after it, 0x33393C) of 32-bit color (its frame's format 0): GT4 keeps no 5-bit steps in it. Here the
@@ -343,16 +619,36 @@ centre (`draw_distance`), which reaches no further than the original on any axis
 leaves out what lies beyond 200 m towards the pole. 🔎 The panels' own plane needs the engine's cube drawn as the original's three
 panels (an engine change, not made).
 
+**The sky's lid** (0x44E528): the sky is drawn with the depth test on (enable 5) and the alpha test off (disable 4), between a clear
+of color and depth and a clear of depth only. Many courses' slot 23 is a band of strips up to some 55-75 degrees with a flat quad laid
+across under its top, farther out than the band. In some (Laguna Seca, Yosemite, 20r60r, the Paris courses, Route 5, Las Vegas,
+the ice arena, smtsouth; Prologue's 20r60r and Grand Canyon) the quad comes after the band in the packet; in others (Suzuka, Grand
+Valley and more) before it. ✔ The original's map shows the band's clouds over the quad either way (Laguna Seca's start, a roof seen
+from above, PCSX2): the quad lies farther out than the band (Laguna Seca's corners 1.05 m from the centre, the band's 0.84-0.93 m)
+and the sky is drawn with depth writes and the GEQUAL test (a GS dump of Laguna Seca's start: ZBUF unmasked, ZTST 2; the band's
+depth the greater at every pixel of the three panels where both are drawn), so the band wins wherever both are seen. Ours: the lid is drawn first
+(`reflection_sky_lids_first`, `CourseScene`), the sky without depth writes, so it fills only the band's open top; drawn last it covered
+the band from about 47 degrees up with the one dark texel spot it samples, a dark square on the roof. A lid there is an opaque triangle
+above the eye within 14 degrees of level, no corner higher than the band's top, the band's top below 85 degrees.
+
 ### Road reflection (slots 9, 13, 50)
 
-Code: `CourseScene::reflection_course` hands slots 9, 10, 13 and 14 to the shared engine's pass
-(`engine/gt3r/src/race/wet_road.*`) as a course file of its layout; slot 50's sky is drawn into
-the buffer first. `race::RoadReflection` (`src/gt4r/race/road_reflection.*`) runs that pass
-without its blur and does GT4's blur passes and composite (below). Not drawn: the lamp streaks.
+Code: `race::road_reflection_course` (`CourseScene::reflection_course`) hands slots 9, 10, 13 and 14
+to the shared engine's pass (`engine/gt3r/src/race/wet_road.*`) as a course file of its layout; slot
+50's sky is drawn into the buffer first. Without slot 9 the sky's set stands in its place in that file
+(the engine's pass loads only with one) and nothing is drawn from there. `race::RoadReflection` (`src/gt4r/race/road_reflection.*`) runs that pass
+without its blur and does GT4's blur passes and composite (below), with the cars' lamp streaks
+(`race::ReflectionStreaks`, `src/gt4r/race/reflection_streaks.*`) drawn into its buffer after the
+mirrored cars. The engine lays the alpha clear and the composite
+on quads just past 0.1 m from the camera (Gran Turismo 3's near plane); Gran Turismo 4's cameras other than a car's own move
+their near plane out with the lens (`race::lens_near`: the replay cameras, the start and scenic shots, the scene behind the
+menus), so `RoadReflection::add_frame_items` scales those quads about the camera past the view's own near plane.
 
 The shared engine's wet-road pass, on every course that has slot 9 or slot 50 (no flag asks for
 it; 85 courses have slot 9): dry roads get a faint mirror of the sky and the backdrop, wet ones
-the full scenery.
+the full scenery. 14 courses have slot 50 alone (New York, the Circuit de la Sarthe's four, the
+Nürburgring Nordschleife, Seoul, El Capitan, Cathedral Rocks, Tahiti Maze; Gran Turismo 4 Spec II's
+Circuit Valencia as a fifteenth): their roads mirror the sky, brightest toward the sun.
 
 - Slot 13 (the road, drawn by slot 14's list of the camera's place where there is one) writes
   the mask.
@@ -363,7 +659,22 @@ the full scenery.
   Valley's is one model and a slot 50 sky.
 - Mirrored cars (flag bit 16) and lamp streaks (bit 17, the picture of slot 40) go in, then the
   blur passes (+0xC2C). The race view mirrors each car (but the in-car view's own) in the plane
-  through its tires' contacts (`CarVisual::add_mirror_items`, as the shared engine's).
+  of the road under its wheels (`CarVisual::add_mirror_items`, the shadows' plane without the lift).
+- **The lamp streaks** (RacePS2Base::vf114 0x341A30, from vf111 after the mirrored cars when bit 17 is set): 13 courses
+  (`lasvegas`, `paris_rally` and `r_paris_rally`, the four Route 5s, `ss_fremont`, `ss_gion`, `ss_sanmarco`, `ss_shibuya`,
+  `ss_times`, `tsukuba_wet`). Their settings, Env0 +0xE60..+0xE7C (0x398918 -> 0x3B8DA0): a color (+0xE60..+0xE68) x a
+  gain (+0xE6C), a half-width facing the eye and side on (+0xE70, +0xE74), the most the near end lies from the lamp
+  (+0xE78) and the far end (+0xE7C). Most of the 13: 1 1 0.8 (Paris, Route 5) or 1 1 1 x 0.3 .. 0.4, 0.5 / 0.5, 1.0, 0.5;
+  `ss_gion` 0.3 0.3 0.2 x 0.3, 0.69 / 0.5, 0.4, 1.8; `tsukuba_wet` 1 1 1 x 1.0, 0.3 / 0.25, 0, 0.06. Each car not skipped
+  for the mirrored cars is mirrored in the plane under its wheels (RaceCarModel::vf35 0x3905B0) and its lamps listed
+  (vf37 0x391470; none with its lamps off): the lit list at 1 (a flashing lamp at its pattern's strength, 0x3916E0), the
+  brake lamps while the brake's ramp is above 0 (a fading lamp at the ramp, the others at 1 while braking; spoiler lamps
+  not with the stock spoiler gone), the tail lamps at 0.3. Per lamp (0x3B8EA0), in eye space with L the lamp's place, U
+  the car's y axis and D the lamp's third axis (+0x20): none when L.z + 0.5 > 0 or c = D . L / |L| < 0; a strip in the
+  plane z = L.z + 0.5 about the lamp's point there, (L.x, L.y) (L.z + 0.5) / L.z, half-width ((+0xE70 - +0xE74) c +
+  +0xE74) x the lamp's +0x40 across (-U.y, U.x), from min(the lamp's y, +0xE78) to +0xE7C along U (texture u 0 .. 1
+  across, v 0 .. 1 along, 0x6A2660); its color the lamp's (+0x54) x its strength x c x the course's, held to 255 (128 =
+  1.0) on slot 40's picture (a 32 x 64 Tex1), added (ALPHA 0x68, FIX 128) without depth writes.
 - The buffer is put on the road with the blend mode +0xC20 and the color (+0xC10, +0xC14,
   +0xC18) x +0xC1C (gain 0.5 on 74 courses; dry Tsukuba 1 1 1 x 0.5, wet Tsukuba 0.9 0.9 0.85
   x 1.0 with mode 0x54).
@@ -402,13 +713,28 @@ list) is the same routine (0x4580F0). **Each picture draws its list as it is**: 
 draw's scenery) takes the list (0x396E10) and 0x396F00 draws its models in its order, then their billboards (0x4506F0, no
 distance test), keeping nothing from one picture to the next: a model that joins the list appears at once and one that
 leaves is gone at once. **Ours fades on purpose** (the shared engine's `SceneryFade`, test `scenery_fade_photo_whole`): a model
-that joins the list is dithered in over 0.6 s and one that leaves is dithered out over 0.6 s (a cut of 20 m, the first picture and
+that joins the list is dithered in over 0.6 s and one that leaves is dithered out over 0.6 s on the pixels the joining ones leave
+(`DrawItem::fade_leaving`: a few meters past Tsukuba's start line the lists swap the filling station's far model 345, 354
+triangles, for its near one: 392, 385 triangles in the same box, and 465, 116 more of the canopy; they so cross-fade with every
+pixel of the station drawn) (a cut of 20 m, the first picture and
 a photo's pictures take the list whole). The lists were made for GT4's 4:3 picture at 640 x 448; our wider pictures (16:9 and
 wider, at full resolution) show models at the sides and at a distance that the original's view never showed switching, so an
 instant switch pops in far more visibly than on the console. For up to 0.6 s after a switch a leaving model can still show,
-fading, where GT4 has already dropped it; a settled view draws exactly the list. Checked by picture from the original's eye in
+fading, where GT4 has already dropped it; a settled view draws exactly the list. The cars' reflection picture (slot 6's lists)
+fades the same way, blended by weight instead of dithered: a dither's pixels are that picture's, 128 a face, and show as dots on
+the paint. Checked by picture from the original's eye in
 `07-courses/state_grand_canyon_chase` (`eye=`): the ridge, the trees and the far camper vans as the original's. Which
 lists belong to which view, from the draw routines:
+
+**Unlimited draw distance** (`[video] draw_distance = unlimited`, ours alone; one-view races and replays, not a photo's
+pictures): the view's list is drawn whole as above, then every other slot 1 model of the course, less three kinds
+(`CourseProxyFilter`, test `course_proxy_filter_rules`): models no slot 2 list names (another layout's, placeholders); the far
+models of a place that also has a near one (two models whose boxes overlap by half or more of the smaller and that no list names
+together; with slot 8, the one slot 8 never names; otherwise the one with fewer triangles against its rivals'); and the models
+standing in for one the view's list names (the list's far model stays, its near rival is not added). So nothing the original
+draws from the camera's place goes missing; the filter only picks what is added. Those lists fade as the game's own do. The
+added models outside the view, or behind solid walls and hills within 250 m drawn into a 128 x 72 depth picture, are skipped;
+the far plane and the cones' and boards' 400 m become 15,000 m; the billboards follow the models.
 
 | Slot | For | View |
 |---|---|---|
@@ -476,6 +802,14 @@ tick's step) each tick, and `deltaT` (cell 1), the step in seconds as an f32 (1 
 the race is paused). The race sets both to 0 at the start. (A car model's host variables are
 `brake`, `dirtiness`, `engineRPM`, `pedalLeft`, `pedalRight`, `steering`, `steering_rot`,
 `taillamp`, `time`, `timezone` and `wing`.)
+
+**When they run.** The tick (0x397568: the clock, then the tick scripts of the sets) is called once a race step by the course's
+own (0x394D80, from `RaceBase::vf75` 0x389B08), which steps the color animations (below) right after it. Nothing there asks
+about the start's hold, so **the flags wave and the people move through the countdown**, as the start signal's lights do. Behind
+the race's menus the race's word +0xD48 is 1 (`fn_001119A0`) and both are left out: the scenery stands still there.
+Ours: `RaceWorld::step` in every step, and `animate_on` a step a picture in a replay that plays stored states (the split
+battle's); a replay that runs the race again has them in its steps. A car that stands counts as never level with a person
+(the callback's id 1).
 
 **Named registers** of the courses, by what the draw programs do with them: `tw` / `builtin_tw`
 (f32 0..1, the morph weight between two key shapes: draw command 0x4C), `br` / `builtin_br`
@@ -563,8 +897,24 @@ walkers, the skies); 🔎 0x0B ends the tested part. No course program uses the 
 0x59 / 0x5A or the switch on a callback 0x06 / 0x07.
 
 A course set is drawn with material variation 0. The texture sets of slots 1, 21, 22, 5, 9 and
-the billboards are stepped once a tick too (🔎 their palette animations, as in the shared
-engine).
+the billboards are stepped once a tick too (their color animations, below).
+
+### Color animations
+
+A set's `Tex1` may carry CLUT animations: timed palettes that rewrite some of its colors, in the shared engine's layout
+and timing ([its FORMATS.md](../../engine/gt3r/docs/FORMATS.md), "CLUT animation": group 0 runs from the load, group 1 is
+the start signal, timed to the start's hold). The textures they feed show the animations' colors, not the stored ones.
+45 of the 110 courses carry them: 85 sets in slot 1 and 14 in slot 5 (none in slots 21 and 22); 35 of those courses
+have group 1 animations. Slot 9 has one on the four Route 5 layouts (route5, route5_club and their reverse layouts); no
+course's billboards have any, and no animated model (scripts, above) draws with an animated texture. Seattle Reverse's slot 1 has three such sets (12 animations of group 0, 6 of group 1); one of
+them blinks the orange arrows above the barrier where the track leaves the overpass (set 2's texture 36, shown and gone
+in turn about every half second). The colors it stores there are clear, so without the animations the arrows are not
+drawn; the original shows them lit (a PCSX2 run under the overpass, reference `39-seattle-overpass`).
+
+Ours: `CourseScene` plays the animations of slots 1, 21, 22 and 5, and `RaceWorld` those of the road reflection (slot 9)
+and the billboards (the shared engine's `gt3r::race::ClutAnimations` each), from the start of every run with the
+start's hold as the countdown, stepped with every race step (the hold's too), and uploads the recolored textures once
+per drawn frame. A replay starts them again and steps them with its pictures (a picture is a step of the run).
 
 ## Billboards: `BLBd` (slot 30)
 
@@ -617,7 +967,9 @@ The draw rules are the shared engine's (read in this program, 0x3B88C8 with 0x49
 when its gain and size are over 0 and it is further than 1 m, in its colour x attenuation x the halo gain x 0.5 (**not** D
 or I), depth-tested; a bar lamp only the halo, drawn through the 2 x 2 matrix with columns H (x, y) and H b / |x| (-y, x) of
 its projected axis x (scaled (a - b) + b / |x|), as Gran Turismo 3's. The glows are depth-tested at full visibility in the
-several-view draw (race +0xA30) and weighed by the occlusion queries otherwise. ❓ The engine draws the bar halo as an ellipse
+several-view draw (race +0xA30) and weighed by the occlusion queries otherwise. Here the occlusion box is a grid of rays
+against the scenery and the bodies of the cars the view draws (`CarVisual::occluder`: the body's opaque triangles at its
+nearest level), so a car hides the lamps behind it. ❓ The engine draws the bar halo as an ellipse
 along the screen's axes (its own note), not turned with the lamp's axis. See "The picture's scale" for their strength.
 
 ## Cones and boards: `GDGT` (slot 47) and the road's gadget records
@@ -642,9 +994,21 @@ height is not where the body stands: the set-up drops it onto the road file's su
 level above the road (Infineon's 26 at 25.83 or 20.42, over a road 1.2 to 29 m lower, Tsukuba's pit cones at 11.20 over 9.6 to
 10.1, Laguna Seca's two boards at 0 over a road at -16.8 and -15.7); the program's bodies in the reference's saved
 states (26-endurance `fc_pitwindow_00`, 24-arcade-grids `state_laguna_seca_ka_prerace`) sit on the road file's surface,
-as ours do, within 5 mm on all 18 and 34. Their shadows: model 2k + 1 thrown along the light
-onto the road's plane under the body (0x3E4968; on the level it stands on where that is above the road file's surface), the
-alpha by the light on the road there (0x3983E0); the body's lights scaled by it too (0x398058).
+as ours do, within 5 mm on all 18 and 34. Their shadows (0x3E4A28, a body at a time): only while 0x621D24 is set, which
+the race's course pass sets (0x33ED28 in the one-view draw, 0x340170 in the several-view draw) when `Env0` +0x10 bit 11
+(0x800, scene light 0) is on and RaceOrganization +0xE0 is 0 (❓ what that is), storing `Env0` +0xAD0 (scene light 0's
+vector) as their light (0x3E50E0); the car shadows' angles are not used. Model 2k + 1 is thrown along that vector onto the
+road's plane under the body (0x3E4968: a projection from the plane and the negated vector, with the same w for every point,
+so the vector's length and sign do not change where a point lands; no test of how glancing the light is), on the level it
+stands on where that is above the road file's surface, with the projection change at 0.005 (0x49AB58). Its color factor is
+(1, 1, 1, f) (0x4A60E0), f = ((+0xAB0 - +0xAB8) s + +0xAB8) t (0x3983E0) with s and t the road's two values under the body
+as the set-up keeps them (0x3E29F8: x 255, held to 0..255, as bytes; read back / 255): not divided by +0x38 and not held
+to 1 there. +0x38 is 2.0 on all 110 courses and +0xAB0 up to 2.0 (Tsukuba 2.0, Laguna Seca 1.8, Infineon 2.0), so f
+reaches 2. ❓ How f becomes the shadow's opacity (the shadow model's vertex alpha; 0x49F0F0 hands the factor to the model
+program with 255) is not read, so whether the opacity is f, f / 2 or f held at 1 is open. The body's lights are scaled by
+s and t too (0x398058). Bit 11 is off on route5, paris_rally and lasvegas (no cone shadows there); +0xAD0 is of length 1 on
+most courses but 0.047 on Laguna Seca, 11.3 on Infineon and 15.0 on `ss_shibuya` and `ss_times`. Prologue has the same
+gate (0x37E7E0, 0x37F364).
 
 ### Cones and boards: the bodies
 
@@ -710,12 +1074,12 @@ Code: `runway.*`. All 110 roads read (`gt4tool runway-survey`). Offsets from the
 0x42 u16 lamp numbers       0x6C u32 -> s16[]; 0x50 u16 the numbers in a list
 0x44 u16 gadgets            0x70 u32 -> 0x20 bytes each
 0x46 u16 vertices           0x74 u32 -> 0x10 bytes: f32 x, y, z, s16, u8, u8
-0x48 u16 triangles          0x78 u32 -> 0x0C bytes: u16 x3 vertices, u8, u8 kind, u32 flags
+0x48 u16 triangles          0x78 u32 -> 0x0C bytes: u16 x3 vertices, u8, u8 kind, u32 its walls (below)
 0x4A u16 clusters           0x7C u32 -> 0x10 bytes: u16 triangles, u16 lookup count, u16 lookup
                                          first, u16 0, u32 -> u16 triangle numbers[]
 0x4C u16 tree depth         0x80 u32 -> the tree
 0x4E u16 wall vertices      0x84 u32 -> 0x10 bytes: f32 x, y, z, u32 tag
-0x88 u32 wall lookups       0x8C u32 -> s16[]
+0x88 u32 wall lookups       0x8C u32 -> s16[]: wall vertex numbers, in runs the triangles name
 0x52 u16 pit stops          0x90 u32 -> as grid places (the pit's stands: the air hoses hang there, pit_scene.md)
 0x54 u16 sections           0x9C u32 -> the sections, 0x20 bytes each: f32 start, f32 goal (distances along
                                          the course), then u16 ❓, u16 (a count of 1 on these) and three
@@ -727,8 +1091,10 @@ Code: `runway.*`. All 110 roads read (`gt4tool runway-survey`). Offsets from the
   0 on 57% of the triangles, the tarmac; 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12 the rest; 2, 3, 4
   and 6 are the soft ones, sand and grass, by the program's table). Its byte +0x07 is a set of
   flags: bit 0 the pit lane, bit 1 wet (the wheel is then on the material's wet variant:
-  [specs/physics.md](../specs/physics.md) "The ground"); ❓ bits 2-5. Triangles are wound so
+  [specs/physics.md](../specs/physics.md) "The ground"), bit 2 the stopping box on license tests,
+  bit 5 fallen leaves that a sliding wheel throws up ("The sparks and the leaves" there). ❓ Bits 3 and 4. Triangles are wound so
   that (b - a) x (c - a) points up.
+- **A vertex's +0x0C** is -1 on the 101 roads without lamps; on the lamps' roads, where its lamp list begins (below).
 - **A vertex's bytes** +0x0E / 255 and +0x0F (bits 0-6) / 127 are **the light on the road**, the sun's and the sky's: the
   road query interpolates them across the triangle (1 and 1 in the open, 0 under a roof). They scale the lights of a car on
   it ("The light on a car" above) and the shadow the light throws. 0x38E7F8; `Runway::light_at`, `race/car_light.*`. (Here: at
@@ -739,17 +1105,66 @@ Code: `runway.*`. All 110 roads read (`gt4tool runway-survey`). Offsets from the
   numbers at +0x6C (+0x42 of them), +0x50 (6) to a list. A car takes the list of its triangle's first vertex: each lamp's
   strength 1 / (c0 + c1 r + c2 r²), times cos^exponent inside its cone, 0 outside; the four strongest light it (ambient,
   diffuse and specular times the strength), the Env0's global ambient with them. 0x38E7F8, 0x3E6C60. ✔ By eye: Special Stage
-  Route 5's tunnel (`route5_night_chase`). Each throws a shadow (0x38F168). ❓ Not built: their highlights (0x38F5D0, +0x140).
+  Route 5's tunnel (`route5_night_chase`). Each throws a shadow (0x38F168), and up to six are drawn into the cars' reflection picture ("The lamps' highlights in the
+  cars' reflection picture", above).
 - **The tree** finds the triangles under a point. It is a full binary tree of the given depth
   stored one byte per node, depth first with the left subtree before the right: bits 0-5 a
   place p, bits 6-7 the axis (0 x, 1 y, 2 z). A node splits its box (the root's is the bounds)
   at min + (max - min)(p + 0.5) / 64; the leaves, left to right, are the clusters, each a list
   of triangles. Checked on every course: a triangle's centre leads to a cluster that lists it.
+  The bounds (+0x20, +0x2C) are the vertices' own on all 110 roads.
+  Where the tree splits by height, `Runway::height_at` checks every level in the ground cell
+  and takes the highest surface below or at the query limit. At Mid-Field Raceway, around
+  1,635 m into the lap, the sunlit approach to the tunnel crosses a shaded road about 23 m below.
+- **How the trees are made** (measured on the US disc's 110 roads; `runway_build.*` `rnw4_tree`): a node holds the
+  triangles whose bounding box reaches into its box. Its axis is the one along which those triangles' bounding boxes
+  reach furthest (z, then y, then x when two reach as far; y is chosen at 64 nodes, on capri, midfield, route5 and their
+  reverses); the
+  triangles are put in order of their centres (the mean of the corners) along it, and the place is the 64th of the box
+  below the middle of the centres, floor((m - min) / (max - min) x 64) held to 0..63, m the mean of the two middle
+  centres, each first held inside the box. A triangle goes left when its least value along the axis lies below the
+  split, right when its greatest lies at or above it (both when it straddles it), in the order the node put them, so a
+  cluster lists its triangles by their centres along its last split. The depth is the least that leaves 30 triangles a
+  cluster or fewer on average (the clusters' lists' lengths summed over their number: 19.0 to 30.0 on the disc, one
+  level less 30.1 to 49.0). These rules, in double precision, give 92 of the 110 trees byte for byte (the others differ
+  at 1 to 19 nodes, a split's place one 64th apart where the middle falls almost on a 64th, as single-precision
+  sums would place it); 86 roads come out byte for byte with their clusters, the rest have ties among equal centres in
+  another order, or the few clusters about those nodes.
+- **The clusters' checkpoint lists** (cluster +0x02 count, +0x04 first, into the checkpoint lookups at +0x64) are the
+  checkpoints whose stretch to the next one the distance along the course (`RoadGround::course_distance`, 0x3955E8)
+  tries for a point in the cluster. The lookups start with every checkpoint in order (0, 1, ... n - 1), so a list of
+  consecutive checkpoints is a run of them; the lists that are not (crossings, the lap's end) follow. Every stretch
+  that one of the cluster's triangles overlaps seen from above is in the cluster's list, with more: often the stretches
+  before and after and, where roads cross or run side by side, others (524 of Tsukuba's 1,024 lists hold more than the
+  stretches their triangles overlap); ❓ the rule that gives exactly the disc's lists.
+- **The section's layout** (all 110 roads): the header, then the tables in an order of their own per course, the float
+  lists, start places, checkpoints, checkpoint lookups, gadgets, lamps and lamp numbers in various orders, then always
+  the vertices, the triangles right after them, the tree right after those, the clusters 16-aligned (the table, then each
+  cluster's triangle numbers in cluster order, one after the other), the wall vertices 16-aligned, the wall lookups, the
+  pit stops and the sections (one road, ❓, puts the wall vertices and lookups after the sections). +0x08 is where the
+  data ends (the section's size less its padding, which reaches 112 bytes). The words at +0x94 and +0x98 are small
+  numbers, not offsets ❓. A section record's words +0x10..+0x1C are offsets into the section (to its places).
 - **Walls** are closed chains of the wall vertices in order. A chain's first vertex has its
-  length in the tag's low 16 bits, and its last vertex minus (length - 1) there: the link to
-  the chain's next vertex, as in Gran Turismo 3's wall points, whose collision step reads these
-  records as they are (the tag's high half its flags: bit 0 a corner vertex, bit 1 a sensor
-  edge). ❓ the wall lookups.
+  length in the tag's low 16 bits, and its last vertex minus the length there (all 369 chains of the US disc), as in
+  Gran Turismo 3's wall points, whose collision step reads these records as they are (the tag's high half its flags:
+  bit 0 a corner vertex, bit 1 a sensor edge; 0 on 163,832 vertices of the US disc, 1 on 2,887). **The wall lookups** are the wall vertices near each triangle: a triangle's +0x08 holds its run of them, the
+  first in bits 0-23, the count in bits 24-31 (0: none; 1,107,861 of the US disc's 1,630,614 triangles have one), and the
+  collision step tests the walls that start at those vertices (0x3E6A58, `sim/collide.cpp`).
+- **The wall lookups' rule** (`rnw4_triangle_walls`, `rnw4_wall_lookups`; measured on the US disc): a triangle lists
+  wall vertex k when the wall from k to the chain's next vertex comes within 8 m of the triangle seen from above (its
+  edges included), in ascending order: the same set for 99.29% of the 1,630,614 triangles. The table starts with every
+  wall vertex in order (0, 1, ... n - 1; all 110 roads), so a run of consecutive vertices is found there; the other lists
+  follow, each found where the table holds it already or added at its end (the disc's tables come out this way on 5
+  roads, 82% of the runs at their places). A changed wall remakes the lists of the triangles within reach of the
+  segments that moved, came or went; the others keep their runs (renumbered with their vertices).
+- **The checkpoints' rules**: a checkpoint's middle is the mean of its ends, rounded once from double precision (all
+  12,519 of the US disc); its distance is the previous one's plus the 3D distance between their middles (within 2 mm),
+  from the checkpoint that had a distance before (or the first); the lap (+0x14) is the sum round the ring of middles on
+  a course whose lap is that sum (within 1%), and stays the given one on the others (the gymkhanas, `fisco_slalom`,
+  `lasvegas` and `ss_louisburg`, whose length is about half of it). With a new lap, the start and goal (+0x18, +0x1C),
+  the float lists' values and the sections' start and goal keep their share of the lap: the first float list holds the
+  split points, which put a car at the start on lap 0 only behind every one of them and behind the lap's half
+  (`race::start_crossings`).
 - **Checkpoints** are gates across the whole course, wider than the road (37 m on Tsukuba, up
   to 140 m on the Circuit de la Sarthe, with the pit lane and whatever lies beside the road
   inside), so their middles are not the road's middle. Their heights are not the road's
@@ -792,6 +1207,13 @@ on the US disc, `gt4tool ai <disc> survey`). A table of 32 u32 section offsets (
   heading in the low half of the last word in 1/4096 of a turn). ✔ 14 of them (the special
   stages `ss_*` and `testcourse_100m`) carry the same line section, which does not lie on their
   roads; the other three are the gymkhanas' spirals'.
+  **The lines' rules** (`runway_layout.*`, measured on the US disc's 93 ADLN files): a point's heading is the direction
+  the line arrives at it: after a straight the chord from the point before (98.2% within 0.001 rad), after an arc its
+  start heading mirrored about the chord (100%); the arc's radius is chord / (2 sin(half its turn)), signed by the turn
+  (the 90th percentile within 1 mm, the sign at 100%). A point on the one before it has no heading (NaN, 0xFFC00000:
+  Sarthe's pit line). The first point of a line that does not close takes the chord to the next point. The section:
+  the header, the table of 8 line offsets at 0x30, the lines one after the other from 0x50, the section padded to 0x80
+  ahead of the driver sets.
 - **Slots 2 to 5, the driver sets**, 0x80 bytes each (only the first 0x30 used), one per
   driveline class. ✔ All 110 files have all four; the bytes are in [specs/ai.md](../specs/ai.md)
   §3.1.
@@ -800,6 +1222,15 @@ Line roles and counts: [specs/ai.md](../specs/ai.md) §2.1. Every course has lin
 
 ## The license tests' lines: `crs/bestline/`
 
-128 model sets (`MDLS`), one per license test, named as the test's event (`jpl0a0001` ..; the
-regions jp, kr, uk, us x the lessons l0a, l0b x 16): the driving line drawn on the road in the
+Model sets (`MDLS`), one per test of the B and A licenses, named as the test's event (`usl0b0001` ..: the
+US disc's 128 are the regions jp, kr, uk, us x l0a, l0b x 16; the Japanese and Traditional Chinese discs have jp
+alone, the Chinese one cn too): the driving line drawn on the road in the
 license tests (the race view's step 5 above). Not used by the drivers.
+
+The license race loads its test's (0x3BCAE0, into the course object's +0x18) and the race view draws all its models after the
+scenery while the course object's +0xB4 is on (RacePS2Base::vf110, 0x3403B8); the mirror has its own scenery draw and no line.
+Every start of the race, a replay's too, sets the switch to the race information's +0xF0 (RaceLicense::vf38 0x3BC208 →
+0x33CE70): 1 in a demonstration watched from the test's page (0x11D270) and in a recording played from the title (0x10BBB0), else
+0, the run behind the page (0x11D1B8) included. The best line's button (R3) turns it over in the race's step (0x33C5B0). Ours:
+`CourseScene::load_driving_line`, the race screen's `start_driving_line` (a saved test's run played in the Replay Theater starts
+without it); the button does nothing in a replay of the run just driven.

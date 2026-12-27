@@ -17,6 +17,7 @@
 //
 // Which banks a car plays comes from the car database as the game reads it:
 //   sound/engine/<id>           id: the car's ENGINE row, u16 at +0x18
+//   sound/exh<n>/<id>           on Gran Turismo 4 Spec II's disc, in place of the next: n the MUFFLER row's byte
 //   sound/<variant>/<id>        variant: "normal" or "turbo" (the car's TURBINEKIT row has a
 //                               non-zero byte at +9) and the MUFFLER row's byte at +6 (0..3)
 
@@ -25,12 +26,15 @@
 #include "gt4r/audio/race_tables.h"
 #include "gt4r/audio/sound_driver.h"
 #include "gt4r/audio/sound_library.h"
+#include "gt4r/race/exhaust_flames.h"
 #include "gt4r/race/simulation.h"
 
 #include <array>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 
 namespace gt4r::db {
 class SpecDb;
@@ -54,6 +58,8 @@ struct CarSoundFiles {
     static std::string variant_name(int index); // index: muffler + 4 for a turbo
     std::string engine;  // "sound/engine/00123"; empty when the car is not in the database
     std::string exhaust; // "sound/normal0/00123"
+    // Where Spec II's program has a car's exhaust, with a turbo or without: "sound/exh0/00123".
+    static std::string shared_exhaust(int id, int index);
     int variant_index() const { return muffler + (turbo ? 4 : 0); }
 };
 CarSoundFiles car_sound_files(db::SpecDb& db, const std::string& car_label); // as sold
@@ -160,6 +166,30 @@ struct SoundListener {
 // The driving camera of a car: at the car, along its axes.
 SoundListener listener_at(const race::CarState& car, SoundListener::Kind kind);
 
+// The camera's velocity (m/s): its eye less its eye a step ago (0x398D54..0x398DB0), so a camera standing beside the
+// course hears a passing car's full Doppler and one riding on a car its own car's none. Nothing at a cut, where the two
+// eyes are of two cameras: the first step, `cut`, another `view` than the last step's (what the caller tells its cameras
+// apart by) or a jump no camera makes in a step.
+struct CameraVelocity {
+    using View = std::array<int, 8>;
+
+    void reset() { last_.reset(); }
+    std::optional<race::Vec3> step(const race::Vec3& eye, const View& view, bool cut = false, float steps_a_second = 60.0f) {
+        const std::optional<Step> was = std::exchange(last_, Step{eye, view});
+        if (!was || cut || was->view != view) return std::nullopt;
+        const race::Vec3 d{eye.x - was->eye.x, eye.y - was->eye.y, eye.z - was->eye.z};
+        if (d.x * d.x + d.y * d.y + d.z * d.z > 100.0f) return std::nullopt; // (10 m)
+        return race::Vec3{d.x * steps_a_second, d.y * steps_a_second, d.z * steps_a_second};
+    }
+
+private:
+    struct Step {
+        race::Vec3 eye;
+        View view;
+    };
+    std::optional<Step> last_;
+};
+
 // What every car of a race shares.
 struct RaceMix {
     RaceSoundTables tables = RaceSoundTables::flat();
@@ -228,6 +258,10 @@ public:
         int heartbeats = 0; // heartbeats so far (heard or not)
     };
     const Report& report() const { return report_; }
+    // The afterfire's flames this car's steps have started (what the race draws at its exhausts).
+    const race::ExhaustFlames& flames() const { return flames_; }
+    // Back to the flame object's start (a replay of the run steps it again from the recorded inputs).
+    void restart_flames() { flames_.reset(); }
     // The three layer players: the engine's, the exhaust's, the wind's.
     const LayerPlayer& engine() const { return engine_; }
     const LayerPlayer& exhaust() const { return exhaust_; }
@@ -269,7 +303,7 @@ private:
     std::shared_ptr<LiveEngine> live_;
     bool wind_tried_ = false, resolved_ = false;
     int engine_level_ = 0, exhaust_level_ = 0;
-    bool was_afterfire_ = false; // the flame's strength over 0.1 last step
+    race::ExhaustFlames flames_; // the afterfire's flames: the sound's moment and what the race draws
     u32 random_ = 0x2545F491;
     int heart_count_ = 0;
     float heart_phase_ = 0; // the heartbeat's phase (car + 0x788 for a car of category 3)

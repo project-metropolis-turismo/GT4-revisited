@@ -4,6 +4,7 @@
 // (docs/formats/save.md; the natives' addresses there and in docs/formats/menu.md).
 
 #include "gt4r/menu/game_internal.h"
+#include "gt4r/menu/spec_ii.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -67,11 +68,14 @@ void today_on_clock(u16& y, u8& m, u8& d) {
     y = u16(tm.tm_year + 1900), m = u8(tm.tm_mon + 1), d = u8(tm.tm_mday);
 }
 
-std::string date_text(const Bytes& b, size_t o) {
+// A ranking entry's date (0x42E660): year/month/day. Spec II's program (0x31F728) puts the day first unless the region is
+// Japan, Korea, China or Taiwan (0x588E50 on the region's number), and so for every language its language page offers.
+std::string date_text(const Bytes& b, size_t o, bool day_first) {
     const u16 y = u16(b[o] | b[o + 1] << 8);
     if (!y) return "-/-/-";
     char t[32];
-    std::snprintf(t, sizeof t, "%d/%d/%d", y, b[o + 2], b[o + 3]);
+    if (day_first) std::snprintf(t, sizeof t, "%d/%d/%d", b[o + 3], b[o + 2], y);
+    else std::snprintf(t, sizeof t, "%d/%d/%d", y, b[o + 2], b[o + 3]);
     return t;
 }
 
@@ -116,10 +120,14 @@ bool license_all_bronze(Database& d, const GameState& s, const std::string& cat)
     return all_tests(d, s, cat, 16, [](u32, u32 r) { return r != 15 && r <= 11; });
 }
 
+bool license_passed(Database& d, const GameState& s, const std::string& cat) {
+    return all_tests(d, s, cat, 16, [](u32 t, u32 r) { return t == 1 ? r < 13 : (t == 2 || t == 3) && r == 0; });
+}
+
 bool event_aspec_allowed(Database& d, const GameState& s, u8 license) {
     static const char* const kCategories[5] = {"l0b", "l0a", "lib", "lia", "l0s"};
     if (license == 0) return true;
-    return license <= 5 && license_all_bronze(d, s, kCategories[license - 1]);
+    return license <= 5 && license_passed(d, s, kCategories[license - 1]);
 }
 
 void hold_every_license(Runtime& rt) {
@@ -176,6 +184,7 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
     GameNatives* np = &n;
     GameState* s = &n.state();
     auto db = [np]() -> Database& { return np->db(); };
+    const bool day_first = is_spec_ii(n.rt); // (the ranking dates' order, date_text)
 
     // ---- The calendar (GranTurismo4::Calendar; save.md "The calendar").
     auto calendar = std::make_shared<Object>("MCalendar");
@@ -184,14 +193,15 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
         day_to_date(s->today, y, m, d);
         return Value::array({number(y), number(m), number(d)});
     });
-    // Days since the first; with n: modulo n (the used wheels' lists).
+    // Days (weeks) since the first; given n, the remainder by n, C's (0x133288, 0x1331A0: the used wheels' lists, Spec II's
+    // weekly discounts). ❓ By 0 the console traps; here the count itself.
     calendar->method("getElapsedDate", [s](Vm&, const Value&, Args a) {
         const s32 e = s32(s->today - GameState::kFirstDay), m = arg_int(a, 0);
-        return number(m > 0 ? e % m : e);
+        return number(!a.empty() && m != 0 ? e % m : e);
     });
     calendar->method("getElapsedWeek", [s](Vm&, const Value&, Args a) {
         const s32 w = s32(s->today - GameState::kFirstDay) / 7, m = arg_int(a, 0);
-        return number(m > 0 ? w % m : w);
+        return number(!a.empty() && m != 0 ? w % m : w);
     });
     // Every event put is a day passing (0x42F0E0); incDate is a day with nothing in it.
     calendar->method("incDate", [s](Vm&, const Value&, Args) {
@@ -285,21 +295,22 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
     {
         auto cls = make_class(menu, "MCalendar");
         cls->construct = [calendar_value](Vm&, Args) { return calendar_value; };
-        static_fn(*cls, "dateToDay", [](Vm&, const Value&, Args a) { return number(s32(date_to_day(arg_int(a, 0), arg_int(a, 1), arg_int(a, 2)))); });
-        static_fn(*cls, "dayToDate", [](Vm&, const Value&, Args a) {
+        // (The class's functions are the game's calendar's too: the diary asks either for the first day.)
+        const auto both = [&](const char* name, script::NativeFunction fn) { static_fn(*cls, name, fn), calendar->method(name, std::move(fn)); };
+        both("dateToDay", [](Vm&, const Value&, Args a) { return number(s32(date_to_day(arg_int(a, 0), arg_int(a, 1), arg_int(a, 2)))); });
+        both("dayToDate", [](Vm&, const Value&, Args a) {
             int y, m, d;
             day_to_date(u32(arg_int(a, 0)), y, m, d);
             return Value::array({number(y), number(m), number(d)});
         });
-        static_fn(*cls, "dayToWeekDay", [](Vm&, const Value&, Args a) { return number(((arg_int(a, 0) - 5) % 7 + 7) % 7); });
-        static_fn(*cls, "dayToGameDay", [](Vm&, const Value&, Args a) { return number(arg_int(a, 0) - s32(GameState::kFirstDay)); });
-        static_fn(*cls, "gameDayToDay", [](Vm&, const Value&, Args a) { return number(arg_int(a, 0) + s32(GameState::kFirstDay)); });
+        both("dayToWeekDay", [](Vm&, const Value&, Args a) { return number(((arg_int(a, 0) - 5) % 7 + 7) % 7); });
+        both("dayToGameDay", [](Vm&, const Value&, Args a) { return number(arg_int(a, 0) - s32(GameState::kFirstDay)); });
+        both("gameDayToDay", [](Vm&, const Value&, Args a) { return number(arg_int(a, 0) + s32(GameState::kFirstDay)); });
     }
 
     // ---- The race record: a word a race (save.md "Records").
-    auto race_unit = [s](int unit) {
+    auto race_unit = [s](u32* w) {
         auto u = std::make_shared<Object>("MRaceRecordUnit");
-        u32* w = &s->race_units[size_t(unit)];
         auto bits = [w](int at) {
             return std::make_pair([w, at] { return text(kResults[(*w >> at) & 15]); },
                                   [w, at](const Value& v) { *w = (*w & ~(15u << at)) | u32(result_number(v)) << at; });
@@ -340,9 +351,12 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
         return object_value(u);
     };
     auto race_record = std::make_shared<Object>("MRaceRecord");
-    race_record->method("getUnit", [db, race_unit](Vm&, const Value&, Args a) {
-        const int unit = db().race_unit(arg_text(a, 0));
-        return unit < 0 ? Value{} : race_unit(unit);
+    race_record->method("getUnit", [s, db, race_unit](Vm&, const Value&, Args a) {
+        const std::string label = arg_text(a, 0);
+        const int unit = db().race_unit(label);
+        if (unit >= 0) return race_unit(&s->race_units[size_t(unit)]);
+        if (!db().row("RACE", label).empty()) return race_unit(&s->mod_race_units.emplace(label, 0xFFF0u).first->second);
+        return Value{};
     });
     // The license predicates: tests 1 .. 16 (or 15) of a category ("l0b", ...), each by a rule.
     auto all = [s, db](const std::string& cat, int last, auto rule) { return all_tests(db(), *s, cat, last, rule); };
@@ -352,9 +366,7 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
     race_record->method("isLicenseAllSilver", [all](Vm&, const Value&, Args a) {
         return number(all(arg_text(a, 0), 16, [](u32 t, u32 r) { return r != 15 && (t == 1 ? r < 11 : (t == 2 || t == 3) && r < 2); }));
     });
-    race_record->method("isLicensePassed", [all](Vm&, const Value&, Args a) {
-        return number(all(arg_text(a, 0), 16, [](u32 t, u32 r) { return t == 1 ? r < 13 : (t == 2 || t == 3) && r == 0; }));
-    });
+    race_record->method("isLicensePassed", [s, db](Vm&, const Value&, Args a) { return number(license_passed(db(), *s, arg_text(a, 0))); });
     race_record->method("isLicenseAllBronze", [s, db](Vm&, const Value&, Args a) { return number(license_all_bronze(db(), *s, arg_text(a, 0))); });
     race_record->method("canTryLastLicense", [all](Vm&, const Value&, Args a) { return number(all(arg_text(a, 0), 15, [](u32, u32 r) { return r != 15 && r <= 11; })); });
     // isMissionClear("from,to", result): every mission of the range at least that result.
@@ -376,7 +388,7 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
     g.set("race_record", object_value(race_record));
 
     // ---- The license tests' rankings (0x1F8 a test: 10 entries of 0x2C, best first).
-    auto license_unit_value = [s](int unit) {
+    auto license_unit_value = [s, day_first](int unit) {
         auto u = std::make_shared<Object>("MLicenseRecordUnit");
         const size_t base = size_t(unit) * kLicenseUnit;
         Bytes* b = &s->license_record;
@@ -387,7 +399,7 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
             return number(n);
         });
         u->method("getBestTime", [b, entry](Vm&, const Value&, Args a) { return text(arg_int(a, 0) >= 10 ? time_text(kNoTime) : time_text(get32(*b, entry(arg_int(a, 0))))); });
-        u->method("getDate", [b, entry](Vm&, const Value&, Args a) { return text(date_text(*b, entry(arg_int(a, 0)) + 4)); });
+        u->method("getDate", [b, entry, day_first](Vm&, const Value&, Args a) { return text(date_text(*b, entry(arg_int(a, 0)) + 4, day_first)); });
         u->method("getResult", [b, entry](Vm&, const Value&, Args a) { return text(kResults[(*b)[entry(arg_int(a, 0)) + 8] & 15]); });
         u->method("getPassCode", [b, entry](Vm&, const Value&, Args a) {
             const size_t o = entry(arg_int(a, 0)) + 9 + 8 * size_t(std::clamp(arg_int(a, 1), 0, 3));
@@ -432,7 +444,7 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
 
     // ---- The courses' rankings: units kept in order of the course's code, made when first
     // asked (0x433C10, 0x433AA0); the machine tests' four (0x433C98).
-    auto course_unit_value = [s, db](Bytes* b, size_t base, bool speed) {
+    auto course_unit_value = [s, db, day_first](Bytes* b, size_t base, bool speed) {
         auto u = std::make_shared<Object>("MCourseRecordUnit");
         auto entry = [base](s32 i) { return base + 8 + size_t(std::clamp(i, 0, 9)) * 0x30; };
         auto used = [b, base, speed] {
@@ -456,7 +468,7 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
             else std::snprintf(t, sizeof t, "%d%s", int(v * 3.6f * unit.factor), unit.name);
             return text(t);
         });
-        u->method("getDate", [b, entry](Vm&, const Value&, Args a) { return text(date_text(*b, entry(arg_int(a, 0)) + 4)); });
+        u->method("getDate", [b, entry, day_first](Vm&, const Value&, Args a) { return text(date_text(*b, entry(arg_int(a, 0)) + 4, day_first)); });
         u->method("getCarName", [b, entry, db](Vm&, const Value&, Args a) {
             const std::string label = db().label(get64(*b, entry(arg_int(a, 0)) + 8));
             const db::CarEntry* c = db().car(label);
@@ -522,12 +534,20 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
     // ---- Presents given: a bit a race (0 .. 867), then a bit a time present (0x439DC8 on).
     auto present = std::make_shared<Object>("MPresent");
     auto bit = [s](size_t n) -> std::pair<u32*, u32> { return {&s->presents[std::min<size_t>(n >> 5, s->presents.size() - 1)], 1u << (n & 31)}; };
-    present->method("getByRace", [bit](Vm&, const Value&, Args a) {
-        auto [w, m] = bit(size_t(std::max(arg_int(a, 0), 0)));
+    // (A mod event's prize car: its mark by its key, GameNatives::mod_presents.)
+    auto mod_present = [np](size_t i) -> const std::string* {
+        return i >= np->disc_presents && i - np->disc_presents < np->mod_presents.size() ? &np->mod_presents[i - np->disc_presents] : nullptr;
+    };
+    present->method("getByRace", [bit, mod_present, s](Vm&, const Value&, Args a) {
+        const size_t i = size_t(std::max(arg_int(a, 0), 0));
+        if (const std::string* key = mod_present(i)) return number(s->mod_race_units.count(*key) != 0);
+        auto [w, m] = bit(i);
         return number((*w & m) != 0);
     });
-    present->method("setByRace", [bit](Vm&, const Value&, Args a) {
-        auto [w, m] = bit(size_t(std::max(arg_int(a, 0), 0)));
+    present->method("setByRace", [bit, mod_present, s](Vm&, const Value&, Args a) {
+        const size_t i = size_t(std::max(arg_int(a, 0), 0));
+        if (const std::string* key = mod_present(i)) return s->mod_race_units[*key] = 1, Value{};
+        auto [w, m] = bit(i);
         *w |= m;
         return Value{};
     });
@@ -562,7 +582,7 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
     used->property("week", [s] { return number(s32(s->used_week)); }, [s](const Value& v) { s->used_week = u32(v.kind == Kind::Int ? v.i : s32(v.as_float())); });
     g.set("used_car", object_value(used));
 
-    // ---- Favorites: in the order added, 30 at most (0x4303B0 on).
+    // ---- Favorites: in the order added, 30 at most (0x4303B0 on); append answers whether it was added (0x1C01D0).
     auto favorite = [](std::vector<std::string>* list) {
         auto f = std::make_shared<Object>("MFavorite");
         f->method("clear", [list](Vm&, const Value&, Args) {
@@ -572,9 +592,9 @@ void install_records(GameNatives& n, Object& g, script::Module& menu) {
         f->method("has", [list](Vm&, const Value&, Args a) { return number(std::find(list->begin(), list->end(), arg_text(a, 0)) != list->end()); });
         f->method("append", [list](Vm&, const Value&, Args a) {
             const std::string l = arg_text(a, 0);
-            if (l.empty() || std::find(list->begin(), list->end(), l) != list->end() || list->size() >= GameState::kFavoriteLimit) return number(-1);
+            if (l.empty() || std::find(list->begin(), list->end(), l) != list->end() || list->size() >= GameState::kFavoriteLimit) return number(0);
             list->push_back(l);
-            return number(s32(list->size()) - 1);
+            return number(1);
         });
         f->method("remove", [list](Vm&, const Value&, Args a) {
             const auto it = std::find(list->begin(), list->end(), arg_text(a, 0));

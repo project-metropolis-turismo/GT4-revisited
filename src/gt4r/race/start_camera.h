@@ -8,6 +8,7 @@
 #include "gt4r/formats/course/runway.h"
 #include "gt4r/race/drive_camera.h"
 #include "gt4r/race/start_camera_prologue.h"
+#include "gt4r/sim/step_rate.h"
 
 #include <array>
 #include <string>
@@ -58,8 +59,8 @@ MotionPose motion_pose(const MotionClip& clip, float t);
 // clip while 4 s or more remain, then one clip a second.
 class StartCamera {
 public:
-    // `grid`: the course's start place 0 (the long clip's anchor); `car`: the followed car where the
-    // camera begins (the other clips' anchor).
+    // `grid`: the course's start place 0 (the race's long clip's anchor); `car`: the followed car where
+    // the camera begins (the anchor of the race's other clips and of all the replay's).
     void begin(const CameraMotion* motion, bool replay, int hold_steps, const course::Runway::Place& grid, const CarState& car);
     // Prologue's (its courses have no motions): the path of slot 45 or 46 on the hold's count.
     void begin_prologue(const ReplayScript* script, bool replay, int hold_steps) {
@@ -69,10 +70,12 @@ public:
     // Once a step. False once the camera has run its time (the race's own view follows).
     bool step();
     bool active() const { return prologue_.active() || (motion_ && left_ > 0); }
-    // The view now; false when the camera has no shot. `car_body`: the followed car's body frame now (Prologue's path runs in it).
-    bool pose(ViewPose& out, const gt3r::render::Mat4* car_body = nullptr) const;
-    // The seconds of the dissolve this step begins (Prologue's; 0 none).
-    float dissolve() const { return prologue_.dissolve(); }
+    // The view now; false when the camera has no shot. `car_body`: the followed car's body frame now (Prologue's path runs in it),
+    // `grid_place` its place on the grid (Prologue's path by it).
+    bool pose(ViewPose& out, const gt3r::render::Mat4* car_body = nullptr, int grid_place = 0) const;
+    // The seconds of the dissolve this step begins (0 none): Prologue's, or the race's motion ending (1 s, its last picture
+    // fading over the race's own view; a replay's ends without one).
+    float dissolve() const { return prologue_.dissolve() > 0 ? prologue_.dissolve() : dissolve_; }
     // Which clip plays (-1 none).
     int clip() const { return clip_; }
     float clip_time() const { return t_; }
@@ -84,8 +87,10 @@ private:
     const CameraMotion* motion_ = nullptr;
     bool replay_ = false;
     int left_ = 0; // steps
+    sim::StepRate rate_; // (the race's, as it began)
     int clip_ = -1;
     float t_ = 0;
+    float dissolve_ = 0;
     course::Vec3 grid_pos_, car_pos_;
     float grid_heading_ = 0, car_heading_ = 0;
 };

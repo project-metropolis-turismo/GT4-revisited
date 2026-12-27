@@ -13,6 +13,7 @@
 #include "gt4r/race/simulation.h"
 #include "gt4r/sim/ai/drivers.h"
 #include "gt4r/sim/ai/pit_flow.h"
+#include "gt4r/sim/step_rate.h"
 
 #include <array>
 #include <optional>
@@ -20,6 +21,10 @@
 #include <utility>
 #include <span>
 #include <vector>
+
+namespace gt4r::sim::suspend {
+struct PitsAccess; // (sim/suspend_snapshot.cpp)
+}
 
 namespace gt4r::sim::ai {
 
@@ -41,7 +46,7 @@ struct PitHooks {
     std::function<void(size_t car, int wheel)> new_tire;
     // The car's tires as the race keeps them (cond + 0xFB20 + 2 i: front, rear kind), for the stops' record.
     std::function<std::pair<int, int>(size_t car)> tires;
-    // The race display's events (0x35E000): 1 the car into the pits, 6 out of them.
+    // The race display's events (0x35E000): 1 for every car's stop, 6 for START on the way out in A-spec.
     std::function<void(size_t car, int event)> display_event;
     // The car stopped in its box (0x363560: the standing state where it is), `heading` the box's (radians); and turned to it at the
     // stop's next step (F +0x570).
@@ -77,6 +82,9 @@ struct PitRace {
     bool pit_menu = true; // the race's pit menu (its virtual +0x120) for the player's and the B-spec car (Gran Turismo mode)
     u8 refuel_rate = 20; // the program's byte 0x620E25 (x 0.1 a second), read by PitStops' constructor
     u8 mode = 0;         // the conductor's mode (K +0xCBDC): 0 a race, 1 a B-spec race, 2 a B-spec race's replay
+    // Each car's place for its box (none: its number). An online race's: its place on the race's grid, the same on every
+    // machine, where each machine's own car is its car 0.
+    std::vector<int> box_places;
 };
 
 class PitStops {
@@ -123,7 +131,7 @@ public:
     const PitCar& car(size_t i) const { return cars_[i]; }
     PitCar& car(size_t i) { return cars_[i]; }
     // The pit message (F +0x5FA) for the race display: 0x35ACD8's codes.
-    int message(size_t i) const { return cars_[i].status; }
+    int message(size_t i) const { return flow_.shown(cars_[i]); }
     // The stops each car made (0x35AD10: cond + 0xD9E4 + 2 i) and the record of its last four, newest first (cond + 0xD9F0 +
     // 8 i: the lap of the stop, 0x343B50; + 0xDA20 + 8 i: the tires fitted, front and rear, -1 none).
     int stops(size_t i) const { return stops_[i]; }
@@ -141,7 +149,9 @@ private:
     PitLine line_;
     PitHooks hooks_;
     PitRace race_;
+    StepRate rate_ = StepRate::current(); // (the race's, as it was set up)
     bool japan_ = false; // SCPS-17001 v1.05's program
+    bool online_test_ = false; // SCUS-97436 v1.00's (its lines' count, 0x20F188, answers 0 in a race without pit stops)
     std::vector<PitCar> cars_;
     std::vector<F> last_d_;
     std::vector<int> last_lap_, stops_, lap_state_;
@@ -153,6 +163,8 @@ private:
     std::vector<bool> default_choice_; // a choice to take at the step's input (a B-spec car's wait ran out: 0x35BF08)
     std::vector<std::optional<Choice>> pending_;
     std::vector<bool> took_default_, recorded_; // the last step's wait ran out; a car driven by a recording
+
+    friend struct gt4r::sim::suspend::PitsAccess;
 };
 
 } // namespace gt4r::sim::ai

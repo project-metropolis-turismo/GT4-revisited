@@ -126,6 +126,7 @@ public:
         static Value boolean(bool v) { Value x; x.kind = Bool, x.n = v ? 1 : 0; return x; }
         static Value string(std::string v) { Value x; x.kind = String, x.s = std::move(v); return x; }
         double to_number() const;
+        int to_int(int fallback = 0) const; // for host arguments, including text in a row index's place
         bool truthy() const;
         std::string to_string() const;
     };
@@ -136,6 +137,7 @@ public:
         const StrobeMovie::TextField* text = nullptr;
         std::string words;    // a text field's text now
         std::string external; // a picture the host draws (its instance's name, else its clip's, else "_EXT"), centred on the origin
+        const StrobeMovie::External* box = nullptr; // its box about the origin
         float m[6] = {1, 0, 0, 1, 0, 0}; // x' = m0 x + m2 y + m4, y' = m1 x + m3 y + m5 (canvas units)
         float mul[4] = {1, 1, 1, 1}, add[4] = {0, 0, 0, 0}; // colour = c x mul + add (0..1)
         bool clipped = false;                             // only inside `clip` (a mask track's box, canvas units)
@@ -153,12 +155,17 @@ public:
     void go_to(int frame);
     // Time passes: a movie frame for every 1/fps seconds.
     void advance(float seconds);
+    // Drawn between frames: a playing clip's tracks are drawn part way to their next frame's place and colour,
+    // by the time passed since the last frame (the program draws whole frames only). Off by default.
+    void smooth(bool on);
     // A key (Flash's codes: 0x25 left, 0x26 up, 0x27 right, 0x28 down, 0x20 accept, 0x1B cancel).
     void key(int code);
     // A mouse or a finger on the canvas (canvas units; not the program's, whose pad drives a virtual pointer):
     // the button whose hit area is under it takes the focus (a hover, or a tap on a button not focused, its
     // focus conditions run), a tap on the focused button presses it as accept does. True when one is under it.
     bool point(float x, float y, bool tap);
+    // Whether a button's hit area is under (x, y) on the canvas (nothing changes).
+    bool button_under(float x, float y) const;
     // A button's hit area on the canvas (x0, y0, x1, y1) by its instance path ("DEFAULT"; empty: the focused
     // one), for tests and tools. False when there is none.
     bool button_box(const std::string& path, float box[4]) const;
@@ -186,5 +193,11 @@ private:
     std::unique_ptr<Impl> impl_;
     bool nav_v_ = true, nav_h_ = true;
 };
+
+// A text field's box on the canvas as the program hands it to its text renderer (0x479CA0 through 0x473900): the
+// field's whole box, no margin inside it, its top left corner and its width and height each cut to a whole unit
+// (toward zero). The text renderer puts the first line's baseline the font's ascent below the box's top
+// (0x491418, the box mode with the text at the top). x, y, w, h.
+std::array<float, 4> text_field_box(const StrobePlayer::Draw& d);
 
 } // namespace gt4r::race

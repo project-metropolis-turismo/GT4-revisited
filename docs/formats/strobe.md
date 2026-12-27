@@ -103,7 +103,7 @@ index (+0x14); u16 height in twips (+0x16; 320 = 16 px); u16 ❓; u8 flags (+0x1
 loader once translated); u8 align (+0x1B; 2 in every field here: centered in the box ❓ by Flash's
 numbering 0 left, 1 right, 2 center); +0x1C..0x21 ❓ margins/indent (0); s16 leading in twips (+0x22;
 40); list ❓ (variable name, empty); list text (+0x2C; the count includes the NUL). Read by the drawing
-routine 0x479CA0.
+routine 0x479CA0 (where its text lands: "Playing" below).
 
 **Button** (0x14): u16 x4 sprite indices for the states **up, over, down, hit area**; u16 0; u16 union of
 the condition masks; list conditions (4 each: `{u16 mask, u16 action block}`; Flash's bits: 0x01 the
@@ -179,6 +179,16 @@ no fade). The rows appear one frame after the panel.
   row's focus sets `_root.sel = 0`.
 - A key-down clip event on the `BRIGHTNESS` instance: `s = _root.getSel()` (the slider named by `sel`,
   0 for none); key code 37 (left) calls `s.dec()`, 39 (right) `s.inc()`.
+
+### Ours: SUSPEND
+
+`race/pause_suspend.*` adds a row to the parsed movie where the race can be suspended ([suspend.md](suspend.md)); the file
+is not changed. The row is EXIT's sprite and button again with the word SUSPEND, in EXIT's place in each of the four
+menus; EXIT and what is under it move down 30, and the panel and its lower corners with them. Its press goes to
+`SUSPEND_CONFIRM`, frames added after the last: `CONFIRM`'s page with our question, OK (the focus;
+`EXIT_MENU("suspend")`) and CANCEL (back to `topMenu`). A movie not laid out this way is left as it is.
+Only the new fields get translated when the movie is made. The Japanese and the two Chinese releases get our words
+(`suspend_word`: JP 中断セーブ, TW 存檔點, CN 存档点 and their questions), other languages the English.
 
 ## The pause as the program drives it
 
@@ -364,8 +374,12 @@ the callback 0x3EBE28 -> 0x3AEAE8: the race's text table, the one the race displ
   menus' fonts (`font/menu.fnt`) by the font string `name#palette*x%,y%` (palette 1, the plain
   glyphs, when none is given), the glyphs at their own pixel size (scale 1) times the font string's percentages and the
   instance's scale, laid out by Gran Turismo 4's own text layout (`menu/text_layout.h`: its pair
-  spacing and space) in the field's box less its 2-unit gutter, aligned as the field says, the first
-  line at the box's top; the words looked up in the race's text table. A picture is placed at the size the
+  spacing and space) in the field's box, aligned as the field says, the first line's baseline the font's ascent
+  below the box's top (the program's 0x479CA0 gives its text renderer the field's whole box, no margin inside it,
+  its corner, width and height each cut to a whole unit; the renderer's box mode 0x491418 places the line so; ✔ the pause rows'
+  words against their plates on the reference pictures, within a unit); a line's width, by which it is centered or ends at the
+  box's right, is its whole pen (the renderer's +0x68 is 0 in a race: 0x491418 takes 0x491220, not the menus' 0x491028, which
+  takes half a space off; ✔ the results' title and times on the online public test and the US disc's pictures); the words looked up in the race's text table. A picture is placed at the size the
   movie's texture list gives (a power of two, 128 x 64), the set's texture (its own size, 99 x 34)
   at its top left: the fill matrices map the list's size.
 
@@ -379,14 +393,26 @@ player's row `cb_playerrank()`, else 2), the name (`cb_getname(row)`) and the ti
 (`cb_gettime(row)`); `cb_isvisible(row)` hides the rows past the field. Frame 20 stops with an
 invisible full-screen button whose press asks `cb_EnableExit()`, plays `ok` and plays on; frame
 30 calls `cb_raceexit()` (the run ends). Here the callbacks answer from the race's results
-(`RaceFlow::results`): rows in finishing order, times written `M'SS.mmm`. 🔎 Rows not yet fixed
-show the movie's placeholders ("car name", "00:00"); ❓ whether the program hides them.
+(`RaceFlow::results`): rows in finishing order, times written `M'SS.mmm`. Every row starts as a
+running car's (0x3E0530, from ResultArcade::vf2): no car, its time the race text's `Running`
+("Running..." on the US disc), its changed mark set; a car's finish writes its time over it, so the
+cars still racing show their names and "Running..." (✔ the original's results over a race not yet
+over). The program steps the movie by 1/60 s a tick (ResultArcade::vf4 → 0x475488: its clock += the
+step x the header's 12 frames a second, a movie frame each time it reaches 1), no frame between. GT4 Revisited steps it the same way and draws the page between frames
+(`StrobePlayer::smooth`): each track of a playing clip is drawn part way to its next frame's key
+(place, scale, turn and colour) by the time since the last frame, so on a 60 Hz display the rows
+slide and fade in about 60 pictures a second instead of 12. The frames, their scripts and their
+timing stay the program's.
 
 
-## The license test's results (`menu/US/result_license.strb`)
+## The license test's results (`menu/<language>/result_license.strb`)
 
-`ResultLicense::vf12` (0x3E1BF8) names `result_license.strb` (the US disc has it in `menu/US/`, a
-larger one in `menu/`). 232 root frames: frame 0 asks `PrizeLevel()` (0 gold, 1 silver, 2 bronze, 3
+`ResultLicense::vf12` (0x3E1BF8) names `result_license.strb`, in the menus' language's folder: the US
+disc's in `menu/US/`, the Japanese disc's in `menu/JP/` (its only language folder there; its words in
+Japanese, "失格です" for FAIL, "リトライ" for RETRY), Europe's in `menu/GB/`, `menu/FR/` and the rest.
+Every Gran Turismo 4 disc also has a larger one in `menu/`, byte for byte Prologue's own page
+(Prologue's disc has only that one); the app reads it on Prologue's disc only
+(`race::license_results_paths`). 232 root frames: frame 0 asks `PrizeLevel()` (0 gold, 1 silver, 2 bronze, 3
 failed) and, unless it is 3, plays on at the label `PASSED` (frame 72); frames 1-71 are the FAIL
 page. Its first track is a picture the program supplies (kind 7, no name): **the race's live
 picture**, 300 x 225 at its scale, which starts at 2.13 (the whole frame) and shrinks to (214, 239)
@@ -398,7 +424,8 @@ bronze time ("1'33.366" and "+1'22.066" in the original's B-1 run, 05-gtmode `37
 conductor's result word +0x88 to -1 and its time +0x8C to none, 0x157529FF, and pushes event 10; on that event 0x3E1EA0
 writes the page's time from +0x8C and a gap only beside a time). The test page's Best is the visit's best graded time
 whatever came after it (race_flow.md "BestTime"; ✔ ours by picture, a pass then a rule fail: the FAIL page's dashes, then
-"Best: 0'10.664"); ✔ 27-license-fails `b1_fail_page_after_wall.png`), the test's title (`GetTitle()`, "License B-1"), the FAIL picture,
+"Best: 0'10.664"); ✔ 27-license-fails `b1_fail_page_after_wall.png`), the test's title (`GetTitle()`: the race words' word for its class and its number, "%s%d", "License B-1", "Permis B-1" in
+French: ✔ Spec II's B-1 in both), the FAIL picture,
 then RETRY and EXIT (`EXIT_MENU("retry")` / `EXIT_MENU("exit")`, the RETRY row named `DEFAULT`).
 The movie's pictures the program draws are listed in the header (+0xB8: 0x18 bytes each, f32 x0, y0,
 x1, y1 the box about the track's origin, u32 name, u32 length), an external track's index naming one:
@@ -415,7 +442,11 @@ light set 0x66 alone, 0x65, 0x67 and 0x68 off: ambient 0.3, diffuse 0.5, specula
 view matrix of the moment into the record's +0x60, the parameter the course's scene lights take from Env0 +0xAD0 (0x397F18):
 a light from above the trophy, whose camera sits at the origin); ✔ by picture against the original's bronze, 18-round4-gt `license_b1_whole_test_page_to_bronze_result.mp4`:
 copper, light and dark faces), through a lens 50 degrees high (0x49AC00:
-0.1 .. 100 m, the 640 x 448 picture's aspect), the whole picture then put into the panel's box; three
+0.1 .. 100 m, the 640 x 448 frame's aspect 1.4286, or 640 x 336's 1.9048 with the wide flag 0x6184F0), drawn into a
+640 x 224 picture of its own that is then laid over the whole frame (0x3E1FF0 sizes the target from the display's own width and
+height; 0x3E0FF8 draws the picture from (0, 0) to that size). The TropyPanel record's box is not used: the movie's callback
+only says when the trophy is drawn. At rest the trophy stands about a third of the frame high (✔ the original's bronze,
+11-license-tt `b1_pass_result_live_scene.png`: 150 of 480 lines; ✔ ours by picture, the same); three
 passes a frame averaged, the motion stepped half a frame between them. The motion (0x3E18D0, stepped
 by 0x3E1A80, each value v += ((target - v) x gain + rate) x dt): the place's z from -0.5 to -2.5 at
 gain 0.5 (0.35 for kinds 1, 2), the turn about y at the rate of a spin easing to 60 degrees a second
@@ -457,9 +488,10 @@ letters: `GRID` of 12 frames, `PACEUP_MARK`), `GAP1` .. `GAP5` (`TEXT`: the gap 
 stops' lap and front / rear tires, `TIRE_PANEL` of 80 frames), `DISTUNIT`, `MAP_PANEL` (an external: the
 course map). Here (`screen_race.cpp` `fill_monitor`): the followed car's name, letter and picture, the
 pace's word and lit key, the total time `h:mm'ss`, the lap, a row per car in race order (its short name, its
-grid letter, its best lap, its gap to the leader: the time since the leader was where it is ❓), the
+grid letter, its last lap, its gap to the leader: the time since the leader was where it is ❓), the
 player's row lit; the course map drawn in `MAP_PANEL`'s place with each car's grid letter at its place
-(the followed car's orange; ❓ the program moves the movie's `CARPOS_` letters instead); the gap strip with its
+(the followed car's orange: race_display.md "The course map", "In the Race Monitor"); the gap strip (two neighbors d meters
+apart stand 62 + 38 x clamp((d - 20) / 80, 0, 1) units apart, 0x3DBE98, the whole row centered) with its
 pace-up marks, the pit panel, and the rows' `LAP`, `PIT`, `BEST`, `BESTMARK`, always filled and shown (0x3DA7C8 has no test of
 Show Map: `MAP_PANEL`'s black covers that column while the map is up, ✔ 21-gtmode-deep `bspec_race_monitor.png`)
 (race_flow.md "What runs where"). The
@@ -503,7 +535,9 @@ up (✔ 21-gtmode-deep `bspec_race_monitor_show_map.png`: red to dark blue bars,
 Opened (RaceBasic::vf74) in the step 0x35BC70 finds the player's car asked for its choice (F +0x4B8 bit 0, set by 0x35AF18 as the car
 comes onto the pit lane; made 0x10 there): tires when its bit 2, fuel when its bit 3, the driving mode by the race's
 +0x970 (1 from its making; an event's, 0x110498: its row's +0x45 is 0 or the license of that number, `l0b` .. `l0s`, is passed). In arcade, free run, Gran Turismo mode and championship races. The
-race goes on under it, its movie moved through with up and down only. Instances `FTIRE`, `RTIRE`, `FEED`, `DMODE`; the movie asks, by the instance's name, `nItem` (tires: the kinds + 1,
+race goes on under it, its movie moved through with up and down only. The US and Online movies have `FTIRE`, `RTIRE`,
+`FEED` and `DMODE`. The Japanese SCPS-17001 v1.05 movie returns to OK after `FEED` and reports only rows 0 to 2.
+The movie asks, by the instance's name, `nItem` (tires: the kinds + 1,
 fuel and mode 2; 1 where not allowed), `defaultVal`, `item(name, i)` (a tire's word `Tire_%02d`, past them `Tire_NoChange`; `DoFeed` /
 `DontFeed`; `BSpecMode` / `ASpecMode`; "---" where not allowed) and gives `returnVal(name, i)`; `exit` makes the choice (0x35BF08: the
 kinds, 0xFF for no change, the fuel, the mode, 0xFF where it may not be chosen). A mode other than the car's control source F +0x466
@@ -511,5 +545,5 @@ kinds, 0xFF for no change, the fuel, the mode, 0xFF where it may not be chosen).
 suggested gear cleared; the pace level stays, every player's car having the starting one from the race's start (command 2). The kinds (0x4076E0): those of the fitted kind's class (0x441300: 0 .. 5, 6 .. 10, 11, 12), in a
 Gran Turismo mode race only those the garage's car owns (0x4078D0: the record's bits 0x40 and 0x4D on) and the fitted. A key while it is up
 stops B-spec's 300-step wait (0x35BCC8); it closes with the choice, off the lane, or a step before the wait runs out (0x35BCE8). The help
-line is the race words' `TOOLTIP|PitMenu`, while refuelling `TOOLTIP|Refuel` (Circle stops it: command 2, 0x35BFC0).
+line is the race words' `TOOLTIP|PitMenu`, while refuelling `TOOLTIP|Refuel` (Cross, the line's button, or Circle stops it: command 2, 0x35BFC0).
 

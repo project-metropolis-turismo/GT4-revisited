@@ -175,7 +175,8 @@ int race_car(Disc& disc, const Args& a) {
     else if (const gt3r::Volume::Entry* p = disc.volume().find("car/lod/" + a[1] + ".pat")) pat_file = disc.volume().read(*p), pat = pat_file;
     const u32 paint = a.size() > 2 ? u32(std::atoi(a[2].c_str())) : 0;
     std::printf("%u paints\n", car::paint_count(pat));
-    const Bytes body = car::paint_count(pat) ? car::apply_paint(ByteSpan(file).subspan(c.body), pat, paint) : Bytes(file.begin() + c.body, file.end());
+    const Bytes painted = car::painted_file(file, pat, paint);
+    const ByteSpan body = ByteSpan(painted).subspan(c.body);
     const mdls::Header h = mdls::read_header(body);
     std::printf("body: %u models, %u shapes, %u materials, %u variations, %u texture sets x %u lists\n", h.models, h.shapes, h.materials, h.variations,
                 h.texture_sets, h.texture_lists);
@@ -275,12 +276,13 @@ int race_license_rules(Disc& disc, const Args& a) {
     db::SpecDb sdb(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
     const db::RaceEvents ev(sdb, read);
     const std::string prefix = a.size() > 1 ? a[1] : "";
+    const bool online_test = disc.info().game == Game::GT4 && sim::Program::load(disc).release() == sim::Release::OnlineTest;
     std::printf("%-16s %-22s kind opp x41 secs x4a cones wall car  laps sect  start m  km/h  (places 1 .. 5: m, km/h)\n", "event", "course");
     for (const std::string& label : ev.labels()) {
         if (label.rfind(prefix, 0) != 0) continue;
         const std::optional<db::RaceEvent> e = ev.event(label);
         if (!e) continue;
-        const race::LicenseRules r = race::LicenseRules::from_row(e->bytes);
+        const race::LicenseRules r = race::LicenseRules::from_row(e->bytes, online_test);
         if (prefix.empty() && !r.any()) continue;
         std::printf("%-16s %-22s %4d %3d %3d %4d %3d %5d %4d %4d %4d %4d", label.c_str(), e->course.c_str(), r.kind, r.opponents, r.x41, r.time_limit,
                     r.x4a, r.pylons, r.wall_limit, r.car_limit, e->laps, r.section);
@@ -358,7 +360,7 @@ int race_replays(gt4r::Disc& disc, const std::vector<std::string>& a) {
     return 0;
 }
 
-// A replay's recording run again: against the file's times, and against the run it was made of (an app's saved replay holds both).
+// A replay's recording run again, against the file's times (an app's saved replay holds the program's recording beside its own).
 int race_recording(Disc& disc, const Args& a) {
     std::ifstream in(a[1], std::ios::binary);
     Bytes file((std::istreambuf_iterator<char>(in)), {});
@@ -382,37 +384,24 @@ int race_recording(Disc& disc, const Args& a) {
         [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
     const s32 time = run->demo.time_ms, best = run->demo.time2_ms;
     std::printf("%s: %zu bytes, %s, mode %u, %zu entries, %zu steps, %d ms, best lap %d ms\n", a[1].c_str(), file.size(), run->demo.race_class.c_str(), run->demo.race_mode, run->demo.entries.size(), run->steps(), time, best);
-    size_t apart = 0, compared = 0;
-    auto compare = [&](size_t step, const sim::Session& session) { // (step from 1)
-        if (!kept || step > kept->steps.size()) return;
-        const std::vector<race::CarState>& was = kept->steps[step - 1];
-        ++compared;
-        for (size_t i = 0; i < was.size() && i < session.cars().size() && apart == 0; ++i) {
-            const race::CarState& c = session.cars()[i];
-            if (std::memcmp(&c.position, &was[i].position, sizeof c.position) != 0)
-                apart = step, std::printf("  car %zu is %.6f m from the run's at step %zu\n", i, double(std::hypot(c.position.x - was[i].position.x, c.position.z - was[i].position.z)), step);
-        }
-    };
     s64 ran = -1;
     bool exact = false;
     if (run->demo.race_class == "RaceArcadeSingle" || run->demo.race_class == "RaceFreeRun") {
         race::RecordedRace race(disc, sdb, std::move(*run));
-        while (!race.over()) race.step(), compare(race.steps(), race.session());
+        while (!race.over()) race.step();
         ran = race.total_ms(), exact = race.exact();
     } else { // (a license test's)
         const db::Labels* races = sdb.labels("RACE");
         const std::string* label = races ? races->label(u32(run->demo.code_b0)) : nullptr;
         race::DemonstrationOptions options;
         options.run = &*run;
-        options.on_step = [&](size_t step, const sim::Session& session) { compare(step + 1, session); };
         const race::DemonstrationRun r = race::run_demonstration(disc, sdb, label ? *label : std::string(), options);
         if (!r.ran) return std::printf("  %s\n", r.error.c_str()), 1;
         ran = r.ended_ms, exact = r.exact();
     }
     std::printf("  ran to %lld ms (%s)", (long long)ran, exact ? "the recorded time" : "not the recorded time");
-    if (kept) std::printf("; %zu of %zu steps compared: %s", compared, kept->steps.size(), apart ? "apart" : "every car's place equal in every bit");
     std::printf("\n");
-    return apart ? 1 : 0;
+    return exact ? 0 : 1;
 }
 
 int race_demos(Disc& disc, const Args& a) {

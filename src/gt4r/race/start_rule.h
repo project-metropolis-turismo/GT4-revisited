@@ -10,6 +10,7 @@
 #include "gt4r/base/types.h"
 
 #include <array>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -19,6 +20,8 @@ class SpecDb;
 }
 
 namespace gt4r::race {
+
+enum class StartType : int;
 
 struct CourseStart {
     bool known = false;     // the course has a row
@@ -33,6 +36,8 @@ struct CourseStart {
                             // license test does not count the wheels off the course (0x34C998)
     int way = 0;            // the row's +0x12 (K +0xCBDE): 1 a course without a lap, 2 no distance along it
     bool strip = false;     // COURSE +0x13 of 2 and more (K +0xCBE1; the drag strip): its drivers keep their lanes
+    bool pits = true;       // the row's +0x14 is not 0 (K +0xCBE0)
+    float practice_distance_m = 0; // the drivers' file's +0x1F x 10 m: the online public test's free practice's run-up, 0 the free run's
     bool fuel = false;      // the course's races count fuel (the row's +0x14, K +0xCBE0, on a paved course: 0x34CA20)
     float speed() const { return speed_kmh / 3.6f; } // metres per second
 };
@@ -46,6 +51,15 @@ CourseStart course_start(db::SpecDb& db, const std::string& course);
 // the tarmac courses, one for the loose: zeros); a zero takes the default (400 m, 80 km/h, 20 m: vf28
 // 0x34D490). A free run's: its bytes +0x19 (x 10 m) and +0x1A (x 5 km/h), no defaults.
 void apply_drivers_file(CourseStart& s, ByteSpan ad);
+
+// A free practice's starts on a course without pits, as the online public test makes them (0x2B3FF8): the player (kind 3) where the
+// course's free run-up starts, the others (kind 5) 100 m apart ahead of it at its speed, the last of three or more behind it; without
+// a run-up everybody at 120 km/h, the player behind the others, 100 m apart from 200 m before the line on.
+struct PracticeStart {
+    int kind = 5;
+    float distance_m = 0, speed_kmh = 0; // from the line, below 0 before it
+};
+std::vector<PracticeStart> practice_starts(const CourseStart& s, size_t cars);
 
 // ---- an event's own start places (the race information's row in the conductor's configuration CFG, 0x35E108) ----------
 
@@ -104,5 +118,14 @@ void arcade_rules(std::vector<u8>& row, int penalty, int tire_damage);
 // The tread wear's curve by a tire damage option (virtual 11, 0x354F30: none but 1 and 2; rule block +0x2C .. +0x34, here the
 // row's +0x6B .. +0x73 they come from).
 void put_tire_damage(std::vector<u8>& row, int level);
+
+// ---- a championship's races ----------------------------------------------------------------------------------------------
+
+// A championship's race `number` (1 .. 99): the series' code ("<series>_0200", or any of its races' codes) with the number in
+// its last two digits ("<series>_0202").
+std::string championship_race_code(const std::string& series, int number);
+// The start a mod event's race asks for (db::ModRaceRules): a standing start from the grid (StartType::Ten) or a rolling one
+// at the course's speed; none where the race keeps its course's start, or is not a mod event's.
+std::optional<StartType> mod_race_start(db::SpecDb& db, const std::string& race);
 
 } // namespace gt4r::race

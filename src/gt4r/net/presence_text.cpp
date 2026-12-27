@@ -1,5 +1,7 @@
 #include "gt4r/net/presence_text.h"
 
+#include "net/rendezvous.h"
+
 #include <algorithm>
 
 namespace gt4r::net {
@@ -14,7 +16,7 @@ std::string ordinal(int n) {
 
 } // namespace
 
-PresenceText race_presence(const RacePresence& r) {
+std::string race_kind(const RacePresence& r, bool* watching_out) {
     const std::string& q = r.sequence;
     std::string kind;
     bool watching = false;
@@ -33,6 +35,13 @@ PresenceText race_presence(const RacePresence& r) {
     else if (q == "photo_drive") kind = "Photo Travel";
     else if (!q.empty()) kind = "Gran Turismo mode race";
     else kind = "Driving";
+    if (watching_out) *watching_out = watching;
+    return kind;
+}
+
+PresenceText race_presence(const RacePresence& r) {
+    bool watching = false;
+    const std::string kind = race_kind(r, &watching);
     // (the database writes an apostrophe as a backquote: "Ford Ka `01", as the save editor reads it)
     const auto shown = [](std::string s) {
         std::replace(s.begin(), s.end(), '`', '\'');
@@ -64,10 +73,15 @@ PresenceText menu_presence(const std::string& project, const std::string& page) 
     else if (project == "labomode") t.details = page == "ReplayTheaterRoot" ? "Replay Theater" : "Photo Lab";
     else if (project == "photo_shoot") t.details = "Photo Travel";
     else if (project == "photo_save" || project == "print") t.details = "Photo Lab";
+    else if (project == "memcard" && page == "FileSelector") t.details = "Replay Theater"; // (Prologue's)
     else if (project == "memcard") t.details = "Saving and loading";
     else if (project == "network" || project == "online") t.details = "Multi-LAN Race";
     else if (!project.empty()) t.details = "In the menus";
     return t;
+}
+
+void add_join_code(PresenceText& t, const std::string& code) {
+    if (!code.empty()) t.state += (t.state.empty() ? "" : " · ") + std::string("Code ") + gt3r::net::format_code(code);
 }
 
 } // namespace gt4r::net

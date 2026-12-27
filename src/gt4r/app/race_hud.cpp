@@ -1,6 +1,13 @@
+#include "gt4r/app/picture_shape.h"
 #include "gt4r/app/race_hud.h"
+#include "gt4r/app/race_hybrid_monitor.h"
+#include "formats/pcsx2_textures.h"
+#include "gt4r/app/kanji_cells.h"
+#include "gt4r/menu/kanji_font.h"
 #include "gt4r/app/game_area.h"
+#include "gt4r/app/touch_clear.h"
 #include "gt4r/menu/text_layout.h"
+#include "gt4r/race/race_flow.h"
 
 #include "base/log.h"
 #include "disc/core_image.h"
@@ -9,6 +16,7 @@
 #include "gt4r/menu/font.h"
 #include "gt4r/menu/image_pack.h"
 #include "gt4r/menu/text_table.h"
+#include "gt4r/save/codec.h"
 
 #include <optional>
 
@@ -16,6 +24,7 @@
 #include <cmath>
 #include <array>
 #include <map>
+#include <memory>
 
 namespace gt4r {
 
@@ -34,6 +43,7 @@ constexpr float kPi = 3.14159265f;
 float scale() { return game_area::scale(); }
 
 constexpr u32 kTextGray = 0x80C8C8C8u, kMeterBlue = 0x80E3B896u, kNeutral = 0x80808080u, kRefuelTint = 0x805EA8F2u;
+constexpr float kMessageShadow = 1.2f; // RaceMessageDisplay (0x3A4C20), in frame pixels
 
 // Where the canvas' own (0, 0) lies on it: moved while a two-player half's display is drawn.
 SDL_FPoint origin{0, 0};
@@ -71,24 +81,6 @@ struct EdgeScope {
     float was;
 };
 
-// Ours, touch screens: how far (UI units) the box `m` moves sideways (`dir` -1 left, 1 right) to keep 4 units from every control
-// that covers it, as the shared engine's race display moves its blocks; a control that only comes up under the box's bottom (its
-// top within 24 units of it) may overlap it. 0 when none covers it.
-float clear_sideways(const SDL_FRect& m, const std::vector<SDL_FRect>& controls, float dir) {
-    constexpr float kGap = 4, kUnderlap = 24;
-    float s = 0;
-    for (bool moved = true; moved;) {
-        moved = false;
-        for (const SDL_FRect& c : controls) {
-            if (c.y >= m.y + m.h - kUnderlap) continue;
-            const float x0 = m.x + dir * s - kGap, x1 = m.x + m.w + dir * s + kGap;
-            if (!(x0 < c.x + c.w && c.x < x1 && m.y - kGap < c.y + c.h && c.y < m.y + m.h + kGap)) continue;
-            s = dir < 0 ? m.x + m.w + kGap - c.x : c.x + c.w + kGap - m.x;
-            moved = true;
-        }
-    }
-    return s;
-}
 struct TouchShiftScope { // (the moves are the race display's only: the pages drawn after it keep the program's places)
     TouchShiftScope(float right, float left) { race::set_touch_shift(right, left); }
     ~TouchShiftScope() { race::set_touch_shift(0, 0); }
@@ -117,18 +109,28 @@ struct TextFrameScope {
 
 } // namespace
 
+// A glyph's place in a font's disc picture (`src`) moved to the picture drawn (menu::shown_atlas).
+static void scale_to_atlas(SDL_FRect& src, const gt3r::text::LatinFont& font, int variant) {
+    const auto k = menu::atlas_scale(font, variant);
+    src = {src.x * k[0], src.y * k[1], src.w * k[0], src.h * k[1]};
+}
+
 struct RaceHud::Impl {
     struct Picture {
         SDL_Texture* texture = nullptr;
         float w = 0, h = 0;
     };
     SDL_Renderer* r = nullptr;
+    gt3r::Vfs* vfs = nullptr;
     gt3r::text::FontFile fonts;
     std::map<std::string, const gt3r::text::LatinFont*> font_by_name;
     std::map<std::pair<const gt3r::text::LatinFont*, int>, SDL_Texture*> atlases;
     std::map<std::string, menu::FontSpacing> spacing; // the fonts' GT4 spacing (FT01 +0x14, +0x15) by name
     gt3r::text::FontFile menu_fonts; // the movies' (font/menu.fnt)
     gt3r::text::FontFile race_fonts; // the movies' on Prologue's disc (font/race.fnt: FC_16 .. FC_48, DC_12)
+    // Prologue's disc: its movies' fonts and their wide-picture rule. (Every Gran Turismo 4 disc carries font/race.fnt and
+    // Prologue's movies too, which its program does not use: the disc decides, not the files.)
+    bool prologue = false;
     std::map<std::pair<const race::StrobeMovie*, size_t>, SDL_Texture*> movie_textures;
     std::map<std::pair<const race::StrobeMovie*, size_t>, SDL_Texture*> gradient_textures; // (a gradient's ramp, 256 x 1)
     Bytes pack_file;
@@ -138,15 +140,45 @@ struct RaceHud::Impl {
     race::DisplayLayout layout, total, mode1, split[2]; // (the halves': above and below, side by side)
     const race::DisplayLayout* cur = &layout; // the layout drawn now
     std::array<menu::TextColor, 4> button_colors{};
+    // A license test's word over the best lap: retail's program keeps the race's "JP/best_time" ("Best Lap"); the program of the
+    // 2006 build, which Spec II's is, names "JP/best" there (its RaceLicenseDisplay::vf37 0x284FB0), a picture its pack does
+    // not hold, so the time stands alone (✔ Spec II's B-1).
+    std::string license_best_word = "JP/best_time";
     std::vector<race::DialFace> rev_faces, speed_faces, speed_faces_by[2]; // the speedometer's: now, km/h, mph
     race::CourseMap map;
     SDL_Texture* map_texture = nullptr;
     std::optional<menu::TextTable> words;
     std::string language; // the pack's
+    // The region's double-byte font (0x108D80's race choice: Korea's kr_race.kf) and its cells; none on US and European discs.
+    std::optional<menu::KanjiFont> kanji;
+    std::unique_ptr<KanjiCells> kanji_cells;
+    // The face for a Latin font's double-byte characters: the one nearest its cell height.
+    const menu::KanjiFace* kanji_face(const gt3r::text::LatinFont* f) const { return kanji && f ? kanji->face_for_height(f->kanji_height) : nullptr; }
+    // A double-byte glyph's cell (PlacedGlyph without a font) in the face's palette for `variant`; null when there is none.
+    SDL_Texture* kanji_cell(const menu::TextStyle& st, int variant, const menu::PlacedGlyph& g, SDL_FRect& src) {
+        if (!st.kanji || !kanji || !kanji_cells) return nullptr;
+        return kanji_cells->cell(*kanji, *st.kanji, variant, g.code, src);
+    }
     bool mph = false;
-    float needle_from[2] = {0, 0}; // the dials' needles last frame (speed, revs), for their trail
+    float needle_from[3] = {0, 0, 0}; // the dials' needles last frame (speed, revs, boost), for their trail
     bool needle_set = false;
     float sign_levels[2][3] = {}; // the signs' last levels (by half)
+    // The suggested gear's and the shift lamp's blinkers (by half), the suggested gear's fade (in and out in 0.2 s) and
+    // the gear it last showed, and each part's last time.
+    race::Blinker gear_blinkers[2] = {race::suggested_gear_blinker(), race::suggested_gear_blinker()};
+    race::Blinker lamp_blinkers[2] = {race::shift_lamp_blinker(), race::shift_lamp_blinker()};
+    race::Blinker wrong_way_blinkers[2] = {race::wrong_way_blinker(), race::wrong_way_blinker()};
+    // The hybrid panel's monitor (its picture relit each frame), its last time, and the stability lamp's blinker.
+    HybridMonitor monitor;
+    Picture monitor_picture;
+    bool monitor_read = false;
+    double monitor_time = 0, hybrid_lamp_time = 0;
+    race::Blinker hybrid_lamp = race::hybrid_lamp_blinker();
+    float gear_fade[2] = {};
+    int gear_shown[2] = {};
+    double gear_time[2] = {}, lamp_time[2] = {}, wrong_way_time[2] = {};
+    // Seconds since a part's last frame (none when the race's clock went back or stood still, at most 0.1).
+    static float since(double now, double& last) { return float(std::clamp(now - std::exchange(last, now), 0.0, 0.1)); }
     // Touch screens: the chase panel's groups tied to the right and to the left side, drawn smaller where the controls leave them
     // too little room beside the sideways G meter (ours; the shared engine's race display shrinks its meters the same way).
     Shrink lower_shrink[2]; // (0 left, 1 right)
@@ -156,6 +188,7 @@ struct RaceHud::Impl {
         SDL_Texture* t = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img.width), int(img.height));
         if (!t) return nullptr;
         SDL_UpdateTexture(t, nullptr, img.rgba.data(), int(img.width * 4));
+        shape::mark(t, img);
         SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
         SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
         return t;
@@ -166,24 +199,29 @@ struct RaceHud::Impl {
         auto it = pictures.find(name);
         if (it != pictures.end()) return it->second;
         Picture p;
-        if (pack) {
-            if (const menu::ImagePack::Entry* e = pack->find("image/" + name + ".png")) {
-                try {
-                    const Bytes set = pack->read(*e);
-                    const gt3r::Tex1 tex = gt3r::Tex1::parse(set);
-                    if (!tex.textures.empty()) {
-                        gt3r::GsMemory gs;
-                        tex.upload(set, gs);
-                        const gt3r::Tex1::Image img = tex.decode(gs, 0);
-                        p.texture = make_texture(img);
-                        p.w = float(img.width), p.h = float(img.height);
-                    }
-                } catch (const std::exception& e2) {
-                    LOG_WARN("Race display: picture %s: %s", name.c_str(), e2.what());
-                }
+        try {
+            if (!pack) {
+            } else if (const menu::ImagePack::Entry* e = pack->find("image/" + name + ".png")) p = read_picture(pack->read(*e));
+            else if (name.starts_with("rev_") || name.starts_with("speed_")) {
+                // (A dial's face this language's pack lacks: Japan's disc has them all in JP/ and TW/ alone.)
+                if (const std::optional<Bytes> set = race::find_dial_face([this](const std::string& path) { return vfs->read(path); }, name)) p = read_picture(*set);
             }
+        } catch (const std::exception& e) {
+            LOG_WARN("Race display: picture %s: %s", name.c_str(), e.what());
         }
         return pictures.emplace(name, p).first->second;
+    }
+    Picture read_picture(ByteSpan set) {
+        Picture p;
+        const gt3r::Tex1 tex = gt3r::Tex1::parse(set);
+        if (tex.textures.empty()) return p;
+        gt3r::GsMemory gs;
+        tex.upload(set, gs);
+        auto replacement = gt3r::texture_pack::pcsx2_ui_picture(tex, gs, 0);
+        const gt3r::Tex1::Image img = replacement ? std::move(*replacement) : tex.decode(gs, 0);
+        p.texture = make_texture(img);
+        p.w = float(img.layout_width()), p.h = float(img.layout_height());
+        return p;
     }
 
     // A picture over a rectangle of the canvas, tinted (0x80 neutral); `part`: the left part of it.
@@ -194,9 +232,12 @@ struct RaceHud::Impl {
         if (straight) c.r = u8(tint & 0xFF), c.g = u8((tint >> 8) & 0xFF), c.b = u8((tint >> 16) & 0xFF);
         SDL_SetTextureColorMod(p.texture, c.r, c.g, c.b);
         SDL_SetTextureAlphaMod(p.texture, c.a);
-        const SDL_FRect src{0, 0, p.w * part, p.h};
+        float w = 0, h = 0;
+        SDL_GetTextureSize(p.texture, &w, &h);
+        const SDL_FRect src{0, 0, w * part, h};
         const SDL_FRect dst = to_ui({at.x, at.y, at.w * part, at.h});
-        SDL_RenderTexture(r, p.texture, &src, &dst);
+        const shape::Anchor from_left(part < 1 ? to_ui(at.x, 0).x : std::numeric_limits<float>::quiet_NaN()); // (a part grows from the left)
+        shape::render_texture(r, p.texture, &src, &dst);
     }
     // A picture at a place of the layout, at the place's size or its own.
     DisplayRect draw_at(const std::string& name, const DisplayPlace& place, u32 tint, float opacity, float part = 1) {
@@ -227,6 +268,7 @@ struct RaceHud::Impl {
         st.font = f.font;
         if (const auto it = spacing.find(f.font->name); it != spacing.end()) st.spacing = it->second;
         st.scale_x = f.sx * squeeze, st.scale_y = f.sy;
+        st.kanji = kanji_face(f.font);
         st.one_line = true;
         st.align = gt3r::text::HAlign::Left, st.valign = gt3r::text::VAlign::Top;
         return menu::layout_menu_text(s, st, 0, 0);
@@ -238,9 +280,12 @@ struct RaceHud::Impl {
     // there, 3 it is centered on it; bits 2-3: 0 the pen is on the baseline, 12 at the middle of the line, 4 the line's top.
     // kPlain: the element puts the line's left edge from the pen by its width itself (0x3AFD18) and draws it from there
     // (0x44E030: the left edge through the projection); otherwise the text renderer aligns it about the pen's pixel (0x44E088).
-    // `squeeze`: an x factor on top of the font's. Returns the text's left edge (the element's own, before the projection, for
-    // kPlain).
-    float draw_text(const FontSpec& f, float x, float y, int flags, u32 color, float opacity, const std::string& s, float squeeze = 1) {
+    // `squeeze`: an x factor on top of the font's. `shadow`: the text renderer's drop shadow (its + 0x70, 0x44DFA0): each glyph
+    // drawn first that many frame pixels right and down in black, its alpha (the text's, 0 .. 1) 2a - 0.25 times 4/3 within 0 .. 1
+    // (0x44DE80 -> 0x44DEE8, the shadow color + 0x48), then the glyph (0x4925DC). Returns the text's left edge (the element's
+    // own, before the projection, for kPlain).
+    float draw_text(const FontSpec& f, float x, float y, int flags, u32 color, float opacity, const std::string& s, float squeeze = 1,
+                    float shadow = 0) {
         if (!f.font || s.empty() || opacity <= 0) return x;
         const menu::TextLayout lay = layout_line(f, s, squeeze);
         const race::DisplayFrame fr = text_frame ? *text_frame : race::single_frame(game_area::side());
@@ -255,16 +300,34 @@ struct RaceHud::Impl {
         const race::TextStart at = race::text_start(fr, px, y + fr.shift_y, pen, lay.width * across, f.font->ascent, f.font->line_height, f.sy);
         const float left = race::frame_to_canvas_x(fr, at.x);
         const Rgba8 c = text_color(color, opacity);
+        // (a font drawn narrow for a 16:9 TV widens the line about where it is aligned: picture_shape.h)
+        const int how = flags & 3;
+        const shape::Anchor anchor(to_ui(left + (how == kEndsAtPen ? lay.width : how == kCentered ? lay.width * 0.5f : 0.0f), 0).x);
+        menu::TextStyle kst; // (the layout's double-byte face)
+        kst.kanji = kanji_face(f.font);
         for (const menu::PlacedGlyph& g : lay.glyphs) {
-            if (!g.font || !g.sw || !g.sh) continue;
-            SDL_Texture*& atlas = atlases[{g.font, f.variant}];
-            if (!atlas) atlas = make_texture(g.font->atlas[size_t(std::clamp(f.variant, 0, 1))]);
+            if (!g.sw || !g.sh) continue;
+            SDL_FRect src{float(g.sx), float(g.sy), float(g.sw), float(g.sh)};
+            SDL_Texture* atlas = nullptr;
+            if (!g.font) atlas = kanji_cell(kst, f.variant, g, src);
+            else {
+                SDL_Texture*& a = atlases[{g.font, f.variant}];
+                if (!a) a = make_texture(menu::shown_atlas(*g.font, f.variant));
+                atlas = a;
+                scale_to_atlas(src, *g.font, f.variant);
+            }
             if (!atlas) continue;
+            if (shadow > 0) {
+                const float a = std::clamp((2.0f * float(c.a) / 255.0f - 0.25f) * (4.0f / 3.0f), 0.0f, 1.0f);
+                SDL_SetTextureColorMod(atlas, 0, 0, 0);
+                SDL_SetTextureAlphaMod(atlas, u8(a * 255.0f + 0.5f));
+                const SDL_FRect under = to_ui({left + g.x + shadow / across, race::frame_to_canvas_y(fr, float(at.top) + g.y + shadow), g.w, g.h * down});
+                shape::render_texture(r, atlas, &src, &under);
+            }
             SDL_SetTextureColorMod(atlas, c.r, c.g, c.b);
             SDL_SetTextureAlphaMod(atlas, c.a);
-            const SDL_FRect src{float(g.sx), float(g.sy), float(g.sw), float(g.sh)};
             const SDL_FRect dst = to_ui({left + g.x, race::frame_to_canvas_y(fr, float(at.top) + g.y), g.w, g.h * down});
-            SDL_RenderTexture(r, atlas, &src, &dst);
+            shape::render_texture(r, atlas, &src, &dst);
         }
         return (flags & kPlain) ? px : left;
     }
@@ -301,13 +364,25 @@ struct RaceHud::Impl {
         return {};
     }
     void draw_chase_panel(const HudState& s);
+    void draw_hybrid_panel(const HudState& s);
     void draw_driver_panel(const HudState& s);
     void draw_bars(const HudState& s, float x, float y);
     void draw_suggested_gear(const DisplayRect& box, const HudState& s);
-    void draw_dial(const DisplayRect& at, const std::string& face, float ox, float value, float min, float max, float a0, float a1,
-                   float red_from, float& last_angle, float opacity);
+    // A round meter's shape (RaceRoundMeterBase): the pivot's offset from the rectangle's middle, the radius, the needle's
+    // ends along it and its half widths at the base and the tip (all times the radius).
+    struct DialShape {
+        float ox = 0, oy = 15, radius = 60;
+        float tail = -0.3097f, tip = 0.9613f, base_width = 0.02256f, tip_width = 0.01288f;
+    };
+    void draw_dial(const DisplayRect& at, const std::string& face, const DialShape& shape, float value, float min, float max, float a0,
+                   float a1, float red_from, float& last_angle, float opacity);
     void draw_gear(const DisplayRect& box, const HudState& s);
+    void draw_clutch(const DisplayRect& box, const HudState& s);
     void draw_small_parts(const HudState& s, bool driver);
+    void draw_steering(const HudState& s);
+    float steering_angle = 0; // (the last frame's, in degrees)
+    void draw_shift_lamp(const HudState& s, bool driver);
+    void draw_odometer(const HudState& s);
     void draw_bspec(const HudState& s, const std::string& help);
     void draw_fuel(const HudState& s, const DisplayPlace& place);
     void draw_level(const DisplayPlace& place, float level, u32 tint, float opacity);
@@ -329,18 +404,28 @@ struct RaceHud::Impl {
 RaceHud::RaceHud(App& app, ByteSpan gtcm) : impl_(std::make_unique<Impl>()) {
     Impl& m = *impl_;
     m.r = app.renderer();
+    m.vfs = app.vfs();
     try {
-        if (const std::optional<Bytes> file = app.vfs()->read("font/system.fnt")) {
+        // The system font and the double-byte font by the program's region (0x108CB8, 0x108D80): Korea's kr_system.fnt and
+        // kr_race.kf; every Prologue's system.fnt (its movies' sw_16, sw_20: the name entry's letters).
+        m.prologue = app.disc()->info().game == Game::Prologue;
+        const std::string region = app.disc()->info().region;
+        if (const std::optional<Bytes> file = app.vfs()->read(menu::system_font_path(region, m.prologue))) {
             m.fonts = menu::read_fonts(*file);
             m.spacing = menu::read_font_spacing(*file);
         }
+        if (const std::string path = menu::race_kanji_font_path(region, save::online_test_product(app.disc()->info().product)); !path.empty())
+            if (const std::optional<Bytes> file = app.vfs()->read(path); file && menu::KanjiFont::is_font(*file)) {
+                m.kanji = menu::KanjiFont::parse(*file);
+                m.kanji_cells = std::make_unique<KanjiCells>(m.r);
+            }
         for (const gt3r::text::LatinFont& f : m.fonts.fonts) m.font_by_name.emplace(f.name, &f);
         if (const std::optional<Bytes> file = app.vfs()->read("font/menu.fnt")) {
             m.menu_fonts = menu::read_fonts(*file);
             for (const auto& [name, sp] : menu::read_font_spacing(*file)) m.spacing.emplace(name, sp);
         }
         for (const gt3r::text::LatinFont& f : m.menu_fonts.fonts) m.font_by_name.emplace(f.name, &f);
-        if (const std::optional<Bytes> file = app.vfs()->read("font/race.fnt")) {
+        if (const std::optional<Bytes> file = m.prologue ? app.vfs()->read("font/race.fnt") : std::nullopt) {
             m.race_fonts = menu::read_fonts(*file);
             for (const auto& [name, sp] : menu::read_font_spacing(*file)) m.spacing.emplace(name, sp);
         }
@@ -357,8 +442,10 @@ RaceHud::RaceHud(App& app, ByteSpan gtcm) : impl_(std::make_unique<Impl>()) {
                 break;
             }
         }
-        for (const char* path : {"rtext/raceUS.rt2", "rtext/raceGB.rt2", "rtext/raceJP.rt2"})
-            if (const std::optional<Bytes> file = app.vfs()->read(path); file && menu::TextTable::is_table(*file)) {
+        // The race's words in the game's language, as its menus' (0x3AEA30: "rtext/race%s.rt2" of the language 0x624978 names,
+        // 0x48EDA0): Japan's raceJP.rt2, Korea's raceKR.rt2.
+        for (const std::string& region : regions)
+            if (const std::optional<Bytes> file = app.vfs()->read("rtext/race" + region + ".rt2"); file && menu::TextTable::is_table(*file)) {
                 m.words.emplace(menu::TextTable::parse(*file));
                 break;
             }
@@ -370,11 +457,17 @@ RaceHud::RaceHud(App& app, ByteSpan gtcm) : impl_(std::make_unique<Impl>()) {
         m.total = race::read_total_race_layout(core.program, core.load_address);
         for (int k = 0; k < 2; ++k) m.split[k] = race::read_split_layout(core.program, core.load_address, k == 1);
         if (const auto colors = menu::find_button_colors(core.program)) m.button_colors = *colors;
+        {
+            static constexpr char kBest[] = "\0JP/best"; // (with its ending zero: the name alone, not "JP/best_time")
+            const std::string_view name(kBest, sizeof kBest);
+            const std::string_view text(reinterpret_cast<const char*>(core.program.data()), core.program.size());
+            m.license_best_word = text.find(name) != std::string_view::npos ? "JP/best" : "JP/best_time";
+        }
         m.rev_faces = race::read_rev_faces(core.program, core.load_address);
         for (int k = 0; k < 2; ++k) m.speed_faces_by[k] = race::read_speed_faces(core.program, core.load_address, k == 1);
         m.speed_faces = m.speed_faces_by[m.mph ? 1 : 0];
         m.map = race::CourseMap::parse(gtcm);
-        if (m.map.valid()) m.map_texture = m.make_texture(m.map.image);
+        if (m.map.valid()) m.map_texture = m.make_texture(m.map.shown.width ? m.map.shown : m.map.image);
     } catch (const std::exception& e) {
         LOG_WARN("Race display: %s", e.what());
         m.layout = {};
@@ -390,6 +483,8 @@ void RaceHud::set_language(App& app, const std::string& language) {
     for (auto& [name, p] : m.pictures)
         if (p.texture) SDL_DestroyTexture(p.texture);
     m.pictures.clear();
+    if (m.monitor_picture.texture) SDL_DestroyTexture(m.monitor_picture.texture);
+    m.monitor_picture = {}, m.monitor = {}, m.monitor_read = false;
     m.pack.reset();
     m.pack_file = std::move(*file);
     m.pack.emplace(menu::ImagePack::parse(m.pack_file));
@@ -404,6 +499,7 @@ RaceHud::~RaceHud() {
         if (t) SDL_DestroyTexture(t);
     if (impl_->map_texture) SDL_DestroyTexture(impl_->map_texture);
     if (impl_->course_logo.texture) SDL_DestroyTexture(impl_->course_logo.texture);
+    if (impl_->monitor_picture.texture) SDL_DestroyTexture(impl_->monitor_picture.texture);
     for (auto& [key, t] : impl_->movie_textures)
         if (t) SDL_DestroyTexture(t);
     for (auto& [key, t] : impl_->gradient_textures)
@@ -419,9 +515,10 @@ void RaceHud::set_course_logo(ByteSpan set) {
         if (tex.textures.empty()) return;
         gt3r::GsMemory gs;
         tex.upload(set, gs);
-        const gt3r::Tex1::Image img = tex.decode(gs, 0);
+        auto replacement = gt3r::texture_pack::pcsx2_ui_picture(tex, gs, 0);
+        const gt3r::Tex1::Image img = replacement ? std::move(*replacement) : tex.decode(gs, 0);
         m.course_logo.texture = m.make_texture(img);
-        m.course_logo.w = float(img.width), m.course_logo.h = float(img.height);
+        m.course_logo.w = float(img.layout_width()), m.course_logo.h = float(img.layout_height());
     } catch (const std::exception& e) {
         LOG_WARN("Race display: the course's logo: %s", e.what());
     }
@@ -432,21 +529,29 @@ SDL_FRect RaceHud::canvas(float edge) {
     return to_ui(DisplayRect{0, 0, 640, 480});
 }
 
-bool RaceHud::point_movie(const App& app, race::StrobePlayer& player) {
+bool RaceHud::point_movie(const App& app, race::StrobePlayer& player, bool mouse) {
     using Kind = gt3r::PointerInput::Action::Kind;
     const SDL_FRect c = canvas();
     if (c.w <= 0 || c.h <= 0) return false;
     bool tapped = false;
     for (const gt3r::PointerInput::Action& a : app.pointer()) {
         if (a.kind != Kind::Hover && a.kind != Kind::Click) continue;
+        if (!mouse && !a.finger) continue;
         const bool tap = a.kind == Kind::Click;
         if (player.point((a.x - c.x) * 640.0f / c.w, (a.y - c.y) * 480.0f / c.h, tap) && tap) tapped = true;
     }
     return tapped;
 }
 
+bool RaceHud::movie_button_at(const race::StrobePlayer& player, float x, float y) {
+    const SDL_FRect c = canvas();
+    return c.w > 0 && c.h > 0 && player.button_under((x - c.x) * 640.0f / c.w, (y - c.y) * 480.0f / c.h);
+}
+
 bool RaceHud::event_line_at(const HudState& s, float& x, float& y) const {
     if (s.split) return false;
+    // A replay with its display off, or not yet shown, draws no event line (draw): its gap's car picture goes with it.
+    if (s.replay && (!s.replay_display || s.replay_shown <= 0)) return false;
     const race::DisplayLayout& l = s.bspec && !s.replay && impl_->mode1.valid() ? impl_->mode1 : s.total_display && impl_->total.valid() ? impl_->total : impl_->layout;
     const DisplayPlace* p = l.find(element::kEventLine);
     if (!p) return false;
@@ -454,7 +559,20 @@ bool RaceHud::event_line_at(const HudState& s, float& x, float& y) const {
     return true;
 }
 
-void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlayer& player, std::vector<MovieExternal>* externals) {
+void RaceHud::draw_pace(const race::StrobeMovie& movie, const race::StrobePlayer& player) {
+    const EdgeScope top(-1); // follow the lap clock on a picture narrower than 4:3
+    draw_movie(movie, player);
+}
+
+void RaceHud::fit_monitor(const std::vector<SDL_FRect>& controls, const std::function<void()>& draw) {
+    const float k = monitor_scale(canvas(), controls);
+    if (k >= 1) return draw();
+    const GroupScale scope(Shrink{k, 320, 480});
+    draw();
+}
+
+void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlayer& player, std::vector<MovieExternal>* externals,
+                         const std::function<void(std::span<const MovieExternal>)>& on_externals) {
     Impl& m = *impl_;
     // A colour of the movie (0xAABBGGRR) through a draw's colour change. A shape without a picture is drawn in its
     // colour as the GS takes a vertex colour (RGB 0xFF full, alpha 0x80 opaque: the Race Monitor's lit row
@@ -508,12 +626,16 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
             if (tex.textures.empty()) return nullptr;
             gt3r::GsMemory gs;
             tex.upload(set, gs);
-            gt3r::Tex1::Image img = tex.decode(gs, 0);
+            auto replacement = gt3r::texture_pack::pcsx2_ui_picture(tex, gs, 0);
+            gt3r::Tex1::Image img = replacement ? std::move(*replacement) : tex.decode(gs, 0);
+            const float squeeze = shape::squeeze_of(img); // (before the padding below)
             // The fill matrices map the movie's size of the picture (a power of two: 128 x 64); the set's
-            // texture is the picture's own size (99 x 34) at its top left.
+            // texture is the picture's own size (99 x 34) at its top left. (A texture pack's picture: both
+            // at its scale.)
             if (i < movie.textures.size()) {
-                const u32 w = movie.textures[i].width, h = movie.textures[i].height;
-                if (w > 0 && h > 0 && w <= 4096 && h <= 4096 && (w != img.width || h != img.height)) {
+                const double kx = double(img.width) / img.layout_width(), ky = double(img.height) / img.layout_height();
+                const u32 w = u32(std::lround(movie.textures[i].width * kx)), h = u32(std::lround(movie.textures[i].height * ky));
+                if (w > 0 && h > 0 && w <= 8192 && h <= 8192 && (w != img.width || h != img.height)) {
                     gt3r::Tex1::Image out;
                     out.width = w, out.height = h;
                     out.rgba.assign(size_t(w) * h, 0);
@@ -523,12 +645,31 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
                 }
             }
             t = m.make_texture(img);
+            shape::mark(t, squeeze);
         } catch (const std::exception& e) {
             LOG_WARN("Race movie: picture %zu: %s", i, e.what());
         }
         return t;
     };
-    for (const race::StrobePlayer::Draw& d : player.draw_list()) {
+    const std::vector<race::StrobePlayer::Draw> draws = player.draw_list();
+    size_t last_external = draws.size();
+    if (on_externals)
+        for (size_t i = 0; i < draws.size(); ++i)
+            if (!draws[i].external.empty()) last_external = i;
+    std::vector<MovieExternal> collected;
+    for (size_t i = 0; i < draws.size(); ++i) {
+        const race::StrobePlayer::Draw& d = draws[i];
+        if (!d.external.empty()) {
+            MovieExternal ext{d.external, d.m[4], d.m[5], std::hypot(d.m[0], d.m[1]), std::clamp(d.mul[3], 0.0f, 1.0f)};
+            if (d.box)
+                ext.x0 = ext.x + d.box->x0 * ext.scale, ext.y0 = ext.y + d.box->y0 * ext.scale, ext.w = (d.box->x1 - d.box->x0) * ext.scale, ext.h = (d.box->y1 - d.box->y0) * ext.scale;
+            if (externals) externals->push_back(ext);
+            if (on_externals) {
+                collected.push_back(std::move(ext));
+                if (i == last_external) on_externals(collected);
+            }
+            continue;
+        }
         // A mask's box (a track of a clip depth): what is drawn only inside it.
         struct ClipScope {
             SDL_Renderer* r;
@@ -544,10 +685,6 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
                 if (on) SDL_SetRenderClipRect(r, nullptr);
             }
         } clip_scope(m.r, d, [](float x, float y) { return to_ui(x, y); });
-        if (!d.external.empty()) {
-            if (externals) externals->push_back({d.external, d.m[4], d.m[5], std::hypot(d.m[0], d.m[1]), std::clamp(d.mul[3], 0.0f, 1.0f)});
-            continue;
-        }
         if (d.group && !d.group->triangles.empty() && d.group->fill < movie.fills.size()) {
             const race::StrobeMovie::Fill& fill = movie.fills[d.group->fill];
             const std::array<float, 16>* mat = fill.value < movie.matrices.size() ? &movie.matrices[fill.value] : nullptr;
@@ -559,32 +696,24 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
             // (Prologue's movies: a shape across the whole 640 covers a wide picture too, as its 4:3 one.)
             // (And on a picture wider than 16:9 a shape across all of a 16:9 one.)
             const float side = game_area::side();
-            const bool prologue = !m.race_fonts.fonts.empty(), wider = side > 107.0f;
+            const bool prologue = m.prologue, wider = side > 107.0f;
             const float from = prologue ? 0.5f : -106.0f, to = 640.0f - from;
-            bool across = prologue || wider;
-            if (across) {
-                float x0 = 1e9f, x1 = -1e9f;
-                for (const race::StrobeMovie::Point& p : d.group->triangles) {
-                    const float x = d.m[0] * p.x + d.m[2] * p.y + d.m[4];
-                    x0 = std::min(x0, x), x1 = std::max(x1, x);
-                }
-                across = x0 <= from && x1 >= to;
+            float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+            for (const race::StrobeMovie::Point& p : d.group->triangles) {
+                const float x = d.m[0] * p.x + d.m[2] * p.y + d.m[4], y = d.m[1] * p.x + d.m[3] * p.y + d.m[5];
+                x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
             }
+            const bool across = (prologue || wider) && x0 <= from && x1 >= to;
             // (On a picture narrower than 4:3 a shape down the whole 480 covers it from its top to its bottom.)
             const float top = game_area::top();
-            bool down = top > 0;
-            if (down) {
-                float y0 = 1e9f, y1 = -1e9f;
-                for (const race::StrobeMovie::Point& p : d.group->triangles) {
-                    const float y = d.m[1] * p.x + d.m[3] * p.y + d.m[5];
-                    y0 = std::min(y0, y), y1 = std::max(y1, y);
-                }
-                down = y0 <= 0.5f && y1 >= 479.5f;
-            }
+            const bool down = top > 0 && y0 <= 0.5f && y1 >= 479.5f;
+            // (A shape over the whole 640 x 480 covers the whole picture: the results page's fade to black, the Race Monitor's background.)
+            const bool whole = x0 <= 0.5f && x1 >= 639.5f && y0 <= 0.5f && y1 >= 479.5f;
             for (const race::StrobeMovie::Point& p : d.group->triangles) {
                 SDL_Vertex x{};
                 float px = d.m[0] * p.x + d.m[2] * p.y + d.m[4], py = d.m[1] * p.x + d.m[3] * p.y + d.m[5];
-                if (across) px = px <= from ? std::min(px, -side - 0.5f) : px >= to ? std::max(px, 640.5f + side) : px;
+                if (whole) px = px <= 0.5f ? std::min(px, -side - 0.5f) : px >= 639.5f ? std::max(px, 640.5f + side) : px;
+                else if (across) px = px <= from ? std::min(px, -side - 0.5f) : px >= to ? std::max(px, 640.5f + side) : px;
                 if (down) py = py <= 0.5f ? std::min(py, -top - 0.5f) : py >= 479.5f ? std::max(py, 480.5f + top) : py;
                 x.position = to_ui(px, py);
                 const float u = mat ? p.x * (*mat)[0] + p.y * (*mat)[4] + (*mat)[12] : 0, w = mat ? p.x * (*mat)[1] + p.y * (*mat)[5] + (*mat)[13] : 0;
@@ -594,6 +723,8 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
                 v.push_back(x);
             }
             if (grad && tex) SDL_SetRenderTextureAddressMode(m.r, SDL_TEXTURE_ADDRESS_CLAMP, SDL_TEXTURE_ADDRESS_CLAMP);
+            // (A shape keeps the outline the movie gives it, under Stretch images to 16:9 too: a picture drawn narrow
+            // fills it as any other, so the pause rows' plates stay inside their panel: picture_shape.h.)
             SDL_RenderGeometry(m.r, tex, v.data(), int(v.size()), nullptr, 0);
             if (grad && tex) SDL_SetRenderTextureAddressMode(m.r, SDL_TEXTURE_ADDRESS_AUTO, SDL_TEXTURE_ADDRESS_AUTO);
         } else if (d.text && !d.words.empty()) {
@@ -616,18 +747,22 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
             if (!f.font) continue;
             // GT4's own text layout (menu/text_layout.h) at the glyphs' own pixel size: only the font
             // string's percentages and the instance's scale (the field's height does not scale the
-            // glyphs). The field's box less its 2-unit gutter; Flash's alignment 0 left, 1 right,
-            // 2 center, the first line at the box's top.
+            // glyphs). The field's box as the program gives it to its text renderer (race::text_field_box: no
+            // margin, whole units); Flash's alignment 0 left, 1 right, 2 center, the first line's baseline the
+            // font's ascent below the box's top.
             const float sx = std::hypot(d.m[0], d.m[1]), sy = std::hypot(d.m[2], d.m[3]);
             menu::TextStyle st;
             st.font = f.font;
             if (const auto it = m.spacing.find(f.font->name); it != m.spacing.end()) st.spacing = it->second;
             st.scale_x = f.sx * sx, st.scale_y = f.sy * sy;
-            // (the pad's buttons, "%B..": the Gaiji font's, at its own size; the photo pause's movie names its keys so)
+            // A race's text renderer has its one-line rule on (+0x68 0: 0x491418 -> 0x491220): a line's width, by which it is
+            // centered or ends at the box's right, is its whole pen. (❓ Prologue's keeps the menus' rule.)
+            st.one_line = !st.spacing.gt3;
+            // (the pad's buttons, "%B..": the Gaiji font's, at the text's scale; the photo pause's movie names its keys so)
             if (const auto g = m.font_by_name.find("Gaiji"); g != m.font_by_name.end()) st.gaiji = g->second;
             st.button_colors = m.button_colors;
-            const float bx = d.m[0] * (t.x0 + 2) + d.m[2] * (t.y0 + 2) + d.m[4], by = d.m[1] * (t.x0 + 2) + d.m[3] * (t.y0 + 2) + d.m[5];
-            const float bw = std::max(0.0f, t.x1 - t.x0 - 4) * sx, bh = std::max(0.0f, t.y1 - t.y0 - 4) * sy;
+            st.kanji = m.kanji_face(f.font);
+            const auto [bx, by, bw, bh] = race::text_field_box(d);
             const int align = t.align == 2 ? 1 : t.align == 1 ? 2 : 0;
             std::string words = word(d.words);
             menu::TextLayout lay = menu::layout_menu_text_in(words, st, bx, by, bw, bh, align);
@@ -646,7 +781,7 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
                 words = cut + "...";
             }
             SDL_Texture*& atlas = m.atlases[{f.font, f.variant}];
-            if (!atlas) atlas = m.make_texture(f.font->atlas[size_t(std::clamp(f.variant, 0, 1))]);
+            if (!atlas) atlas = m.make_texture(menu::shown_atlas(*f.font, f.variant));
             if (!atlas) continue;
             // A text field's colour is the font's (texels of 0x80) modulated by it: its RGB as it is
             // (0xFF white; the pause title's 0x79 a mid gray, as the original shows it), its alpha
@@ -656,20 +791,31 @@ void RaceHud::draw_movie(const race::StrobeMovie& movie, const race::StrobePlaye
             for (int j = 0; j < 3; ++j) *rgb[j] = std::clamp(float((t.color >> (8 * j)) & 0xFF) / 255.0f * d.mul[j] + d.add[j], 0.0f, 1.0f);
             SDL_SetTextureColorMod(atlas, u8(c.r * 255), u8(c.g * 255), u8(c.b * 255));
             SDL_SetTextureAlphaMod(atlas, u8(std::clamp(c.a, 0.0f, 1.0f) * 255));
+            const shape::Anchor anchor(to_ui(bx + (align == 1 ? bw * 0.5f : align == 2 ? bw : 0.0f), 0).x); // (picture_shape.h)
             for (const menu::PlacedGlyph& g : lay.glyphs) {
-                if (!g.font || !g.sw || !g.sh) continue;
-                const SDL_FRect src{float(g.sx), float(g.sy), float(g.sw), float(g.sh)};
+                if (!g.sw || !g.sh) continue;
+                SDL_FRect src{float(g.sx), float(g.sy), float(g.sw), float(g.sh)};
                 const SDL_FRect dst = to_ui({g.x, g.y, g.w, g.h});
-                if (g.font != f.font) { // a button of the Gaiji font: its own picture in its colour (as draw_menu_text)
-                    SDL_Texture*& other = m.atlases[{g.font, 1}];
-                    if (!other) other = m.make_texture(g.font->atlas[1]);
-                    if (!other) continue;
-                    SDL_SetTextureColorMod(other, g.color.r, g.color.g, g.color.b);
-                    SDL_SetTextureAlphaMod(other, u8(float(g.color.a) * std::clamp(c.a, 0.0f, 1.0f)));
-                    SDL_RenderTexture(m.r, other, &src, &dst);
+                if (!g.font) { // a double-byte cell, in the field's colour
+                    SDL_Texture* cell = m.kanji_cell(st, f.variant, g, src);
+                    if (!cell) continue;
+                    SDL_SetTextureColorMod(cell, u8(c.r * 255), u8(c.g * 255), u8(c.b * 255));
+                    SDL_SetTextureAlphaMod(cell, u8(std::clamp(c.a, 0.0f, 1.0f) * 255));
+                    shape::render_texture(m.r, cell, &src, &dst);
                     continue;
                 }
-                SDL_RenderTexture(m.r, atlas, &src, &dst);
+                if (g.font != f.font) { // a button of the Gaiji font: its own picture in its colour (as draw_menu_text)
+                    SDL_Texture*& other = m.atlases[{g.font, 1}];
+                    if (!other) other = m.make_texture(menu::shown_atlas(*g.font, 1));
+                    if (!other) continue;
+                    scale_to_atlas(src, *g.font, 1);
+                    SDL_SetTextureColorMod(other, g.color.r, g.color.g, g.color.b);
+                    SDL_SetTextureAlphaMod(other, u8(float(g.color.a) * std::clamp(c.a, 0.0f, 1.0f)));
+                    shape::render_texture(m.r, other, &src, &dst);
+                    continue;
+                }
+                scale_to_atlas(src, *f.font, f.variant);
+                shape::render_texture(m.r, atlas, &src, &dst);
             }
         }
     }
@@ -693,37 +839,54 @@ std::string RaceHud::word(const std::string& key) const {
     return key;
 }
 
-// A license test's three target times, each by its trophy (mark_1st .. 3rd): ❓ the places judged
-// from the original's B-1 (RaceLicenseDisplay::vf9 draws them; its places are not read). They stay
-// over the results page (the original's pass page shows them over the live scene).
+// A license test's three target times, each with its trophy (mark_1st .. 3rd): RaceLicenseDisplay's
+// RaceTimeDisplays (members 0x3F30 + 0x70 k, set up by vf9 0x3BD150, placed by vf34 0x3BD808): the time
+// ending at x 608, tied to the screen's right side (anchors 13, 0), baselines 110, 138, 166; the trophy
+// at its own size, its right bottom corner 15 units left of the time and 8 below the baseline (+0x44 / +0x45:
+// -15, 8). A grade with no time (the coffee breaks' bronze) keeps its line and trophy, its time dashes. They are on faders of
+// their own (`targets_opacity`), not the display's, and stay over the results page (the original's pass page shows them over
+// the live scene).
 void RaceHud::Impl::draw_targets(const HudState& s) {
-    const float o = s.opacity;
+    const float o = std::clamp(s.targets_opacity, 0.0f, 1.0f);
+    if (o <= 0) return;
+    if (s.targets[0] <= 0 && s.targets[1] <= 0 && s.targets[2] <= 0) return; // (no times read: no lines)
     const FontSpec times = font("hn_20R");
     static const char* const kMarks[3] = {"mark_1st", "mark_2nd", "mark_3rd"};
     for (int k = 0; k < 3; ++k) {
-        if (s.targets[k] <= 0) continue;
-        const float y = 100.0f + 28.0f * float(k);
+        const DisplayPlace at{0, 608, 110 + 28 * k, 0, 0, 13, 0};
+        const float left = draw_text(times, race::place_x(at, true), float(at.y), kEndsAtPen | kPlain, kTextGray, o, race::format_lap_time(s.targets[k] > 0 ? s.targets[k] : -1));
         const Picture& mark = picture(kMarks[k]);
-        draw_picture(mark, {485 - mark.w / 2, y - mark.h / 2, mark.w, mark.h}, kNeutral, o);
-        draw_text(times, 608, y + 8, kEndsAtPen | kPlain, kTextGray, o, race::format_lap_time(s.targets[k]));
+        draw_picture(mark, {left - 15 - mark.w, float(at.y) + 8 - mark.h, mark.w, mark.h}, kNeutral, o);
     }
 }
 
 void RaceHud::draw_license_targets(Ui&, const HudState& s) {
-    if (!ready() || s.opacity <= 0) return;
+    if (!ready()) return;
     impl_->cur = &impl_->layout;
     impl_->draw_targets(s);
 }
 
 // Position, lap count and the three times.
 void RaceHud::Impl::draw_top(const HudState& s) {
-    const float o = s.opacity;
-    if (const DisplayPlace* p = cur->find(element::kPositionWord); p && s.show_position && !s.license) draw_at("JP/position", *p, kNeutral, o);
+    const float o = s.opacity, place_o = o * s.position_opacity, times_o = o * s.times_opacity;
+    if (const DisplayPlace* p = cur->find(element::kPositionWord); p && s.show_position && !s.license) draw_at("JP/position", *p, kNeutral, place_o);
     if (const DisplayPlace* p = cur->find(element::kPosition); p && s.show_position && !s.license) {
-        const DisplayRect at = draw_at("position_base", *p, kNeutral, o);
-        const int digit = std::clamp(s.place, 0, 9);
-        draw_text(font("FC_26"), at.x + at.w / 2 - 1 + (digit == 1 ? 4.0f : 0.0f), at.y + at.h - 19, kCentered | kMiddleOfLine, kTextGray, o,
-                  std::string(1, char('0' + digit)));
+        const DisplayRect at = draw_at("position_base", *p, kNeutral, place_o);
+        const std::string text = race::place_text(s.place);
+        const FontSpec f = font("FC_26");
+        // Two digits are squeezed into the base's width less a 5-unit margin a side, as the lap count is into its element.
+        float squeeze = 1;
+        if (text.size() > 1) {
+            const float width = text_width(f, text), room = at.w - 10;
+            if (width > room && room > 0) squeeze = room / width;
+        }
+        if (text.size() <= 1) {
+            const int digit = std::clamp(s.place, 0, 9);
+            draw_text(f, at.x + at.w / 2 - 1 + (digit == 1 ? 4.0f : 0.0f), at.y + at.h - 19, kCentered | kMiddleOfLine, kTextGray, place_o,
+                      std::string(1, char('0' + digit)));
+        } else {
+            draw_text(f, at.x + at.w / 2, at.y + at.h - 19, kCentered | kMiddleOfLine, kTextGray, place_o, text, squeeze);
+        }
     }
     // A license test that counts cones (RaceLicenseDisplay: set up 0x3BD974 .. 0x3BD9D8, shown by vf2 0x3BCE70 while the test's
     // cone count 0x35DF00 is over 0, on the display's fader): in place of the lap count, the cones knocked down of the test's
@@ -761,17 +924,17 @@ void RaceHud::Impl::draw_top(const HudState& s) {
         draw_picture(watch, {left - 8 - watch.w, float(p->y) + 7 - watch.h, watch.w, watch.h}, kNeutral, o);
     }
     const bool with_total = cur == &total; // (0x3A2480: "Total Time" over the race's time, "Best Lap" over the best lap)
-    if (const DisplayPlace* p = cur->find(element::kBestWord); p && s.show_time) draw_at(s.bspec || with_total ? "JP/total_time" : "JP/best_time", *p, kNeutral, o);
+    if (const DisplayPlace* p = cur->find(element::kBestWord); p && s.show_time) draw_at(s.bspec || with_total ? "JP/total_time" : s.license ? license_best_word : "JP/best_time", *p, kNeutral, times_o);
     if (const DisplayPlace* p = cur->find(element::kTotalTime); p && s.show_time)
         draw_text(times, race::place_x(*p, true), float(p->y), kCentered | kPlain, kTextGray, o, race::format_total_time(s.total_ms));
     if (const DisplayPlace* p = cur->find(element::kBestTime); p && s.show_time)
-        draw_text(times, race::place_x(*p, true), float(p->y), kCentered | kPlain, kTextGray, o, race::format_lap_time(s.best_ms));
+        draw_text(times, race::place_x(*p, true), float(p->y), kCentered | kPlain, kTextGray, times_o, race::format_lap_time(s.best_ms));
     if (s.license && s.show_time) {
         draw_targets(s);
     } else {
-        if (const DisplayPlace* p = cur->find(element::kLastWord); p && s.show_time) draw_at(with_total ? "JP/best_time" : "JP/last_time", *p, kNeutral, o);
+        if (const DisplayPlace* p = cur->find(element::kLastWord); p && s.show_time) draw_at(with_total ? "JP/best_time" : "JP/last_time", *p, kNeutral, times_o);
         if (const DisplayPlace* p = cur->find(element::kLastTime); p && s.show_time)
-            draw_text(times, race::place_x(*p, true), float(p->y), kCentered | kPlain, kTextGray, o, race::format_lap_time(s.last_ms));
+            draw_text(times, race::place_x(*p, true), float(p->y), kCentered | kPlain, kTextGray, times_o, race::format_lap_time(s.last_ms));
     }
     {
         const EdgeScope middle(0); // (the lines in the middle stay there)
@@ -790,7 +953,8 @@ void RaceHud::Impl::draw_top(const HudState& s) {
         draw_text(font("hn_20R"), at.x + 14 + 227, at.y + 18, kEndsAtPen, kRefuelTint, o, b);
     }
     // The status line (member 0x228C): over the driver's panel at (320, 348), over the chase views'
-    // at (320, 430); `hn_20R`.
+    // at (320, 430), in display mode 1 (B-spec, panel layout 2, 0x3A1970) at (320, 400) drawn with the panel 30 higher
+    // (race::panel_lift); `hn_20R`.
     std::optional<EdgeScope> bottom; // (the upper half's line stays by the middle)
     if (!(s.split == 1 && s.half == 0)) bottom.emplace(1);
     std::optional<TextFrameScope> shifted; // (a stacked half's: drawn with the panel, 0x39FFF8)
@@ -799,8 +963,23 @@ void RaceHud::Impl::draw_top(const HudState& s) {
         f.shift_y = 240;
         shifted.emplace(f);
     }
+    const float sx = s.split == 2 ? 203.0f - race::anchor_push(game_area::side()) : 320.0f;
+    const float sy = s.split == 1 ? 430.0f - 240 : s.split == 2 ? 380.0f : s.bspec && !s.replay ? 400.0f - race::panel_lift(true) : s.driver_view ? 348.0f : 430.0f;
+    const int h = s.half & 1;
+    const float dt = since(s.time, wrong_way_time[h]);
+    race::Blinker& wb = wrong_way_blinkers[h];
+    const bool show_wrong = s.wrong_way && (s.status.empty() || s.status_opacity <= 0) && !s.bspec && !s.replay;
+    if (show_wrong && wb.count == 0) wb.phase = 0;
+    wb.set(show_wrong ? -1 : 0, false);
+    wb.step(dt);
     if (!s.status.empty() && s.status_opacity > 0)
-        draw_text(font("hn_20R"), s.split == 2 ? 203.0f - race::anchor_push(game_area::side()) : 320.0f, s.split == 1 ? 430.0f - 240 : s.split == 2 ? 380.0f : s.driver_view ? 348.0f : 430.0f, kCentered, s.status_red ? 0x800000C8u : kTextGray, o * s.status_opacity, s.status);
+        draw_text(font("hn_20R"), sx, sy, kCentered, s.status_red ? 0x800000C8u : kTextGray, o * s.status_opacity, s.status, 1,
+                  s.status_shadow ? kMessageShadow : 0.0f);
+    else if (wb.level > 0) {
+        // Wrong-way no-entry sign (RaceDisplay::vf28 0x39D868, status message 0x228C): centered on (sx, sy).
+        const Picture& pic = picture("GT4_meter_texture_wrongway");
+        draw_picture(pic, {sx - pic.w * 0.5f, sy - pic.h * 0.5f, pic.w, pic.h}, 0x80FFFFFFu, o * wb.level);
+    }
 }
 
 // The lap's line, the middle message and the A-spec points: on their own times, not under the display's fade (the single
@@ -811,9 +990,10 @@ void RaceHud::Impl::draw_words(const HudState& s) {
     const FontSpec times = font("hn_20R");
     if (const DisplayPlace* p = cur->find(element::kEventLine)) {
         draw_text(times, race::place_x(*p, true), float(p->y), kCentered, kTextGray, o * s.event_opacity, s.event);
-        // A gap to another car (the event line's offset (32, 25); ❓ its red judged from the original's chase race).
+        // A gap to another car or to a reference time (0x3A0E40, 0x3A1098: offset (32, 25) with the other car's picture,
+        // (0, 25) without; ❓ its red judged from the original's chase race).
         if (!s.event_gap.empty() && s.event_gap_opacity > 0)
-            draw_text(times, race::place_x(*p, true) + 32, float(p->y) + 25, kCentered, s.event_gap_lead ? kMeterBlue : s.split ? 0x800000C8u : 0x800000E6u, o * s.event_gap_opacity, s.event_gap);
+            draw_text(times, race::place_x(*p, true) + race::event_gap_offset_x(s.event_gap_car >= 0), float(p->y) + 25, kCentered, s.event_gap_lead ? kMeterBlue : s.split ? 0x800000C8u : 0x800000E6u, o * s.event_gap_opacity, s.event_gap);
     }
     if (const DisplayPlace* p = cur->find(element::kMessage))
         draw_text(font("FC_48", s.split ? 75 : 100), race::place_x(*p, true), float(p->y), kCentered, kTextGray, s.message_opacity, s.message);
@@ -821,8 +1001,10 @@ void RaceHud::Impl::draw_words(const HudState& s) {
     if (s.points_opacity > 0) {
         const DisplayPlace* title = cur->find(element::kPointsTitle);
         const DisplayPlace* line = cur->find(element::kPointsLine);
-        draw_text(font("hb_24", 100, 1), title ? race::place_x(*title, true) : 320, title ? float(title->y) : 264, kCentered, kTextGray, o * s.points_opacity, s.points_title);
-        draw_text(font("hb_24", 130, 1), line ? race::place_x(*line, true) : 320, line ? float(line->y) : 304, kCentered, 0x800086E6u, o * s.points_opacity, s.points_line);
+        draw_text(font("hb_24", 100, 1), title ? race::place_x(*title, true) : 320, title ? float(title->y) : 264,
+                  kCentered, kTextGray, o * s.points_opacity, s.points_title, 1, kMessageShadow);
+        draw_text(font("hb_24", 130, 1), line ? race::place_x(*line, true) : 320, line ? float(line->y) : 304,
+                  kCentered, 0x800086E6u, o * s.points_opacity, s.points_line, 1, kMessageShadow);
     }
 }
 
@@ -832,10 +1014,10 @@ void RaceHud::Impl::draw_map(const HudState& s) {
     if (!p || !map_texture || !s.show_map) return;
     const float k = s.split ? 0.75f : 1.0f; // (0x39B714: the two-player halves')
     const DisplayRect at = race::place_rect(*p, float(map.image.width) * k, float(map.image.height) * k, true);
-    auto marker = [&](const Picture& pic, const HudState::Dot& d, u32 tint, float opacity) {
+    auto marker = [&](const Picture& pic, const HudState::Dot& d, u32 tint, float opacity, bool straight = false) {
         float mx, my;
         map.map(d.x, d.z, mx, my);
-        draw_picture(pic, {at.x + mx * k - pic.w * k / 2, at.y + my * k - pic.h * k / 2, pic.w * k, pic.h * k}, tint, opacity);
+        draw_picture(pic, {at.x + mx * k - pic.w * k / 2, at.y + my * k - pic.h * k / 2, pic.w * k, pic.h * k}, tint, opacity, 1, straight);
     };
     const Picture& target = picture("point_target");
     const Picture& rival = picture("point_rival");
@@ -845,10 +1027,10 @@ void RaceHud::Impl::draw_map(const HudState& s) {
     SDL_SetTextureColorMod(map_texture, 255, 255, 255);
     SDL_SetTextureAlphaMod(map_texture, u8(255 * std::clamp(s.opacity, 0.0f, 1.0f)));
     const SDL_FRect dst = to_ui(at);
-    SDL_RenderTexture(r, map_texture, nullptr, &dst);
+    SDL_RenderTexture(r, map_texture, nullptr, &dst); // (the map at its place: the cars are placed on it)
     for (size_t i = 1; i < s.cars.size(); ++i) marker(lettered ? letter(i) : rival, s.cars[i], kNeutral, s.opacity);
     if (lettered) {
-        marker(letter(0), s.cars[0], 0x805EA8F2u, s.opacity);
+        marker(letter(0), s.cars[0], 0x805EA8F2u, s.opacity, true); // (the letters are white)
     } else if (!s.cars.empty()) {
         // The player's marker pulses twice a second: up in a tenth of a second, down in three.
         const float t = float(std::fmod(s.time, 0.5));
@@ -864,7 +1046,7 @@ void RaceHud::draw_map_on_screen(float x, float y, float k, std::span<const Mark
     SDL_SetTextureColorMod(m.map_texture, 255, 255, 255);
     SDL_SetTextureAlphaMod(m.map_texture, u8(255 * std::clamp(opacity, 0.0f, 1.0f)));
     const SDL_FRect dst{x, y, w * k, h * k};
-    SDL_RenderTexture(m.r, m.map_texture, nullptr, &dst);
+    SDL_RenderTexture(m.r, m.map_texture, nullptr, &dst); // (at its place: the cars are placed on it)
     for (const Mark& mk : marks) {
         const Impl::Picture& pic = m.picture(mk.rival ? "point_rival" : "point_target");
         if (!pic.texture) continue;
@@ -873,7 +1055,7 @@ void RaceHud::draw_map_on_screen(float x, float y, float k, std::span<const Mark
         SDL_SetTextureColorMod(pic.texture, 255, 255, 255);
         SDL_SetTextureAlphaMod(pic.texture, u8(255 * std::clamp(opacity, 0.0f, 1.0f)));
         const SDL_FRect d{x + (mx - pic.w / 2) * k, y + (my - pic.h / 2) * k, pic.w * k, pic.h * k};
-        SDL_RenderTexture(m.r, pic.texture, nullptr, &d);
+        shape::render_texture(m.r, pic.texture, nullptr, &d);
     }
 }
 
@@ -888,24 +1070,37 @@ void RaceHud::draw_monitor_tires(float x0, float y0, float opacity, const HudSta
     impl_->draw_fuel(t, {0, int(x0) + 60, int(y0) + 44, 86, 11, 0, 0});
 }
 
-void RaceHud::draw_map_box(float cx, float cy, float size, std::span<const Letter> cars, size_t lit) {
+void RaceHud::draw_map_box(float x0, float y0, float w, float h, std::span<const Letter> cars, size_t lit, float opacity) {
     Impl& m = *impl_;
-    if (!m.map_texture) return;
-    const float w = float(m.map.image.width), h = float(m.map.image.height);
-    if (!(w > 0) || !(h > 0)) return;
-    const float k = size / std::max(w, h);
-    const DisplayRect at{cx - w * k / 2, cy - h * k / 2, w * k, h * k};
+    if (!m.map_texture || opacity <= 0) return;
+    const race::CourseMap::Fit f = m.map.fit(w, h);
+    const float mw = float(m.map.image.width), mh = float(m.map.image.height), k = f.scale;
+    const DisplayRect at{x0 + f.x - mw * k / 2, y0 + f.y - mh * k / 2, mw * k, mh * k};
     SDL_SetTextureColorMod(m.map_texture, 255, 255, 255);
-    SDL_SetTextureAlphaMod(m.map_texture, 255);
+    SDL_SetTextureAlphaMod(m.map_texture, u8(255 * std::clamp(opacity, 0.0f, 1.0f)));
     const SDL_FRect dst = to_ui(at);
-    SDL_RenderTexture(m.r, m.map_texture, nullptr, &dst);
-    // The letters in the race's italic face (❓ the program places the movie's CARPOS_ letters).
-    const auto f = m.font("hn_20R", 100, 1);
-    for (size_t i = 0; i < cars.size(); ++i) {
+    SDL_RenderTexture(m.r, m.map_texture, nullptr, &dst); // (at its place: the cars are placed on it)
+    // The letters' pictures, as the network races' map; the one followed last. Cars past the six lettered
+    // places are the target/rival dots.
+    auto letter = [&](const Letter& c, bool lit_car, u32 tint) {
         float mx, my;
-        m.map.map(cars[i].x, cars[i].z, mx, my);
-        m.draw_text(f, at.x + mx * k, at.y + my * k, kCentered | kMiddleOfLine, i == lit ? 0x800080FFu : 0x80FFFFFFu, 1, std::string(1, cars[i].letter));
-    }
+        m.map.map(c.x, c.z, mx, my);
+        const bool dot = c.grid > 5;
+        const Impl::Picture& pic = dot ? m.picture(lit_car ? "point_target" : "point_rival")
+                                       : m.picture("carptr_" + std::to_string(std::clamp(c.grid, 0, 5)));
+        m.draw_picture(pic, {at.x + (mx - pic.w / 2) * k, at.y + (my - pic.h / 2) * k, pic.w * k, pic.h * k}, dot ? kNeutral : tint, opacity, 1, true);
+    };
+    for (size_t i = 0; i < cars.size(); ++i)
+        if (i != lit) letter(cars[i], false, 0x80FFFFFFu);
+    if (lit < cars.size()) letter(cars[lit], true, 0x805EA8F2u);
+}
+
+// Ours: the bound clutch's bar (HudState::clutch_shown), a dark track filled left to right in the meters' blue as far as
+// the pedal is pressed in.
+void RaceHud::Impl::draw_clutch(const DisplayRect& box, const HudState& s) {
+    fill(box, 0x30, 0x30, 0x30, s.opacity);
+    const float clutch = std::clamp(s.clutch, 0.0f, 1.0f);
+    fill({box.x, box.y, box.w * clutch, box.h}, u8(kMeterBlue), u8(kMeterBlue >> 8), u8(kMeterBlue >> 16), s.opacity);
 }
 
 // The gear in its pale box (RaceShiftPositionDisplay::vf5 0x3A6DE0, vf11 0x3A6D60): in the meters' font, black, the meters'
@@ -919,12 +1114,22 @@ void RaceHud::Impl::draw_gear(const DisplayRect& box, const HudState& s) {
     draw_text(font("GT4meter", 100, 1), box.x + box.w / 2, box.y + box.h - 12, kCentered | kMiddleOfLine, color, s.opacity * (s.clutch_closed ? 1.0f : 0.5f), std::string(1, c));
 }
 
-// The suggested gear (RaceSuggestedGearDisplay) in its box: the digit in red (❓ the display's own drawing, vf5
-// 0x3A7108, is not read: the colour and size judged from the original's in-car view).
+// The suggested gear (RaceSuggestedGearDisplay, vf11 0x3A7048 and vf5 0x3A7108) in its box: the digit ("C" for a stepless
+// gearbox) in red 0x800000F0, its opacity the fade's level (in over 0.2 s while a gear is suggested, out over 0.2 s, still
+// the last gear, when none is), and while the driver brakes for the corner (D +0x41) also the blinker's.
 void RaceHud::Impl::draw_suggested_gear(const DisplayRect& box, const HudState& s) {
-    if (s.suggested_gear < 1 || s.suggested_gear > 9) return;
-    draw_text(font("GT4meter", 100, 1), box.x + box.w / 2, box.y + box.h / 2, kCentered | kMiddleOfLine, 0x800000C8u, s.opacity,
-              std::string(1, char('0' + s.suggested_gear)));
+    const int h = s.half & 1;
+    const float dt = since(s.time, gear_time[h]);
+    race::Blinker& blink = gear_blinkers[h];
+    const bool shown = s.show_suggested_gear && s.suggested_gear > 0;
+    blink.set(s.suggested_blink || !shown ? -1 : 0, true);
+    if (shown) gear_shown[h] = s.suggested_gear;
+    gear_fade[h] = std::clamp(gear_fade[h] + (shown ? 5.0f : -5.0f) * dt, 0.0f, 1.0f);
+    blink.step(dt);
+    const float level = gear_fade[h] * (s.suggested_blink ? blink.level : 1.0f);
+    if (level <= 0 || gear_shown[h] < 1 || gear_shown[h] > 9) return;
+    draw_text(font("GT4meter", 100, 1), box.x + box.w / 2, box.y + box.h / 2, kCentered | kMiddleOfLine, 0x800000F0u, s.opacity * level,
+              std::string(1, s.stepless ? 'C' : char('0' + gear_shown[h])));
 }
 
 // The chase view's meters at the bottom right: the speed on its plate, the gear, the rev bar.
@@ -946,6 +1151,7 @@ void RaceHud::Impl::draw_chase_panel(const HudState& s) {
     const FontSpec meter = font("GT4meter", 100, 1);
     const DisplayPlace speed{0, R - 59, B - 26, 0, 0, right, 1};
     draw_text(meter, race::place_x(speed, true), float(speed.y), kEndsAtPen, kMeterBlue, o, speed_text(s));
+    if (s.clutch_shown) draw_clutch(race::place_rect({0, 320, B - 14, 38, 3, 2, 1}, 38, 3, true), s);
     draw_gear(race::place_rect({0, R - 114, B - 44, 24, 26, right, 0}, 24, 26, true), s);
     draw_suggested_gear(race::place_rect({0, R - 143, B - 45, 44, 32, right, 0}, 44, 32, true), s);
     // The rev bar: the unlit bar in black at half strength, the lit part over it, and a red line
@@ -962,12 +1168,52 @@ void RaceHud::Impl::draw_chase_panel(const HudState& s) {
     draw_small_parts(s, false);
 }
 
+// A hybrid's panel (RacePriusPanel: placed 0x3A9F00, drawn 0x3AA0A8) in place of the others, its rectangle 617, 459, 406 x 42 tied to
+// its right and bottom edges (0x3A1970) and its parts placed from them (L 211, R 617, B 459): the base picture at the top left; the
+// speed, the mileage and the fuel (hc_20 at 108 %) ending at R - 300, R - 145 and R - 36 on the line B - 12; the stability lamp at
+// the bottom right (0x800099FF: at half while the control is on, blinking while it acts), the brake's at the bottom left
+// (0x800000C8, the handbrake past 0.25); the energy monitor (RacePriusHybridDisplay) with its bottom left at 26, 455.
+void RaceHud::Impl::draw_hybrid_panel(const HudState& s) {
+    const float o = s.opacity;
+    constexpr float R = 617, B = 459, W = 406, H = 42, L = R - W;
+    draw_picture(picture(mph ? "meter_prius_base_mph" : "meter_prius_base_kmph"), {L, B - H, W, H}, kNeutral, o);
+    const FontSpec f = font("hc_20", 108);
+    draw_text(f, R - 300, B - 12, kEndsAtPen, kMeterBlue, o, speed_text(s));
+    // (0x3A99F0: x 10 rounded, of 0 .. 99.9; the tens a space when 0)
+    const int tenths = int(std::clamp(s.hybrid_mileage, 0.0f, 99.9f) * 10 + 0.5f);
+    const char mileage[] = {char(tenths / 100 > 0 ? '0' + tenths / 100 : ' '), char('0' + tenths % 100 / 10), '.', char('0' + tenths % 10), 0};
+    draw_text(f, R - 145, B - 12, kEndsAtPen, 0x80B58F43u, o, mileage);
+    // (0x3A9B90: thousandths of the liters, of 0 .. 9.999)
+    char fuel[16];
+    std::snprintf(fuel, sizeof fuel, "%4d", int(std::clamp(s.hybrid_fuel, 0.0f, 9.999f) * 1000));
+    draw_text(f, R - 36, B - 12, kEndsAtPen, 0x800363FDu, o, fuel);
+    hybrid_lamp.step(since(s.run_time, hybrid_lamp_time));
+    hybrid_lamp.set(s.hybrid_lamp == 3 ? -1 : 0, false);
+    const Picture& lamp = picture("meter_prius_vsc");
+    draw_picture(lamp, {R - lamp.w, B - lamp.h, lamp.w, lamp.h}, 0x800099FFu, o * (s.hybrid_lamp == 3 ? hybrid_lamp.level : s.hybrid_lamp * 0.5f));
+    const Picture& brake = picture("meter_prius_brake");
+    draw_picture(brake, {L, B - brake.h, brake.w, brake.h}, 0x800000C8u, o * (s.hybrid_brake ? 1.0f : 0.0f));
+    if (!monitor_read && pack) {
+        monitor_read = true;
+        try {
+            gt3r::Tex1::Image image;
+            if (const menu::ImagePack::Entry* e = pack->find("image/prius_monitor.png"); e && monitor.load(pack->read(*e), image))
+                monitor_picture = {make_texture(image), float(image.width), float(image.height)};
+        } catch (const std::exception& e) {
+            LOG_WARN("Race display: picture prius_monitor: %s", e.what());
+        }
+    }
+    const float dt = since(s.run_time, monitor_time);
+    if (!monitor_picture.texture) return;
+    SDL_UpdateTexture(monitor_picture.texture, nullptr, monitor.pixels(s.hybrid_flags, s.hybrid_store, dt).data(), monitor.width() * 4);
+    draw_picture(monitor_picture, {26, 455 - monitor_picture.h, monitor_picture.w, monitor_picture.h}, kNeutral, o);
+}
+
 // The panels' smaller parts at the places the panels give them (docs/formats/race_display.md
 // "Driver's views", "Chase views"): the warning signs, the shift lamp, the sideways G meter, and in
-// the driver's views the trip meter, in the chase views the pedals, the tire wear and the fuel.
+// the driver's views the odometer, in the chase views the pedals, the tire wear and the fuel.
 // ❓ How each part's value moves its picture is judged (their drawing routines are not read) but for the G meter's
-// (below): a sign unlit at a third (the aids'
-// work is not given by the simulation), the shift lamp lit past 97 % of the red line, the bars
+// and the shift lamp's (below): a sign unlit at a third (the aids' work is not given by the simulation), the bars
 // filled by their share.
 // The tire diagram (RaceTireWearDisplay 0x3A5FD8): the car's picture and over it each wheel as a 6 x 11 box at its
 // place in the 40 x 68 picture (table 0x6A1520: (4, 8), (30, 8), (4, 50), (30, 50)), in the color of its wear level.
@@ -1012,15 +1258,9 @@ void RaceHud::Impl::draw_small_parts(const HudState& s, bool driver) {
             draw_picture(p, race::place_rect(places[k], p.w, p.h, true), tint, o, 1, true);
         }
     }
-    // The shift lamp: its picture under a color scale of the lamp's level x 1.5 (0x3A7360), black when out.
-    const bool shift = s.red_line > 0 && s.rpm >= 0.97f * s.red_line;
-    if (driver) draw_at("timing_lamp", {0, C + 103, B - 62, 8, 8, 2, 2}, shift ? kNeutral : 0x80000000u, o);
-    else {
-        const GroupScale group(lower_shrink[1]);
-        draw_at("timing_lamp", {0, form.R - 142, B - 28, 8, 8, form.right(), 0}, shift ? kNeutral : 0x80000000u, o);
-    }
-    // The sideways G meter: its base, and its point moved along it (none side by side).
-    if (!form.side) {
+    if (!driver) draw_shift_lamp(s, false);
+    // The sideways G meter: its base, and its point moved along it (none side by side, nor with its option off).
+    if (!form.side && s.show_g_meter && !s.steering_shown) {
         const DisplayRect base = draw_at("g_meter_base", {0, C, B, 214, 24, 2, u8(driver ? 2 : 1)}, kNeutral, o);
         const Picture& pt = picture("g_meter_point");
         if (pt.texture && base.w > 0) {
@@ -1031,13 +1271,7 @@ void RaceHud::Impl::draw_small_parts(const HudState& s, bool driver) {
             draw_picture(pt, {cx - pt.w / 2, cy - pt.h / 2, pt.w, pt.h}, kNeutral, o);
         }
     }
-    if (driver) {
-        // The trip meter: whole miles or kilometres of this race, six digits.
-        char buf[16];
-        std::snprintf(buf, sizeof buf, "%06d", std::clamp(int(s.trip_m / (mph ? 1609.344f : 1000.0f)), 0, 999999));
-        draw_text(font("GT4meter", 60, 1), float(C - 103), float(B - 45), kCentered, kMeterBlue, o, buf);
-        return;
-    }
+    if (driver) return; // (the driver's views' shift lamp and odometer go under the dials: draw_driver_panel)
     const GroupScale group(lower_shrink[0]);
     // The pedals (RaceABMonitor: vf4 0x3A54F8, vf5): the picture, the brake's bar 4 x 56 at (x + 1, y + 4) red and the
     // throttle's at x + w - 5 in the meters' blue, from the bottom (RaceSimpleBarMeter).
@@ -1061,25 +1295,52 @@ void RaceHud::Impl::draw_small_parts(const HudState& s, bool driver) {
     if (s.nitrous) draw_level({0, L + at_fuel, B - 42, 86, 11, left, 1}, *s.nitrous, 0x800000F0u, s.opacity);
 }
 
+// The shift lamp (RaceShiftTimingLampDisplay, vf11 0x3A72F0 and vf5 0x3A7360): blinking while the lamp's state is set,
+// else going out; its picture under red 0xFF x 1.5 x the blinker's level, black when out.
+void RaceHud::Impl::draw_shift_lamp(const HudState& s, bool driver) {
+    const float o = s.opacity;
+    const PanelForm form = driver ? PanelForm{0, 640, 320, 452, false} : panel_form(s);
+    const int C = form.C, B = form.B;
+    const int h = s.half & 1;
+    race::Blinker& blink = lamp_blinkers[h];
+    blink.step(since(s.time, lamp_time[h]));
+    blink.set(s.shift_lamp ? -1 : 0, false);
+    const u32 tint = 0x80000000u | u32(std::clamp(255.0f * 1.5f * blink.level, 0.0f, 255.0f));
+    if (driver) draw_at("timing_lamp", {0, C + 103, B - 62, 8, 8, 2, 2}, tint, o);
+    else {
+        const GroupScale group(lower_shrink[1]);
+        draw_at("timing_lamp", {0, form.R - 142, B - 28, 8, 8, form.right(), 0}, tint, o);
+    }
+}
+
+// The driver's views' odometer, six digits: the car's (race::odometer_figure); without one, the miles or kilometers of this race.
+void RaceHud::Impl::draw_odometer(const HudState& s) {
+    const int C = 320, B = 452;
+    char buf[16];
+    const int whole = s.odometer_m ? race::odometer_figure(*s.odometer_m, mph) : int(s.trip_m / (mph ? 1609.344f : 1000.0f));
+    std::snprintf(buf, sizeof buf, "%06d", std::clamp(whole, 0, 999999));
+    draw_text(font("GT4meter", 60, 1), float(C - 103), float(B - 45), kCentered, kMeterBlue, s.opacity, buf);
+}
+
 // A round meter: the red zone behind the face (from `red_from` in the value's units; past the
 // range: none), the face, the needle with the trail of its move since the last frame.
-void RaceHud::Impl::draw_dial(const DisplayRect& at, const std::string& face, float ox, float value, float min, float max, float a0, float a1,
-                              float red_from, float& last_angle, float opacity) {
-    const float cx = at.x + at.w / 2 + ox, cy = at.y + at.h / 2 + 15, radius = 60;
+void RaceHud::Impl::draw_dial(const DisplayRect& at, const std::string& face, const DialShape& shape, float value, float min, float max, float a0,
+                              float a1, float red_from, float& last_angle, float opacity) {
+    const float cx = at.x + at.w / 2 + shape.ox, cy = at.y + at.h / 2 + shape.oy, radius = shape.radius;
     auto dir = [](float degrees) { return SDL_FPoint{std::cos(degrees * kPi / 180), std::sin(degrees * kPi / 180)}; };
     if (red_from < max) {
         const float from = race::needle_angle(std::max(red_from, min), min, max, a0, a1), to = a1 + 90;
         const float r0 = 0.6833f * radius, r1 = r0 + 0.3109f * radius;
-        const int steps = std::max(2, int((to - from) / 10.0f + 0.5f));
+        const int steps = std::max(2, int((to - from) / 10.0f)); // (about 10 degrees a step, whole steps, at least 2)
         std::vector<SDL_Vertex> v;
         for (int k = 0; k < steps; ++k) {
             const SDL_FPoint d0 = dir(from + (to - from) * float(k) / float(steps)), d1 = dir(from + (to - from) * float(k + 1) / float(steps));
-            const float a = opacity * 2.0f / 3.0f;
+            const float a = opacity / 3.0f;
             const SDL_Vertex q[4] = {vertex(cx + d0.x * r0, cy + d0.y * r0, 0x99, 0, 0, a), vertex(cx + d0.x * r1, cy + d0.y * r1, 0x99, 0, 0, a),
                                      vertex(cx + d1.x * r1, cy + d1.y * r1, 0x99, 0, 0, a), vertex(cx + d1.x * r0, cy + d1.y * r0, 0x99, 0, 0, a)};
             v.insert(v.end(), {q[0], q[1], q[2], q[0], q[2], q[3]});
         }
-        triangles(v);
+        triangles(v), triangles(v); // (twice, each at a third)
     }
     draw_picture(picture(face), at, 0x80999999u, opacity); // (the face is drawn a fifth brighter than its picture)
     // The needle: a strip from behind the pivot to near the rim, bright along its middle, drawn
@@ -1091,7 +1352,8 @@ void RaceHud::Impl::draw_dial(const DisplayRect& at, const std::string& face, fl
     for (int k = 0; k < copies; ++k) {
         const float a = last_angle + (angle - last_angle) * float(k + 1) / float(copies);
         const SDL_FPoint d = dir(a), n{-d.y, d.x};
-        const float n0 = -0.3097f * radius, n1 = 0.9613f * radius, w0 = 0.02256f * radius, w1 = 0.01288f * radius, alpha = opacity * 0.3f; // (five copies: together about five sixths)
+        const float n0 = shape.tail * radius, n1 = shape.tip * radius, w0 = shape.base_width * radius, w1 = shape.tip_width * radius;
+        const float alpha = opacity / 6.0f; // (each copy a sixth, blended over the last: at rest about three fifths)
         const SDL_Vertex base_l = vertex(cx + d.x * n0 + n.x * w0, cy + d.y * n0 + n.y * w0, 0x40, 0, 0, alpha), base_m = vertex(cx + d.x * n0, cy + d.y * n0, 0xC8, 0, 0, alpha),
                          base_r = vertex(cx + d.x * n0 - n.x * w0, cy + d.y * n0 - n.y * w0, 0x40, 0, 0, alpha);
         const SDL_Vertex tip_l = vertex(cx + d.x * n1 + n.x * w1, cy + d.y * n1 + n.y * w1, 0x40, 0, 0, alpha), tip_m = vertex(cx + d.x * n1, cy + d.y * n1, 0xC8, 0, 0, alpha),
@@ -1108,21 +1370,36 @@ void RaceHud::Impl::draw_driver_panel(const HudState& s) {
     const int C = 320, B = 452;
     const float o = s.opacity;
     draw_at("panel_base", {0, C, B, 336, 102, 2, 1}, kNeutral, o);
+    // Under the dials, so the speedometer's needle passes over the odometer.
+    draw_odometer(s);
+    draw_shift_lamp(s, true);
     const float unit = mph ? 2.2369363f : 3.6f;
     // The speedometer's face: by the car's top speed, in steps of 80 km/h or 50 mph, two to four.
     const int steps = std::clamp(int(s.top_speed * 1.1f / 22.2222f) + 1, 2, 4);
     if (const race::DialFace* f = race::pick_face(speed_faces, float(steps) * (mph ? 50.0f : 80.0f)))
-        draw_dial(race::place_rect({0, C - 168, B - 100, 130, 100, 0, 0}, 130, 100, true), f->picture, 1, std::fabs(s.speed) * unit, f->min, f->max, 56, 276, 1e30f,
-                  needle_from[0], o);
-    if (const race::DialFace* f = race::pick_face(rev_faces, race::rev_dial_maximum(s.rev_limit)))
-        draw_dial(race::place_rect({0, C + 168, B - 100, 130, 100, 1, 0}, 130, 100, true), f->picture, -1, s.rpm, f->min, f->max, 84, 304, s.red_line, needle_from[1], o);
+        draw_dial(race::place_rect({0, C - 168, B - 100, 130, 100, 0, 0}, 130, 100, true), f->picture, {.ox = 1}, std::fabs(s.speed) * unit, f->min, f->max, 56,
+                  276, 1e30f, needle_from[0], o);
+    if (const race::DialFace* f = race::pick_face(rev_faces, s.rev_dial))
+        draw_dial(race::place_rect({0, C + 168, B - 100, 130, 100, 1, 0}, 130, 100, true), f->picture, {.ox = -1}, s.rpm, f->min, f->max, 84, 304, s.red_line,
+                  needle_from[1], o);
+    // The boost gauge (RaceBoostmeter, the panel's flag +0x1A: a car with a turbocharger), right of the rev counter, 8 further
+    // right while the nitrous arc is shown there (the flag +0x1C); 0 .. 2.4 of the intake's pressure over 216 degrees from
+    // straight down, the pivot in the middle.
+    if (s.turbo) {
+        const DialShape boost{.ox = 0, .oy = 0, .radius = 27, .tail = -0.5f, .tip = 0.85f, .base_width = 0.044f, .tip_width = 0.02752f};
+        draw_dial(race::place_rect(race::boost_gauge_place(s.nitrous.has_value()), 54, 54, true), "boost", boost, s.boost, 0, 2.4f, 0, 216, 1e30f,
+                  needle_from[2], o);
+    }
     needle_set = true;
     draw_gear(race::place_rect({0, C, B - 64, 24, 26, 2, 1}, 24, 26, true), s);
     draw_suggested_gear(race::place_rect({0, C, B - 111, 44, 34, 2, 2}, 44, 34, true), s);
     const FontSpec meter = font("GT4meter", 100, 1);
     const float width = text_width(meter, "000");
     draw_text(meter, float(C - 2) + width / 2, float(B - 41), kEndsAtPen, kMeterBlue, o, speed_text(s));
+    // The tire diagram (the panel's member 0xB0C) left of the plate, in a race that wears its tires.
+    draw_tires(s, {0, C - 294, B + 13, 40, 68, 0, 1});
     draw_at(mph ? "mph" : "kmph", {0, C, B - 24, 28, 9, 2, 1}, kNeutral, o);
+    if (s.clutch_shown) draw_clutch({float(C - 19), float(B - 14), 38, 3}, s);
     draw_small_parts(s, true);
     draw_bars(s, float(C - 168), float(B - 100));
 }
@@ -1141,8 +1418,12 @@ void RaceHud::Impl::draw_bars(const HudState& s, float x, float y) {
         const Rgba8 c = race::gs_color(tint, o);
         SDL_SetTextureColorMod(p.texture, u8(tint & 0xFF), u8((tint >> 8) & 0xFF), u8((tint >> 16) & 0xFF));
         SDL_SetTextureAlphaMod(p.texture, c.a);
-        const SDL_FRect src{0, p.h - h, p.w, h};
-        const SDL_FRect dst = to_ui({x0, top, w, h});
+        float tw = 0, th = 0;
+        SDL_GetTextureSize(p.texture, &tw, &th);
+        const float crop = p.h > 0 ? h * th / p.h : 0;
+        const SDL_FRect src{0, th - crop, tw, crop};
+        SDL_FRect dst = to_ui({x0, top, w, h});
+        shape::fix(p.texture, dst);
         SDL_RenderTextureRotated(r, p.texture, &src, &dst, 0, nullptr, mirrored ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
     };
     const Picture& bar = picture("pedal_bar");
@@ -1238,34 +1519,47 @@ void RaceHud::draw(Ui& ui, const HudState& s) {
         if (s.show_meter) impl_->draw_chase_panel(s);
         return;
     }
-    if (faded) return impl_->draw_words(s);
+    const auto draw_logo = [&] {
+        if (s.logo_opacity <= 0 || !impl_->course_logo.texture) return;
+        const EdgeScope bottom(1);
+        // The course's logo (member 0x11B0, its right bottom at (604, 441), color 0x80FFFFFF: RaceDisplay::vf9 0x39B9C8) under a
+        // replay's opening card, and in a standing start's opening on its own fader, not the display's (❓ its size: the
+        // picture's own, judged from the original's replay).
+        const Impl::Picture& logo = impl_->course_logo;
+        DisplayRect at = race::place_rect(race::kCourseLogo, logo.w, logo.h, true);
+        if (touch && !s.replay) at.y -= clear_pedal_labels(to_ui(at), s.touch_controls) / scale();
+        impl_->draw_picture(logo, at, kNeutral, (s.replay ? s.opacity : 1.0f) * std::clamp(s.logo_opacity, 0.0f, 1.0f));
+    };
+    if (faded) {
+        draw_logo();
+        if (s.license && s.show_time) impl_->draw_targets(s); // (on their own faders)
+        return impl_->draw_words(s);
+    }
     if (s.replay && s.replay_cover > 0) ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, u8(std::lround(255 * std::clamp(s.replay_cover, 0.0f, 1.0f)))});
     if (s.replay && s.card_opacity > 0) {
         // A replay's opening card (RaceDisplay::vf45, 0x39C838): the car's name in hb_24 at (320, 220),
         // the line "power  tires  race" in hm_16 at (320, 260), color 0x80C8C8C8.
         const float a = std::clamp(s.card_opacity, 0.0f, 1.0f);
-        impl_->draw_text(impl_->font("hb_24", 100, 1), 320, 220, kCentered, kTextGray, s.opacity * a, s.card_title);
-        impl_->draw_text(impl_->font("hm_16", 100, 1), 320, 260, kCentered, kTextGray, s.opacity * a, s.card_line);
+        impl_->draw_text(impl_->font("hb_24", 100, 1), 320, 220, kCentered, kTextGray, s.opacity * a, s.card_title, 1, kMessageShadow);
+        impl_->draw_text(impl_->font("hm_16", 100, 1), 320, 260, kCentered, kTextGray, s.opacity * a, s.card_line, 1, kMessageShadow);
     }
     std::optional<EdgeScope> edge; // (the parts below at the top or the bottom of the picture)
     edge.emplace(1);
-    if (s.replay && s.logo_opacity > 0 && impl_->course_logo.texture) {
-        // The course's logo under the opening card, its right bottom at (604, 441) (❓ the place and
-        // size judged from the original's replay: the logo at its own size there).
-        const Impl::Picture& logo = impl_->course_logo;
-        impl_->draw_picture(logo, race::place_rect({0, 604, 441, 0, 0, 1, 1}, logo.w, logo.h, true), kNeutral, s.opacity * std::clamp(s.logo_opacity, 0.0f, 1.0f));
-    }
-    if (s.replay && s.caption_opacity > 0 && !s.caption_title.empty()) {
+    draw_logo();
+    if (s.replay && !s.replay_display && s.caption_opacity > 0 && !s.caption_title.empty()) {
         // The music's caption at the bottom left: the piece's title, its artist smaller under
-        // it (❓ the fonts, places and colour judged from the original's replay).
+        // it (❓ the fonts, places and colour judged from the original's replay). Only with the display off (✔ the original's
+        // replay: with the display on, no caption over the meters).
         const float a = s.opacity * std::clamp(s.caption_opacity, 0.0f, 1.0f);
         // (The original's note before the title is not in these fonts: not drawn.)
         const float left = race::place_rect({0, 42, 432, 0, 0, 4, 0}, 1, 1, true).x; // (the left side's on a wide screen)
         impl_->draw_text(impl_->font("hm_16", 90, 1), left, 432, 0, kTextGray, a, s.caption_title);
         if (!s.caption_artist.empty()) impl_->draw_text(impl_->font("hm_16", 70, 1), left, 449, 0, kTextGray, a, s.caption_artist);
     }
-    // The playback mode's plate (RaceReplayModeDisplay 0x3AE5E0): black words on it in the middle, 13 down.
-    if (s.replay && s.mode_opacity > 0 && !s.mode_text.empty()) {
+    // The playback mode's plate (RaceReplayModeDisplay 0x3AE5E0): black words on it in the middle, 13 down; over the place and
+    // the laps (the replay's list draws it after them, 0x39F9C0).
+    const auto draw_plate = [&] {
+        if (!s.replay || s.mode_opacity <= 0 || s.mode_text.empty()) return;
         const EdgeScope top(-1);
         const DisplayPlace* p = impl_->layout.find(element::kReplayMode);
         const DisplayRect at = race::place_rect(p ? *p : DisplayPlace{element::kReplayMode, 20, 22, 132, 20, 4, 0}, 132, 20, true);
@@ -1276,49 +1570,72 @@ void RaceHud::draw(Ui& ui, const HudState& s) {
         const char* face = "hm_16";
         if (words.rfind("%FGaiji ", 0) == 0) words.erase(0, 8), face = "Gaiji";
         impl_->draw_menu_text(face, 1, at.x + at.w / 2, at.y + 13, gt3r::text::HAlign::Center, 0x80000000u, s.mode_opacity, words, at.w * 0.9f, 0.8f, 0.8f);
-    }
+    };
+    // A replay's car name (the text line 0x23DC, hn_20R#1*90,90 in 0x80C8C8C8): at (40, 441) tied to the left and the bottom, moved
+    // by the panel's layout 1 (a replay showing the meters) to the middle at 430 (✔ the original's replays: the name at the
+    // bottom left without the display, over the gear bar with it).
+    const auto draw_car_name = [&](bool panel) {
+        if (!s.replay || !s.show_car_name || s.car_name_opacity <= 0 || s.car_name.empty()) return;
+        const DisplayPlace at = panel ? DisplayPlace{0, 320, 430, 240, 21, 2, 1} : DisplayPlace{0, 40, 441, 350, 21, 4, 1};
+        impl_->draw_text(impl_->font("hn_20R", 90, 1), race::place_x(at, true), float(at.y), panel ? kCentered : 0,
+                         kTextGray, s.opacity * std::min(s.car_name_opacity, 1.0f), s.car_name, 1, kMessageShadow);
+    };
     if (s.replay_paused) {
         // SimplePause 0x3C3B08: a black strip to the bottom from 438 of 480 down, its line in the middle of 408 .. 448 of 448.
         const SDL_FRect c = canvas(1);
         ui.fill(0, c.y + c.h * 438 / 480, ui.width(), ui.height() - (c.y + c.h * 438 / 480), Color{0, 0, 0, 255});
         impl_->draw_menu_text("hn_14", 1, 320, 461, gt3r::text::HAlign::Center, 0x80A7A5A5u, 1, word("SimplePauseMessage"), 0, 1.07f, 1);
     }
-    // A notice of the race's on the event line in a replay (the photo pause's refusal: the lap lines are not shown there).
-    if (s.replay && s.event_opacity > 0 && !s.event.empty())
+    // A notice of the race's on the event line in a replay with its display off (the photo pause's refusal); with the display on,
+    // the event line is the display's own (its lap and section lines too).
+    if (s.replay && !s.replay_display && s.event_notice && s.event_opacity > 0 && !s.event.empty())
         if (const DisplayPlace* p = impl_->cur->find(element::kEventLine))
             impl_->draw_text(impl_->font("hn_20R"), race::place_x(*p, true), float(p->y), kCentered, kTextGray, s.event_opacity, s.event);
     if (s.replay && !s.replay_display) {
         // A replay with its display off (the Replay options' Screen Display: Off, the original's
-        // default): the small Gran Turismo 4 logo, its right bottom at (604, 441) (member 0x1170),
-        // ❓ at about 60 % (judged from the original's replay; its draw colour is not read).
+        // default): the small Gran Turismo 4 logo, its right bottom at (604, 441) (member 0x1170), tied to the screen's right
+        // side on a wide screen, ❓ at about 60 % (judged from the original's replay; its draw colour is not read).
         const Impl::Picture& logo = impl_->picture("JP/gt_logo_mini");
-        if (const float a = s.caption_title.empty() ? s.replay_shown : s.mini_logo; logo.w > 0 && a > 0) impl_->draw_picture(logo, race::place_rect({0, 604, 441, 0, 0, 1, 1}, logo.w, logo.h, true), kNeutral, s.opacity * 0.6f * a);
-        return;
+        if (const float a = s.caption_title.empty() ? s.replay_shown : s.mini_logo; logo.w > 0 && a > 0) impl_->draw_picture(logo, race::place_rect({0, 604, 441, 0, 0, 13, 1}, logo.w, logo.h, true), kNeutral, s.opacity * 0.6f * a);
+        draw_car_name(false);
+        return draw_plate();
     }
-    if (s.replay && s.replay_shown <= 0) return;
+    if (s.replay && s.replay_shown <= 0) return draw_plate();
     edge.reset(), edge.emplace(-1);
-    if (s.replay) {
-        // The replay's sign at its place (the place's rectangle is the sign's room: its own size, top left).
-        // (the mode's plate hides it: 0x39F058)
-        if (const DisplayPlace* p = impl_->layout.find(element::kReplaySign); p && s.mode_opacity <= 0) {
-            const Impl::Picture& sign = impl_->picture("JP/replay");
-            DisplayPlace at = *p;
-            at.w = at.h = 0;
-            impl_->draw_picture(sign, race::place_rect(at, sign.w, sign.h, true), kNeutral, s.opacity);
-        }
-    } else {
-        impl_->draw_map(s);
-        impl_->draw_top(s);
-    }
+    // The map, the place, the laps and the times by the options' parts; a replay's display draws them too (its list 0x39F878
+    // by the display's parts +0x58: the options' word when the replay's display is on, RaceDisplay::vf56 0x3A2040), without
+    // the REPLAY sign (its message is set up hidden, 0x39B6D4: ✔ the original's replay in Display shows none).
+    impl_->draw_map(s);
+    impl_->draw_top(s);
+    draw_plate();
     edge.reset(), edge.emplace(1);
+    draw_car_name(s.show_meter);
     if (s.bspec && !s.replay) {
         impl_->draw_bspec(s, s.tooltip.empty() ? word("Tool Tip1") : s.tooltip);
         return;
     }
     if (!s.tooltip.empty() && !s.replay) impl_->draw_tooltip(s.tooltip, s.opacity);
     if (!s.show_meter) return;
-    if (s.driver_view) impl_->draw_driver_panel(s);
+    if (s.hybrid) impl_->draw_hybrid_panel(s);
+    else if (s.driver_view) impl_->draw_driver_panel(s);
     else impl_->draw_chase_panel(s);
+    if (s.steering_shown && !s.hybrid) impl_->draw_steering(s);
+}
+
+// RaceSteeringDisplay: the wheel's picture about (320, 450), turned a quarter turn at full lock; four copies from the last
+// frame's angle to this one's, each at 7/16 of the display's opacity.
+void RaceHud::Impl::draw_steering(const HudState& s) {
+    constexpr float kHalf = 85;
+    const Picture& p = picture("replay_sign_gtforce");
+    const float from = std::exchange(steering_angle, s.steering * -90.0f);
+    if (!p.texture || s.opacity <= 0) return;
+    const EdgeScope bottom(1);
+    const SDL_FRect dst = to_ui({320 - kHalf, 450 - kHalf, 2 * kHalf, 2 * kHalf});
+    const Rgba8 c = race::gs_color(kNeutral, s.opacity * 0.4375f);
+    SDL_SetTextureColorMod(p.texture, c.r, c.g, c.b);
+    SDL_SetTextureAlphaMod(p.texture, c.a);
+    for (int k = 1; k <= 4; ++k)
+        SDL_RenderTextureRotated(r, p.texture, nullptr, &dst, from + (steering_angle - from) * float(k) / 4, nullptr, SDL_FLIP_NONE);
 }
 
 void RaceHud::Impl::draw_menu_text(const char* font_name, int variant, float x, float y, gt3r::text::HAlign align, u32 color, float opacity, const std::string& text,
@@ -1331,6 +1648,7 @@ void RaceHud::Impl::draw_menu_text(const char* font_name, int variant, float x, 
     if (const auto it = spacing.find(f.font->name); it != spacing.end()) st.spacing = it->second;
     if (const auto g = font_by_name.find("Gaiji"); g != font_by_name.end()) st.gaiji = g->second;
     st.button_colors = button_colors;
+    st.kanji = kanji_face(f.font);
     st.align = align, st.valign = gt3r::text::VAlign::Baseline;
     if (max_width > 0) {
         // Squeezed sideways to fit (RaceMessageDisplay::vf5).
@@ -1340,16 +1658,23 @@ void RaceHud::Impl::draw_menu_text(const char* font_name, int variant, float x, 
     const Rgba8 c = text_color(color, opacity);
     st.color = {c.r, c.g, c.b, c.a};
     const menu::TextLayout lay = menu::layout_menu_text(text, st, x, y);
+    const shape::Anchor anchor(to_ui(x, 0).x); // (a font drawn narrow for a 16:9 TV widens the line about its pen: picture_shape.h)
     for (const menu::PlacedGlyph& g : lay.glyphs) {
-        if (!g.font || !g.sw || !g.sh) continue;
-        SDL_Texture*& atlas = atlases[{g.font, g.font == f.font ? f.variant : 1}];
-        if (!atlas) atlas = make_texture(g.font->atlas[size_t(g.font == f.font ? std::clamp(f.variant, 0, 1) : 1)]);
+        if (!g.sw || !g.sh) continue;
+        SDL_FRect src{float(g.sx), float(g.sy), float(g.sw), float(g.sh)};
+        SDL_Texture* atlas = nullptr;
+        if (!g.font) atlas = kanji_cell(st, f.variant, g, src);
+        else {
+            SDL_Texture*& a = atlases[{g.font, g.font == f.font ? f.variant : 1}];
+            if (!a) a = make_texture(menu::shown_atlas(*g.font, g.font == f.font ? f.variant : 1));
+            atlas = a;
+            scale_to_atlas(src, *g.font, g.font == f.font ? f.variant : 1);
+        }
         if (!atlas) continue;
         SDL_SetTextureColorMod(atlas, g.color.r, g.color.g, g.color.b);
         SDL_SetTextureAlphaMod(atlas, u8(float(g.color.a) * std::clamp(opacity, 0.0f, 1.0f)));
-        const SDL_FRect src{float(g.sx), float(g.sy), float(g.sw), float(g.sh)};
         const SDL_FRect dst = to_ui({g.x, g.y, g.w, g.h});
-        SDL_RenderTexture(r, atlas, &src, &dst);
+        shape::render_texture(r, atlas, &src, &dst);
     }
 }
 
@@ -1396,16 +1721,17 @@ void RaceHud::Impl::draw_tooltip(const std::string& words, float opacity) {
 }
 
 // The B-spec display (display mode 1, panel layout 2: docs/formats/race_display.md "B-spec"): the place, laps, map, the lap's time
-// and the race's time at mode 1's places; the tires and the fuel; the speed's small plate (❓ its place judged from the original's
-// B-spec race); the help strip. The commands' panel is the monitor's movie (screen_race.cpp, update_panel).
+// and the race's time at mode 1's places; the tires and the fuel; the speed's small plate; the help strip. The commands' panel is
+// the monitor's movie (screen_race.cpp, update_panel).
 void RaceHud::Impl::draw_bspec(const HudState& s, const std::string& help) {
     const float o = s.opacity;
+    // The panel (layout 2: its bottom at 463) is drawn 30 higher in display mode 1 (race::panel_lift), over the help strip.
+    const int R = 640, B = 463 - int(race::panel_lift(true));
     // The tire diagram and the fuel bar at the bottom left (the reduced form: L + 26 and L + 74, the bar ❓ its
     // height judged from the original's B-spec display).
-    draw_tires(s, {0, 26, 431, 40, 68, 4, 1});
-    draw_fuel(s, {0, 74, 427, 86, 11, 4, 1});
-    // The speed's small plate over the help strip.
-    const int R = 640, B = 431;
+    draw_tires(s, {0, 26, B, 40, 68, 4, 1});
+    draw_fuel(s, {0, 74, B - 4, 86, 11, 4, 1});
+    // The speed's small plate (82 x 28 at R - 26, B; the speed at R - 59, B - 8).
     draw_at(mph ? "remote_speed_mph" : "remote_speed_kmph", {0, R - 26, B, 82, 28, 13, 1}, kNeutral, o);
     draw_text(font("GT4meter", 100, 1), race::place_x({0, R - 59, B - 8, 0, 0, 13, 1}, true), float(B - 8), kEndsAtPen, kMeterBlue, o, speed_text(s));
     // The help strip (member 0x2DA0: 0, 480, 640 x 42, its bottom at the bottom). Select Car's name takes the help line's place

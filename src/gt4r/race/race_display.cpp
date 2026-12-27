@@ -1,15 +1,22 @@
 #include "gt4r/race/race_display.h"
 
+#include "gt4r/menu/image_pack.h"
+#include "gt4r/sim/program_code.h"
 #include "gt4r/sim/program_tables.h"
 
 #include "base/ee_float.h"
 #include "formats/gs_memory.h"
+#include "formats/pcsx2_textures.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <mutex>
+#include <optional>
 
 namespace gt4r::race {
 
@@ -31,29 +38,94 @@ namespace {
 constexpr u32 kTableCommon = 0x6A09A8, kTableTimes = 0x6A0838, kTableTotal = 0x6A08F0, kTableMode1 = 0x6A0BA0, kTableStacked = 0x6A0DE0, kTableSide = 0x6A0FD8;
 constexpr size_t kRow = 0x24;
 
-// The same tables in the other releases' programs: Europe's at v1.01's places; Japan's (SCPS-17001) where its routines
-// address them (0x39B790 for the common, times, stacked and side tables, 0x39B978 / 0x39B9C8: v1.01's 0x3A2360, 0x3A2548,
-// 0x3A2598).
-u32 table_at(ByteSpan program, u32 load_address, u32 address) {
-    if (sim::release_of(program, load_address) != sim::Release::Japan) return address;
-    switch (address) {
-    case 0x6A3D38: return 0x69A1F0; // the rev counter's faces (Japan's 0x3E52F8; v1.01's 0x3EC4E0)
-    case 0x6A3C88: return 0x69A140; // the speedometer's in km/h, in mph (Japan's 0x3E4678; v1.01's 0x3EB860)
-    case 0x6A3C50: return 0x69A108;
-    case kTableCommon: return 0x696E88;
-    case kTableTimes: return 0x696D18;
-    case kTableTotal: return 0x696DD0;
-    case kTableMode1: return 0x6970C8;
-    case kTableStacked: return 0x697308;
-    case kTableSide: return 0x697500;
-    default: return address;
+constexpr u32 kRevFaces = 0x6A3D38, kSpeedFacesKmh = 0x6A3C88, kSpeedFacesMph = 0x6A3C50;
+
+// The same tables in another build's program, where the routines that address them put them (sim::ProgramCode: a run of
+// masked instructions by its hash and length, the instruction that builds the table's address; the first site found once
+// serves). The first site of each is v1.01's code, as Europe's and Korea's programs have it (Japan's too for the common,
+// mode 1 and stacked tables and the dials); the second Japan's own (SCPS-17001: 0x39B830, 0x39B8C8, 0x39B8F4).
+struct DisplaySite {
+    u64 hash;
+    u32 words, index;
+};
+struct DisplaySites {
+    u32 table;
+    std::array<DisplaySite, 2> sites;
+};
+constexpr DisplaySites kDisplaySites[] = {
+    {kTableCommon, {{{0xe4c793807dca7e45ull, 16, 4}}}},
+    {kTableTimes, {{{0x0c937fa06f521b13ull, 16, 4}, {0xccce15b73da8c807ull, 16, 4}}}},
+    {kTableTotal, {{{0x6eb5c3540ad05ce9ull, 16, 4}, {0x68e22814a80cb2e1ull, 16, 4}}}},
+    {kTableMode1, {{{0x2833b3b8d9699c9eull, 16, 4}}}},
+    {kTableStacked, {{{0x1467f5586982d070ull, 16, 12}}}},
+    {kTableSide, {{{0x1b1e1bae060ae0ccull, 16, 4}, {0xa8b6f2e24e383b44ull, 16, 4}}}},
+    {kRevFaces, {{{0x63dacf90318fdc29ull, 16, 4}}}},
+    {kSpeedFacesKmh, {{{0x82a6f4f6d949296eull, 16, 4}}}},
+    {kSpeedFacesMph, {{{0x9949648d5737e39cull, 16, 4}}}},
+};
+
+bool online_test(ByteSpan program, u32 load_address) { return sim::release_of(program, load_address) == sim::Release::OnlineTest; }
+// Its display object's members as v1.01 names them: below 0x2600 each 0x40 lower there, a few later ones moved; the element it
+// adds (0x28DC, 320, 100) has none.
+u32 online_test_member(u32 m) {
+    switch (m) {
+    case 0x2A2C: return 0x291C;
+    case 0x2B7C: return 0x2A6C;
+    case 0x2CCC: return 0x2BBC;
+    case 0x4300: return 0x2D78;
+    default: return m < 0x2600 ? m + 0x40 : 0xFFFF0000u | m;
     }
+}
+
+// v1.01's and Europe's programs have the tables at v1.01's places; any other build's are looked for once per program.
+// The online public test's are at its own places.
+u32 table_at(ByteSpan program, u32 load_address, u32 address) {
+    if (online_test(program, load_address)) {
+        switch (address) {
+        case kRevFaces: return 0x6EEDE0; // the rev counter's faces (its 0x1FE0A0)
+        case kSpeedFacesKmh: return 0x6F1BB8; // the speedometer's in km/h, in mph (its 0x2976B0, 0x297644)
+        case kSpeedFacesMph: return 0x6F1B80;
+        case kTableCommon: return 0x6EC988;
+        case kTableTimes: return 0x6EC818;
+        case kTableTotal: return 0x6EC8D0;
+        case kTableMode1: return 0x6ECBA8;
+        case kTableStacked: return 0x6ECDE8;
+        case kTableSide: return 0x6ECFE0;
+        default: return address;
+        }
+    }
+    const std::optional<sim::Release> release = sim::release_of(program, load_address);
+    if (release == sim::Release::Us || release == sim::Release::Europe) return address;
+    struct Found {
+        const u8* data = nullptr;
+        size_t size = 0;
+        u32 load = 0;
+        std::map<u32, u32> at; // v1.01's address -> this program's (0: not found)
+    };
+    static std::mutex mutex;
+    static Found found;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (found.data != program.data() || found.size != program.size() || found.load != load_address) {
+        found = {program.data(), program.size(), load_address, {}};
+        const sim::ProgramCode code(program, load_address);
+        for (const DisplaySites& t : kDisplaySites) {
+            u32& a = found.at[t.table];
+            for (const DisplaySite& site : t.sites) {
+                if (!site.words || a) continue;
+                const std::vector<u32> places = code.find(site.hash, site.words);
+                if (places.size() == 1) a = code.address_in(places[0], site.index, 0);
+            }
+        }
+    }
+    const auto it = found.at.find(address);
+    return it == found.at.end() ? address : it->second;
 }
 
 // Reads a table's rows (ending at a zero first word); false when what is there is not a table.
 bool read_table(ByteSpan program, u32 load_address, u32 address, std::vector<DisplayPlace>& out) {
     // (Japan's display object has its members 4 bytes before v1.01's: its rows name them so, 0x1395 for v1.01's 0x1399)
     const u32 member_shift = sim::release_of(program, load_address) == sim::Release::Japan ? 4 : 0;
+    const bool online = online_test(program, load_address);
     address = table_at(program, load_address, address);
     if (address < load_address) return false;
     size_t at = address - load_address;
@@ -63,7 +135,7 @@ bool read_table(ByteSpan program, u32 load_address, u32 address, std::vector<Dis
         const u32 member = rd32(program, at);
         if (member == 0) break;
         DisplayPlace p;
-        p.member = member - 1 + member_shift;
+        p.member = online ? online_test_member(member - 1) : member - 1 + member_shift;
         p.x = s32(rd32(program, at + 8)), p.y = s32(rd32(program, at + 12));
         p.w = s32(rd32(program, at + 16)), p.h = s32(rd32(program, at + 20));
         const u32 ax = rd32(program, at + 0x18), ay = rd32(program, at + 0x1C);
@@ -85,7 +157,11 @@ float g_wide_push = 96.0f;
 float g_touch_shift[2] = {0, 0};
 DisplayRect g_lower[2] = {};
 bool g_lower_any[2] = {false, false};
-int lower_side(const DisplayPlace& p) { return p.y < 240 || !(p.anchor_x & 4) ? -1 : (p.anchor_x & 8) ? 1 : 0; }
+int lower_side(const DisplayPlace& p) {
+    // The opening logo stays at the picture's edge when touch controls move the meters.
+    if (p.y < 240 || !(p.anchor_x & 4) || p.member == kCourseLogo.member) return -1;
+    return (p.anchor_x & 8) ? 1 : 0;
+}
 void note_lower(int side, const DisplayRect& r) {
     DisplayRect& b = g_lower[side];
     if (!g_lower_any[side]) {
@@ -257,8 +333,6 @@ std::string format_total_time(s64 ms) {
 
 namespace {
 
-constexpr u32 kRevFaces = 0x6A3D38, kSpeedFacesKmh = 0x6A3C88, kSpeedFacesMph = 0x6A3C50;
-
 float f32_at(ByteSpan d, size_t o) {
     float f;
     std::memcpy(&f, d.data() + o, 4);
@@ -288,11 +362,13 @@ std::vector<DialFace> read_faces(ByteSpan program, u32 load_address, u32 address
         f.max = f32_at(program, at + 4);
         f.min = with_min ? f32_at(program, at + 8) : 0.0f;
         // A speedometer's row names its picture ("speed_240km"); a rev counter's the number in
-        // its picture's name ("8000": rev_8000).
+        // its picture's name ("8000": rev_8000), or in the online public test's program that name itself.
         f.picture = name_at(program, load_address, rd32(program, at + row - 4));
         if (f.picture.empty() || !(f.max > f.min) || f.max > 1e6f) return {};
-        if (with_min) f.picture = prefix + f.picture;
-        else if (f.picture.rfind(prefix, 0) != 0) return {};
+        if (f.picture.rfind(prefix, 0) != 0) {
+            if (!with_min) return {};
+            f.picture = prefix + f.picture;
+        }
         out.push_back(std::move(f));
         if (last) return out;
     }
@@ -310,10 +386,23 @@ const DialFace* pick_face(const std::vector<DialFace>& faces, float value) {
         if (value <= f.limit) return &f;
     return faces.empty() ? nullptr : &faces.back();
 }
+std::optional<Bytes> find_dial_face(const std::function<std::optional<Bytes>(const std::string&)>& read, const std::string& picture) {
+    for (const char* language : {"JP", "US", "GB", "TW", "KR", "CN"}) {
+        const std::optional<Bytes> file = read("race_display/gt4/" + std::string(language) + "/display.gpb");
+        if (!file || !menu::ImagePack::is_pack(*file)) continue;
+        const menu::ImagePack pack = menu::ImagePack::parse(*file);
+        if (const menu::ImagePack::Entry* e = pack.find("image/" + picture + ".png")) return pack.read(*e);
+    }
+    return std::nullopt;
+}
 float rev_dial_maximum(float rev_limit) { return std::floor((rev_limit + 900.0f) / 1000.0f) * 1000.0f; }
 float needle_angle(float value, float min, float max, float a0, float a1) {
     const float a = a0 + (a1 - a0) * (value - min) / std::max(max - min, 1e-6f);
     return std::clamp(a, a0, a1 + 2.0f) + 90.0f;
+}
+DisplayPlace boost_gauge_place(bool nitrous) {
+    constexpr int C = 320, B = 452; // (the driver's panel's middle and bottom)
+    return {0x964, C + 175 + (nitrous ? 8 : 0), B - 21, 54, 54, 0, 1};
 }
 
 std::string format_lap_time(s64 ms) {
@@ -324,9 +413,73 @@ std::string format_lap_time(s64 ms) {
     return buf;
 }
 
+std::string format_gap(s64 ms) { return (ms < 0 ? "\x7F " : "+ ") + format_lap_time(ms < 0 ? -ms : ms); }
+
 float rev_bar_fraction(float rpm, float red_line) {
     if (red_line <= 0) return 0;
     return std::floor(40.0f * std::clamp(0.7f * rpm / red_line, 0.0f, 1.0f)) / 40.0f;
+}
+
+Blinker::Blinker(float period_s, float duty_share, float rise_s, float fall_s)
+    : period(period_s), duty(duty_share), rise(1.0f / rise_s), fall(1.0f / fall_s) {}
+
+void Blinker::step(float dt) {
+    bool lit = on;
+    if (count != 0) {
+        phase += dt;
+        if (phase > period) {
+            phase -= std::floor(phase / period) * period;
+            if (count > 0) --count;
+        }
+        lit = phase < duty * period;
+    }
+    level = std::clamp(level + (lit ? rise : -fall) * dt, 0.0f, 1.0f);
+}
+
+float called_up_opacity(int steps, int hold, float from) {
+    if (steps <= 0) return from;
+    constexpr float kRate = 6.66666698f * 0.0166666660f; // (the fades' rate, 1 / 0.15 as the program holds it, times its step 0x3C888888)
+    float a = std::max(0.0f, from - kRate);
+    if (steps == 1) return a;
+    a = std::min(1.0f, a + kRate * float(std::min(steps, hold) - 1));
+    if (steps > hold) a = std::max(0.0f, a - kRate * float(steps - hold));
+    return a;
+}
+
+CalledUp called_up(int since_start, int since_lap, int since_section) {
+    CalledUp c;
+    if (since_start < 0) return c;
+    const auto later = [](int a, int b) { return b >= 0 && b <= a; };
+    c.times = called_up_opacity(since_start, kTimesHold);
+    if (later(since_start, since_lap)) c.times = called_up_opacity(since_lap, kTimesHold, called_up_opacity(since_start - since_lap, kTimesHold));
+    const int line = since_section >= 0 && (since_lap < 0 || since_section < since_lap) ? since_section : since_lap;
+    c.place = called_up_opacity(since_start, kTimesHold);
+    if (later(since_start, line)) c.place = called_up_opacity(line, kPlaceHold, called_up_opacity(since_start - line, kTimesHold));
+    return c;
+}
+
+Blinker suggested_gear_blinker() { return Blinker(0.15f, 0.33f, 0.02f, 0.06f); }
+Blinker shift_lamp_blinker() { return Blinker(0.15f, 0.2f, 0.02f, 0.15f); }
+Blinker hybrid_lamp_blinker() { return Blinker(0.2f, 0.5f, 1e-6f, 0.07f); }
+Blinker wrong_way_blinker() { return Blinker(0.2f, 0.3f, 0.05f, 0.1f); }
+
+bool went_back(float was, float now, float lap_length) {
+    const float half = lap_length * 0.5f;
+    return was <= now ? now - was > half : was - now < half;
+}
+
+void step_wrong_way(bool& active, float& prev_v, float cur_v, float lap_length, float speed_mps, u8 contact_kind, bool holding, bool blocked) {
+    const float was = prev_v;
+    prev_v = cur_v;
+    if (was < 0 || holding) return;
+    const bool back = went_back(was, cur_v, lap_length);
+    if (!back || speed_mps < 0.8333333f) active = false;
+    else if (speed_mps > 1.3888888f && contact_kind == 0 && !blocked) active = true;
+}
+
+int odometer_figure(u32 meters, bool miles) {
+    const u32 tenths = std::min<u32>(meters / (miles ? 160u : 100u), 999'999'999);
+    return int(std::min<u32>(tenths / 10, 999'999));
 }
 
 Rgba8 gs_color(u32 c, float opacity) {
@@ -343,6 +496,14 @@ void CourseMap::map(float x, float z, float& px, float& py) const {
     py = float(image.height) * 0.5f + scale * (dx * std::sin(r) + dz * std::cos(r));
 }
 
+CourseMap::Fit CourseMap::fit(float w, float h) const {
+    const bool own = middle_x && middle_y;
+    const float cx = own ? float(middle_x) : float(image.width / 2), cy = own ? float(middle_y) : float(image.height / 2);
+    w = std::trunc(w), h = std::trunc(h);
+    if (!(cx > 0) || !(cy > 0)) return {w / 2, h / 2, 1};
+    return {w - cx, h - cy, std::min({w / (2 * cx), h / (2 * cy), 1.0f})};
+}
+
 CourseMap CourseMap::parse(ByteSpan d) {
     CourseMap m;
     if (d.size() < 0x30 || !gt3r::has_magic(d, "GTCM")) return m;
@@ -350,6 +511,7 @@ CourseMap CourseMap::parse(ByteSpan d) {
     std::memcpy(&m.center_z, d.data() + 0x1C, 4);
     std::memcpy(&m.scale, d.data() + 0x20, 4);
     std::memcpy(&m.rotation, d.data() + 0x24, 4);
+    if (d.size() >= 0x38) std::memcpy(&m.middle_x, d.data() + 0x34, 2), std::memcpy(&m.middle_y, d.data() + 0x36, 2);
     const u32 tex = rd32(d, 0x28);
     if (tex < 0x30 || tex + 0x40 > d.size() || !gt3r::has_magic(d.subspan(tex), "Tex1") || !(m.scale > 0)) return m;
     try {
@@ -359,8 +521,9 @@ CourseMap CourseMap::parse(ByteSpan d) {
         gt3r::GsMemory gs;
         set.upload(sub, gs);
         m.image = set.decode(gs, 0);
+        if (auto replacement = gt3r::texture_pack::pcsx2_ui_picture(set, gs, 0)) m.shown = std::move(*replacement);
     } catch (const std::exception&) {
-        m.image = {};
+        m.image = {}, m.shown = {};
     }
     return m;
 }

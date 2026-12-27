@@ -9,10 +9,15 @@
 // reads them (SpecDb). The car then works wherever a disc car does: the race builds it from its rows, the menus read its
 // name, price and paints, a save keeps it by its code.
 
+#include "formats/model/gltf.h"
+#include "race/car_lamp_list.h"
 #include "gt4r/formats/db/specdb.h"
+#include "game/data/mod_car_dealer.h"
 
 #include <array>
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -31,6 +36,7 @@ std::string mod_folder_of(const std::string& file, std::string_view sub);
 // One car file. Unset values keep the donor's.
 struct ModCarDef {
     std::string label, name, maker, donor, body; // body: another disc car whose body and paints the car takes ([car] model)
+    std::string engine_fits_donor;               // another disc car whose NA/turbo/supercharger/intercooler upgrades the shop sells ([car] engine_fits_donor)
     // An exported disc car's (car_export.h): its rows' file (from the car file's folder) and its models' name; `imported` once
     // they are what the car is made of (this disc lacks the donor).
     std::string records, model_name;
@@ -40,7 +46,10 @@ struct ModCarDef {
     std::optional<u32> price;
     std::optional<u8> category; // GENERIC_CAR +0x11: 0 normal, 1 racing, 2 tuning, 3 concept
     bool for_sale = true;       // [dealer] for_sale
+    bool list_new = true;       // [dealer] list: on the dealer's New cars page (`new`, `both`)
+    bool list_legendary = false; // ... and/or its Legendary (classic) cars page (`legendary`, `both`)
     bool fit_body = true;       // [car] fit_body: the borrowed body stretched to the car's dimensions
+    std::optional<bool> allow_wing; // [car] allow_wing: absent keeps the donor's restriction
 
     // [body]
     std::optional<u16> weight_kg, length_mm, width_mm, height_mm, wheelbase_mm, front_track_mm, rear_track_mm, ride_height_mm;
@@ -73,12 +82,38 @@ struct ModCarDef {
     std::string model_file, model_menu, model_race;
     std::array<std::string, 3> model_time; // day, eve, night
     std::string wheel;
+    // [model] wheel_front, wheel_rear: one axle's own default rim, in place of `wheel` there (race/mod_car_body.h mod_car_wheels).
+    std::string wheel_front, wheel_rear;
+    // [model] tire / tire_blur: the tires' pictures (PNG, relative to the mod folder) in place of the body car's, still and
+    // turning (the turning one: the still one when left out). tire_front, tire_rear, tire_blur_front, tire_blur_rear: one
+    // axle's own, in place of `tire` and `tire_blur` there (race/mod_car_body.h ModCarBody::tire_pictures).
+    std::string tire, tire_blur;
+    std::string tire_front, tire_rear, tire_blur_front, tire_blur_rear;
     float model_lower_mm = 0;
+    struct ExhaustSpec {
+        std::array<float, 3> pos{0, 0, 0};  // glTF frame (m, origin on ground, front +z)
+        std::array<float, 3> dir{0, 0, -1}; // glTF frame (default: straight back)
+    };
+    struct WingSpec {
+        std::array<float, 3> pos{0, 0, 0}; // glTF frame (m, origin on ground, front +z)
+        float width = 1.4f;                // m
+    };
+    std::vector<ExhaustSpec> exhausts; // [model] exhaust: exhaust ends in glTF frame
+    std::optional<WingSpec> wing;      // [model] wing: fitted wing mount and width in glTF frame
+    // The side the driver borrowed from the body car sits on in a body of the mod's own (true left): [model] driver, else
+    // [car] driver_side (the other game's key, which this game reads the same way); unset: the body car's side.
+    std::optional<bool> model_driver_left, car_driver_left;
+    std::optional<bool> driver_left() const { return model_driver_left ? model_driver_left : car_driver_left; }
+    gt3r::race::ModLamps lamps; // [lamps]: a body of its own's lamp glows (the engine's race/car_lamp_list.h)
+    // [material.<name>]: a body of its own's lighting and reflections per material by name (the engine's formats/model/gltf.h)
+    std::vector<gt3r::GlbMaterialSettings> materials;
     std::vector<std::pair<std::string, std::array<u8, 3>>> paints; // [paints] name = #RRGGBB, in order (a body of its own)
     // The mod's folder (the one cars/ is in), with its slash: the files the car names are under it.
     std::string folder() const;
     // The body of its own for the menus (`menu`) or a race at a time of day (0 day, 1 evening, 2 night): its host path, "" none.
     std::string model_path(bool menu, int time_of_day) const;
+    // A file the car names (relative to the mod folder): its host path, "" for none or one outside the mod.
+    std::string file_path(const std::string& relative) const;
 
     // [dealer]
     std::string description, picture, thumb, logo;
@@ -88,11 +123,13 @@ struct ModCarDef {
     std::vector<std::string> opponent_races;
 
     // [raw.<TABLE>] bytes of the car's own rows of a table (its clones of the donor's).
+    // [raw.<TABLE>.all] writes every cloned row of that table; [raw.<TABLE>.<n>] writes the n-th cloned row (0 = stock).
     struct Poke {
         std::string table; // "CHASSIS"
         size_t offset = 0;
         char type = 'b';   // 'b' u8, 'h' u16, 'i' u32, 'f' f32
         double value = 0;
+        int row = -1;      // -1: stock only, -2: all cloned rows, >= 0: n-th cloned row
     };
     std::vector<Poke> pokes;
 };
@@ -114,10 +151,16 @@ struct ModCarStatus {
     bool loaded() const { return error.empty(); }
 };
 
+// The largest tire picture a mod car may give (each side).
+constexpr u32 kMaxTirePicture = 2048;
+// A tire picture from a PNG file's bytes; throws FormatError when it is no PNG or larger than kMaxTirePicture.
+gt3r::scene::Texture decode_tire_picture(ByteSpan png);
+
 // The rows the mods' cars add to a database, worked out once from the disc's tables (ModCars::build) and added to each table,
 // label list and string pool as the database reads it (SpecDb).
 class ModCars {
 public:
+    ModCars();
     // The cars of the files `list` names ("<mod id>\t<host path>" lines, gt3r::Vfs::kModCarsList; makers' and events' files
     // are passed over), in that order: a later file's car replaces an earlier one of the same label. `makers` are the program's
     // names by number (menu::ProgramTables::makers: "toyota"); without them a car keeps its donor's maker.
@@ -141,6 +184,8 @@ public:
 
     bool empty() const { return statuses_.empty(); }
     const std::vector<ModCarStatus>& statuses() const { return statuses_; }
+    // A warning on a loaded car's status found after it is built (the menus' lists: its brand has no dealer), once.
+    void warn(const std::string& label, const std::string& warning);
     // The loaded cars' definitions by label.
     const ModCarDef* def(const std::string& label) const;
     std::vector<std::string> labels() const;
@@ -157,12 +202,18 @@ public:
     // A mod car's picture the menus ask for by its label, "piece/<folder>/<label>.img" of the disc or
     // "image/piece/<folder>/<label>.png" of a page's pack (a leading slash or none): the strip's
     // (car_mini), the showroom's (car_pict), the name's artwork (car_logo, car_logo2). `disc`: the body car's picture of that
-    // folder (in the same form), for its size and as the picture where the mod brings none (none for the name's artwork, which would name the
-    // other car); `png`: the mod's own picture ([dealer] thumb, picture, logo), a host path. None for any other path.
+    // folder (in the same form), for its size and as the picture where the mod brings none (for car_logo/car_logo2 pack paths
+    // without a PNG, the mod's own label so pack lookup falls back to its VFS .img, never the donor's); `png`: the mod's own
+    // picture ([dealer] thumb, picture, logo), a host path. None for any other path.
     struct Picture {
         std::string disc, png;
     };
     std::optional<Picture> picture(std::string_view path) const;
+    // A still or turning tire picture, shared by host path until the next scan. Null for a failed read. Safe on any thread.
+    std::shared_ptr<const gt3r::scene::Texture> tire_picture(const std::string& path) const;
+    // tire_picture for a model built on another thread: it keeps this database's pictures alive after the database is gone.
+    using TireReader = std::function<std::shared_ptr<const gt3r::scene::Texture>(const std::string& path)>;
+    TireReader tire_reader() const;
 
 private:
     static ModCars build_defs(SpecDb& db, std::vector<ModCarDef> defs, const std::map<int, std::string>& makers, const ModCars* before);
@@ -178,6 +229,8 @@ private:
         u32 car_id = 0;
         std::string name;
     };
+    struct TirePictures;
+    std::shared_ptr<TirePictures> tires_;
     std::vector<ModCarStatus> statuses_;
     std::map<std::string, ModCarDef> defs_;
     std::map<std::string, std::vector<std::pair<u32, Bytes>>> rows_;               // by table
@@ -199,5 +252,22 @@ private:
     std::map<std::string, Owned> owned_;
     friend struct ModCarBuilder;
 };
+
+// Gran Turismo mode's dealers' lists of a script file (projects/gtmode/<zone>_carlist.adc, the game zone's): the keys of its
+// `<key>_carlist` in the modules NewCarData and LegendCarData (a brand's New and Legendary cars), and in CompleteCarData (a
+// tuner's complete cars). Throws FormatError when the file is no script.
+struct DealerLists {
+    std::set<std::string> new_or_legend, complete;
+    static DealerLists read(ByteSpan adc);
+};
+
+// The dealer that sells a mod car of `brand` and `maker` (the program's keys of GENERIC_CAR +0x10 and +0x0F, or a mod maker's;
+// an empty maker is the brand's): its brand's New or Legendary cars when `new_or_legend(brand)`, else its brand's complete
+// cars when `complete(brand)`, else its maker's dealer (whose list is made when the page has none) with the warning that no
+// dealer sells the brand's cars (gt3r::data::choose_dealer). The menus' lists (menu/mod_car_lists.cpp) and the warnings worked
+// out when the mods load (SpecDb::set_dealer_lists) both choose by it.
+gt3r::data::DealerChoice mod_car_dealer(const std::string& brand, const std::string& maker,
+                                        const std::function<bool(const std::string&)>& new_or_legend,
+                                        const std::function<bool(const std::string&)>& complete);
 
 } // namespace gt4r::db

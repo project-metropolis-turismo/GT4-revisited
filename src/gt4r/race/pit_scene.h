@@ -3,7 +3,7 @@
 // The pit crew (pit/pit_001; the program's scene at 0x3CEB90 .. 0x3D2C48): for the car watched, four men with the
 // tires, one with the fuel and one with the sign, round its box from the time it is on the pit lane until it has left
 // it, their motions by the stop's stage, the wheels they carry and the wheel guns' and hose's sounds.
-// docs/formats/race_flow.md "The pit crew".
+// docs/formats/pit_scene.md
 
 #include "gt4r/base/types.h"
 #include "gt4r/formats/model/mdls_skin.h"
@@ -67,6 +67,10 @@ public:
     // A simulation step of `dt` for all the cars; `shown` the car watched (-1 none): its crew's sounds are told to
     // `sound` (the names of the race's effects).
     void step(std::span<const Car> cars, int shown, float dt, const std::function<void(const char*)>& sound);
+    // A man's clock after a step from `before` to `t` (the sequence's own step) toward the number `want`. The marks a man waits
+    // at (the entries numbered `want`, two frames long) loop on their own, turning between their two frames each 1/60 s step;
+    // a man who has reached a mark's end stands still in its last frame, the pose the next movement begins from.
+    static float hold_at_mark(const menu::SkeletonMotion::Sequence& q, float before, float t, int want);
     // A hose runs (the held refuelling sound).
     bool hose() const { return hose_; }
 
@@ -78,10 +82,12 @@ public:
     void add_items(std::vector<render::DrawItem>& items, std::vector<Wheel>& wheels, size_t car);
     // The car's own wheels are off (the scene draws all of them).
     bool wheels_off(size_t car) const { return active(car) && cars_[car].stage == 3; }
+    int stage(size_t car) const { return car < cars_.size() ? cars_[car].stage : 0; }
     // Whether the car's crew is out: while the pit's camera is on it (0x3D25B0).
     bool active(size_t car) const { return car < cars_.size() && cars_[car].stage > 0 && cars_[car].camera_number >= 5; }
 
-    // The pit's own camera for a car (the race's view gives way to it, 0x3FD620 -> CameraSys::CameraPitIn), as it was at the
+    // The pit's own camera for a car (the race's view gives way to it, 0x3FD620 -> CameraSys::CameraPitIn): from a second after
+    // the car comes on the pit's stretch, down the lane, at the box and away from it (0x3D2788 -> 0x3CBCB0). As it was at the
     // step `before` the last one or at the last; false: none now.
     struct CameraShot {
         render::Vec3 eye{0, 0, 0};
@@ -90,6 +96,9 @@ public:
         int shot = 0;    // counts the cuts
     };
     bool camera(size_t car, CameraShot& out, bool before = false) const;
+    // The place on the car the course's cameras give way to for the rest of the lane, once the pit's camera has let the car go
+    // (0x3D28A0 -> 0x377A60): one of five at random, 0 (in the car) where the car has no such place; -1 none now.
+    int leaving_view(size_t car) const { return car < cars_.size() ? cars_[car].leaving_view : -1; }
 
     // A crew member of a car as it stands (for checks).
     struct Man {
@@ -117,6 +126,10 @@ private:
         // The camera (0x3CBB28, 0x3CC010): its place in the car's sequence, the number it is sent to, the clip picked.
         int camera_sequence = -1, camera_number = -1, camera_pick = 0, camera_clip = -1;
         float camera_time = 0, camera_entry = -1;
+        float camera_clock = 0;        // seconds since the camera has had a number (+0x98)
+        render::Vec3 eye{0, 0, 0};     // its last eye
+        bool came_in = false;          // down the lane since the car was last off the stretch (+0x9290)
+        int leaving_view = -1;
         bool stopping = false;         // on the stop line while on the lane
         bool camera_set = false;
         float cut_yaw = 0;             // the car's heading and place at the last cut
@@ -130,6 +143,18 @@ private:
         } sway[4]; // the air hoses'
         float turn_out[4] = {1, 1, 1, 1}, turn_in[4] = {0, 0, 0, 0}; // how far the wheels taken off / put on follow the hub's turn
     };
+
+public:
+    // A replay keyframe keeps the motions and cameras of every car, including the next random pick.
+    struct Running {
+        std::vector<Stop> cars;
+        u32 seed = 1;
+        bool hose = false;
+    };
+    Running running() const { return {cars_, seed_, hose_}; }
+    void set_running(const Running& r) { cars_ = r.cars, seed_ = r.seed, hose_ = r.hose; }
+
+private:
     int number(const Stop& c, int k) const; // the motion's number a man is sent to (-1: not there)
     void waiting_places(Stop& c);
     void working_places(Stop& c);
@@ -138,6 +163,7 @@ private:
     float random(float lo, float hi);
     bool wheel_frame(const Stop& c, int k, int which, render::Mat4& out) const;
     void step_camera(Stop& c, float dt);
+    void step_leaving(Stop& c);
     int camera_number(const Stop& c, bool& cut) const;
     bool camera_point(const Stop& c, int kind, const render::Vec3& v, bool direction, render::Vec3& out) const;
     menu::SkeletonMotion::Pose pose_of(const Stop& c, int k) const;

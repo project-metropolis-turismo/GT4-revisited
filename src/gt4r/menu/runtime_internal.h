@@ -52,12 +52,23 @@ void watcher_called(Object& watcher);
 void scroll_into_view(LiveWidget& inside);
 // A transition's cover of the page: 0 none, 1 whole.
 float transition_cover(const script::Value& transition);
-void step_transition(const script::Value& transition);
+// may_come_in: whether one covered and waiting may start coming in (Runtime::transition_ready); shown: whether the pages have been
+// drawn since it started (Runtime::transition_shown).
+void step_transition(const script::Value& transition, bool may_come_in, bool shown);
 // A page has been opened (mRootWindow's start, Prologue 0x22FB04 -> 0x24AF40): a panOut that covered
 // the screen is over, the new page shows.
 void transition_page_opened(const script::Value& transition);
+// Whether a page has opened since the transition started and is still hidden behind it (its phases 0 and 1).
+bool transition_hides_new_page(const script::Value& transition);
 // Where a transition is: -1 none or over, 0 covering the page, 1 covered, 2 uncovering.
 int transition_phase(const script::Value& transition);
+// Whether the pages' actors and widgets stand still this frame: covered and waiting for the next page (`ready` false).
+bool transition_holds_pages(const script::Value& transition, bool ready);
+// Whether the focus's events (onFocusEnter, onEnter and their leaves) wait: while a cross transition runs. A recording
+// of the original (GT mode's course pages): what the page starts itself (its course logos rising) moves while it comes
+// in; what its focused course starts (the course map flying in, its picture and words fading in) only once it is in
+// (❓ the program's mechanism is not read).
+bool transition_defers_focus(const script::Value& transition);
 // What a transition puts on the screen this picture: a colour's cover; the cross's pages'
 // opacity and size; the block's timers (32 x 24, row by row; a block shows the screen held at
 // the start at alpha min(timer, 1)), and `capture` once when that screen is to be held.
@@ -65,9 +76,11 @@ struct TransitionPicture {
     float cover = 0, page_opacity = 1, page_scale = 1;
     const std::vector<float>* blocks = nullptr;
     bool capture = false;
-    // A cross transition coming in (0x2182E0): the picture shown last drawn over the new one at
-    // `trail_ratio`, its source cut by `trail_diff` pixels a side, then black at 0.1.
-    bool trail = false, trail_black = false;
+    // A cross transition's trail (0x2182E0), drawn while it runs (mRootWindow 0x234D60 turns it on with every
+    // picture): the picture shown last drawn over the new one at `trail_ratio`, its source cut by `trail_diff` pixels
+    // a side, then black at 0.1. Going out and waiting for the page (`frozen`) the pages are not drawn: the picture
+    // shown last is all there is, darkening and softening picture by picture. A panIn waits covered (page_opacity 0).
+    bool trail = false, trail_black = false, frozen = false;
     float trail_ratio = 0, trail_diff = 0;
 };
 TransitionPicture transition_picture(const script::Value& transition);
@@ -82,6 +95,10 @@ bool widget_key(Runtime& rt, LiveWidget& focus, Key k);
 // A ScaleBar's key after its script did not take it: the value's step (widget_classes.cpp).
 bool scale_bar_key_after(Runtime& rt, LiveWidget& w, Key k);
 bool list_key_after(Runtime& rt, LiveWidget& w, Key k);
+// The pointer on a bar (ours, pointer.cpp): whether it may set the value now (no popup, or its popup open), and the value set
+// to the one under (x, y), page units, as its keys would tell it. True when it changed.
+bool bar_pointable(const LiveWidget& w);
+bool bar_point(Runtime& rt, LiveWidget& w, float x, float y);
 inline bool class_key_after(Runtime& rt, LiveWidget& w, Key k) { return w.is("ListBox") ? list_key_after(rt, w, k) : scale_bar_key_after(rt, w, k); }
 LiveWidget* list_cursor_row(LiveWidget& list);
 // The pointer's moves (pointer.cpp): a list box's focus put on a row; an open option menu's choice moved to a row (sound,
@@ -94,8 +111,13 @@ void widget_children_changed(Runtime& rt, LiveWidget& w);
 // The class's own step when a widget takes the focus (a scale bar's, 0x238790).
 void widget_focus_entered(Runtime& rt, LiveWidget& w);
 // Sizes and places a page's widgets that are packed by their boxes (packing.cpp).
-void pack_page(LiveWidget& page);
+// `by_sides`: as the online public test packs them.
+void pack_page(LiveWidget& page, bool by_sides = false);
+// Whether a layout is packed by sides: its widgets say `packable`, a name no other release's layouts have.
+bool packs_by_sides(const Widget& layout);
+void keep_asked_size(LiveWidget& w); // by sides: its own size noted before only its rectangle changes (widget_classes.cpp)
 void note_face_sizes(LiveWidget& w); // the faces under it: their parents' sizes they are fractions of
+void faces_follow(LiveWidget& w);    // its faces sized anew after its own size changed
 // One frame of the widgets' own movement (scrolling, a list's rows).
 void step_widgets(Runtime& rt, LiveWidget& page);
 // The widget of a page the focus goes to first.
@@ -113,6 +135,10 @@ struct FocusCandidate {
 std::vector<FocusCandidate> focus_candidates(LiveWidget& page, bool clipped);
 // The visible flag and the layout's visible condition against the widget's state (0x265DC8).
 bool condition_holds(const LiveWidget& w);
+// Whether a widget is updated this picture: the program updates a page's widgets from its root (0x2072E8, 0x263A68), and a
+// widget that fails its shown check (0x265DC8) is not updated, nor is anything in it. Its actors (0x263A68 steps the widget's
+// own) stand still, and a box's scrolling, rows and arrows wait, until it shows again.
+bool widget_updated(const LiveWidget& w);
 // Text measured as the page's font draws it: the runtime has no fonts, so the app gives one.
 struct TextMeasure {
     std::function<void(const LiveWidget& text, float& w, float& h)> measure;
@@ -144,5 +170,14 @@ void install_race_natives(Runtime& rt, script::Module& menu);
 // A mod maker's picture's size by the path a face names (its button or logo: the PNG's own size; mod_car_lists.cpp); none
 // for any other path.
 std::optional<std::pair<float, float>> mod_picture_size(Runtime& rt, const std::string& path);
+
+// The USB camera (menu::MEyetoy, game_natives.cpp): connected, its calls do nothing. A camera face's `device` is one.
+std::shared_ptr<Object> make_camera();
+// A camera face whose `processor` is a T-shirt recognizer (MGTShirt) that is `recognizing` sees the shirt: the face's
+// onGTShirtRecognized(context, x, y, w, h) each picture (game_natives.cpp).
+void step_eyetoy_face(Runtime& rt, LiveWidget& face);
+
+// Works out the cars' showroom figures for about 1.5 ms while the menu scripts are idle (game_natives.cpp); true when there is nothing more to do.
+bool warm_while_idle(Runtime& rt);
 
 } // namespace gt4r::menu

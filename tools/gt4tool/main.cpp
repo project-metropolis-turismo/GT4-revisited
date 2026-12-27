@@ -54,7 +54,10 @@ namespace tool { int cmd_ai(Disc& disc, const std::vector<std::string>& args); }
 namespace tool { int cmd_sweep(Disc& disc, const std::vector<std::string>& args); } // cmd_sweep.cpp
 namespace tool { int cmd_textures(Disc& disc, const std::vector<std::string>& args); } // cmd_textures.cpp
 namespace tool { int cmd_pcsx2_pack(Disc& disc, const std::vector<std::string>& args); } // cmd_textures.cpp
+namespace tool { int cmd_course_glb(Disc& disc, const std::vector<std::string>& args); } // cmd_course.cpp
+namespace tool { int cmd_course_recipe(Disc& disc, const std::vector<std::string>& args); } // cmd_course.cpp
 namespace tool { int cmd_photo(Disc& disc, const std::vector<std::string>& args); } // cmd_photo.cpp
+namespace tool { int cmd_movies(Disc& disc, const std::vector<std::string>& args); } // cmd_movies.cpp
 namespace tool { int cmd_looks(Disc& disc, const std::vector<std::string>& args); } // cmd_looks.cpp
 namespace tool { int cmd_carscripts(Disc& disc, const std::vector<std::string>& args); } // cmd_carscripts.cpp
 namespace tool { int cmd_state_hash(Disc& disc, const std::vector<std::string>& args); } // cmd_platform.cpp
@@ -64,7 +67,9 @@ namespace tool { int cmd_tables(Disc& disc, const std::vector<std::string>& args
 namespace tool { int cmd_regions(Disc& disc, const std::vector<std::string>& args); } // cmd_regions.cpp
 namespace tool { int cmd_modcar(Disc& disc, const std::vector<std::string>& args); } // cmd_modcar.cpp
 namespace tool { int cmd_cardb(Disc& disc, const std::vector<std::string>& args); } // cmd_cardb.cpp
+namespace tool { int cmd_carlamps(Disc& disc, const std::vector<std::string>& args); } // cmd_carlamps.cpp
 namespace tool { int cmd_script_ops(Disc& disc, const std::vector<std::string>& args); } // cmd_script_ops.cpp
+namespace tool { int cmd_script_coverage(Disc& disc, const std::vector<std::string>& args); } // cmd_script_coverage.cpp
 }
 using namespace gt4r;
 
@@ -296,7 +301,7 @@ int cmd_runway_survey(Disc& disc, const Args& a) {
             for (size_t t = 0; t < r.triangles.size(); t += 7) {
                 const course::Runway::Triangle& tri = r.triangles[t];
                 const course::Vec3 &p0 = r.vertices[tri.v[0]].pos, &p1 = r.vertices[tri.v[1]].pos, &p2 = r.vertices[tri.v[2]].pos;
-                const int c = r.cluster_at((p0.x + p1.x + p2.x) / 3, (p0.z + p1.z + p2.z) / 3);
+                const int c = r.cluster_at((p0.x + p1.x + p2.x) / 3, (p0.z + p1.z + p2.z) / 3, (p0.y + p1.y + p2.y) / 3);
                 if (c < 0) continue;
                 const auto& list = r.clusters[size_t(c)].triangles;
                 through_tree += std::find(list.begin(), list.end(), u16(t)) != list.end();
@@ -410,7 +415,7 @@ int cmd_adc(Disc& disc, const Args& a) {
         if (e.path.size() < 4 || e.path.compare(e.path.size() - 4, 4, ".adc") != 0) continue;
         const Bytes data = disc.volume().read(e);
         const int v = script::Script::version_of(data);
-        if (v != 5) {
+        if (v != 5 && v != 7) {
             ++other[v];
             continue;
         }
@@ -474,7 +479,7 @@ int cmd_run(Disc& disc, const Args& a) {
     for (const gt3r::Volume::Entry& e : disc.volume().entries()) {
         if (e.path.size() < 4 || e.path.compare(e.path.size() - 4, 4, ".adc") != 0) continue;
         const Bytes data = disc.volume().read(e);
-        if (script::Script::version_of(data) != 5) continue;
+        if (const int v = script::Script::version_of(data); v != 5 && v != 7) continue;
         script::Vm vm(script_loader(disc));
         vm.stub_natives = true, vm.budget = 5'000'000;
         try {
@@ -531,7 +536,10 @@ void print_widget(const menu::Widget& w, int depth, int max_depth) {
         for (const menu::Widget& c : w.children()) print_widget(c, depth + 1, max_depth);
 }
 
-int cmd_menu(Disc& disc, const Args& a) {
+// `languages`: every project in each of its languages, with the pictures and the texts it does not find.
+int cmd_menu(Disc& disc, const Args& given) {
+    const bool each_language = !given.empty() && given[0] == "languages";
+    const Args a = each_language ? Args{} : given;
     const menu::FolderLister list = folder_lister(disc);
     const menu::FileReader read = file_reader(disc);
     // The fonts.
@@ -551,15 +559,17 @@ int cmd_menu(Disc& disc, const Args& a) {
             std::printf("font/%s: %s\n", f.c_str(), e.what());
         }
     }
-    if (a.empty())
+    if (a.empty() && !each_language)
         for (const std::string& f : fonts) std::printf("%s\n", f.c_str());
     size_t projects = 0, pages = 0, widgets = 0, images = 0, missing_images = 0, keys = 0, missing_keys = 0;
     std::map<std::string, size_t> types;
     for (const std::string& name : menu::list_projects(list)) {
         if (!a.empty() && a[0] != name) continue;
-        const std::vector<std::string> languages = menu::project_languages(list, name);
-        try {
-            menu::Project project(read, name, languages.empty() ? "US" : languages[0]);
+        std::vector<std::string> languages = menu::project_languages(list, name);
+        if (languages.empty()) languages = {"US"};
+        if (!each_language) languages.resize(1);
+        for (const std::string& language : languages) try {
+            menu::Project project(read, name, language);
             ++projects;
             size_t p_widgets = 0, p_images = 0, p_missing = 0, p_keys = 0, p_nokey = 0;
             for (const menu::Widget& page : project.pages()) {
@@ -570,12 +580,15 @@ int cmd_menu(Disc& disc, const Args& a) {
                         if (p.name.size() >= 10 && p.name.compare(p.name.size() - 10, 10, "image_path") == 0 && !p.values.empty() && !p.values[0].empty()) {
                             ++p_images;
                             if (!project.image(page.name(), p.values[0])) {
-                                if (++p_missing <= 3 && !a.empty()) std::printf("  no picture %s in %s\n", p.values[0].c_str(), page.name().c_str());
+                                if ((++p_missing <= 3 && !a.empty()) || each_language) std::printf("  no picture %s in %s\n", p.values[0].c_str(), page.name().c_str());
                             }
                         }
                         if (p.name == "key" && !p.values.empty() && !p.values[0].empty()) {
                             ++p_keys;
-                            if (!project.text().find(project.module_name() + "::" + page.name(), p.values[0])) ++p_nokey;
+                            if (!project.text().find(project.module_name() + "::" + page.name(), p.values[0])) {
+                                ++p_nokey;
+                                if (each_language) std::printf("  no text %s in %s\n", p.values[0].c_str(), page.name().c_str());
+                            }
                         }
                         for (const menu::Widget& c : p.widgets) walk(c);
                     }
@@ -615,11 +628,11 @@ const Command kCommands[] = {
     {"extract", "<disc> <prefix> <outdir>", 2, cmd_extract},
     {"tex", "<disc> <path> <outdir>", 2, cmd_tex},
     {"adc", "<disc> [path]", 0, cmd_adc},
-    {"menu", "<disc> [project] [all]", 0, cmd_menu},
+    {"menu", "<disc> [project [all] | languages]", 0, cmd_menu},
     {"menu-run", "<disc> <project> [steps...]", 1, cmd_menu_run},
     {"menu-names", "<disc>", 0, [](Disc& d, const Args& a) { return gt4tool::cmd_menu_names(d, a); }},
-    {"save", "<disc> show <card folder> | payload <card folder> <out> | new <out> | card <card folder> [name]", 1, [](Disc& d, const Args& a) { return gt4tool::cmd_save(d, a); }},
-    {"xfer", "<disc> texts <project> [page] | read <file> | find <GT3R folder> [card folder] (cmd_xfer.cpp)", 1, [](Disc& d, const Args& a) { return gt4tool::cmd_xfer(d, a); }},
+    {"save", "<disc> show <card folder> | payload <card folder> <out> | new <out> | card <card folder> [name] | import <card image> <card folder> | export <card folder> <out image> [base image] | add-cars <card folder> <car label>... | progress <data folder> [name] [credits] [key=value...]", 1, [](Disc& d, const Args& a) { return gt4tool::cmd_save(d, a); }},
+    {"xfer", "<disc> texts <project> [page] | rtext <path> [page] | read <file> | find <GT3R folder> [card folder] (cmd_xfer.cpp)", 1, [](Disc& d, const Args& a) { return gt4tool::cmd_xfer(d, a); }},
     {"db-strings", "<disc> <pool> [index...]", 1, [](Disc& d, const Args& a) { return gt4tool::cmd_db_strings(d, a); }},
     {"run", "<disc> [path]", 0, cmd_run},
     {"db", "<disc> [cars | wheels | courses | <table> [rows]]", 0, cmd_db},
@@ -635,6 +648,7 @@ const Command kCommands[] = {
     {"pcsx2-pack", "<disc> <PCSX2 textures/<serial> folder> <mod dir> (cmd_textures.cpp)", 2, [](Disc& d, const Args& a) { return gt4r::tool::cmd_pcsx2_pack(d, a); }},
     {"car-scripts", "<disc> [folder...] (cmd_carscripts.cpp)", 0, [](Disc& d, const Args& a) { return gt4r::tool::cmd_carscripts(d, a); }},
     {"looks", "<disc> materials [prefix] (cmd_looks.cpp)", 1, [](Disc& d, const Args& a) { return gt4r::tool::cmd_looks(d, a); }},
+    {"movies", "<disc> [prefix] [max-frames]: every movie's size, rate and field layout (cmd_movies.cpp)", 0, [](Disc& d, const Args& a) { return gt4r::tool::cmd_movies(d, a); }},
     {"photo", "<disc> locations | location <course> | card <card folder> [outdir] | check <card folder> (cmd_photo.cpp)", 1, [](Disc& d, const Args& a) { return gt4r::tool::cmd_photo(d, a); }},
     {"state-hash", "<disc> <course> [cars] [seconds=60] [every=10] (cmd_platform.cpp)", 1, [](Disc& d, const Args& a) { return gt4r::tool::cmd_state_hash(d, a); }},
     {"car-digests", "<disc> [all] (cmd_platform.cpp)", 0, [](Disc& d, const Args& a) { return gt4r::tool::cmd_car_digests(d, a); }},
@@ -642,7 +656,13 @@ const Command kCommands[] = {
     {"tables", "<disc> [survey <sites.tsv>] (cmd_tables.cpp)", 0, [](Disc& d, const Args& a) { return gt4r::tool::cmd_tables(d, a); }},
     {"regions", "<disc> map <reference image> <functions.tsv> <out prefix> (cmd_regions.cpp)", 1, [](Disc& d, const Args& a) { return gt4r::tool::cmd_regions(d, a); }},
     {"modcar", "<disc> <mods folder | a mod's folder> [disc:<label> ...] (cmd_modcar.cpp)", 1, [](Disc& d, const Args& a) { return gt4r::tool::cmd_modcar(d, a); }},
+    {"car-lamps", "<disc> <car label>: its lamps as a mod car's [lamps] section (cmd_carlamps.cpp)", 1, [](Disc& d, const Args& a) { return gt4r::tool::cmd_carlamps(d, a); }},
     {"cardb", "<disc> list | <car label> [specs | curve | parts | events] (cmd_cardb.cpp)", 1, [](Disc& d, const Args& a) { return gt4r::tool::cmd_cardb(d, a); }},
+    {"course-glb", "<disc> <course> <out.glb> [nomodels] [notextures]; course-import <course.glb> <out> takes no disc (cmd_course.cpp)", 2,
+     [](Disc& d, const Args& a) { return gt4r::tool::cmd_course_glb(d, a); }},
+    {"course-recipe", "<disc> <mod>/courses/<label>.ini <out>: the course file a recipe makes, its drivers' file as <out>.ad (cmd_course.cpp)", 2,
+     [](Disc& d, const Args& a) { return gt4r::tool::cmd_course_recipe(d, a); }},
+    {"script-coverage", "<disc> <marks file> [base=<disc>] [all] [path.adc ...]: which script functions ran (GT4R_VM_COVERAGE), new and changed ones against the base disc (cmd_script_coverage.cpp)", 0, [](Disc& d, const Args& a) { return gt4r::tool::cmd_script_coverage(d, a); }},
     {"script-ops", "<disc> [sweep [cars=N]]: the scripts' operators and float formats; the Car database's script calls on every car (cmd_script_ops.cpp)", 0, [](Disc& d, const Args& a) { return gt4r::tool::cmd_script_ops(d, a); }},
 };
 
@@ -651,11 +671,13 @@ const Command kCommands[] = {
 namespace gt4r::tool { int sim_main(int argc, char** argv); void sim_usage(); } // cmd_sim.cpp
 namespace gt4r::tool { int sound_main(int argc, char** argv); } // cmd_sound_compare.cpp
 namespace gt4r::tool { int menudraw_main(int argc, char** argv); } // cmd_menudraw.cpp
+namespace gt4r::tool { int course_main(int argc, char** argv); } // cmd_course.cpp
 
 int main(int argc, char** argv) {
     if (const int r = gt4r::tool::sim_main(argc, argv); r >= 0) return r;
     if (const int r = gt4r::tool::sound_main(argc, argv); r >= 0) return r;
     if (const int r = gt4r::tool::menudraw_main(argc, argv); r >= 0) return r;
+    if (const int r = gt4r::tool::course_main(argc, argv); r >= 0) return r;
     if (argc >= 3)
         for (const Command& c : kCommands) {
             if (std::strcmp(argv[1], c.name) != 0) continue;

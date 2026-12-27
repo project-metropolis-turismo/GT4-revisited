@@ -54,7 +54,12 @@ public:
         int cones = 0, cones_total = 0;       // the cones knocked down, and a test's count of them (0: none counted)
         bool turbo = false;                   // the car has a boost gauge
         float boost = 0;                      // its pressure (F + 0x4F0)
-        float accelerator = 0, brake = 0;     // the pedals (a replay's monitor)
+        float accelerator = 0, brake = 0;     // the pedals
+        // Ours: the player's bound clutch (a manual gearbox), how far it is pressed in; while live, the pedals' monitor with
+        // a clutch box (draw_pedals).
+        bool clutch_shown = false;
+        float clutch = 0;
+    bool pedals = false;                  // their monitor shown (a replay's last display mode, the guide film)
         // A hybrid's: the box's flags (sim::rules::HybridState), its store 0 .. 1, the mileage (km per liter) and the fuel (liters).
         bool hybrid = false;
         u8 hybrid_flags = 0;

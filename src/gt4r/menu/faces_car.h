@@ -41,6 +41,10 @@ struct FaceView {
     bool perfect_dark = false; // no light at all
 };
 FaceView face_view(const Widget& face);
+// A motion's lights at time t in place of the face's: each one's place as the direction toward it, in the world, with its
+// ambient, diffuse and specular; the others off (the motion library's light opcodes, 0x42D024 on).
+struct StageMotion;
+void light_by_motion(FaceView& view, const StageMotion& motion, float t);
 
 struct CarFaceSettings {
     FaceView view;
@@ -54,6 +58,9 @@ struct CarFaceSettings {
     // `wing`, which the wing shop sets: the wing shown, a WING row's label ("p001"), "default" the car's own spoiler;
     // without it the garage car's fitted wing (car_face_wing).
     std::optional<std::string> wing;
+    // `wheel`, which the wheel shop sets: the wheel tried on, a WHEEL row's label ("bbs_001w"); without it the garage
+    // car's fitted wheel (car_face_wheel).
+    std::optional<std::string> wheel;
     // loadModelOptionMotion(path): a camera motion of the page's packs (a Mot1 file like the
     // stage's camera.mot) that places the camera from the picture it was given at;
     // loadModelSet(path): more models of the packs drawn with the car (a mechanic, a shadow).
@@ -65,6 +72,9 @@ CarFaceSettings car_face_settings(const Widget& face);
 // The wing fitted to the face's car: its garage car's (`car_data`, an MCarGarage) record's active sheet +0x100, a WING
 // part (db::PartId); -1: none, or no garage car given.
 s64 car_face_wing(const LiveWidget& face);
+// The wheel fitted to the face's car: its garage car's record's active sheet +0xF0, a WHEEL part (db::PartId); -1: a mod
+// car's `[model] wheel`, else the car's own, or no garage car given.
+s64 car_face_wheel(const LiveWidget& face);
 
 // Where the face's camera puts a point of the eye's space on the page (640 x 480 units): the
 // program's projection (0x217058) for the face's rectangle. The picture's middle is the
@@ -120,6 +130,8 @@ struct CarMotion {
 struct CarModelObject : Object {
     CarModelObject();
     CarMotion m;
+    // The car as it stood in its first picture: its page opened again starts from it.
+    std::optional<CarMotion> first_picture;
     std::function<u64()> now; // the menus' picture count (the motions' clock)
 };
 std::shared_ptr<CarModelObject> make_car_model_object(std::function<u64()> now = {});

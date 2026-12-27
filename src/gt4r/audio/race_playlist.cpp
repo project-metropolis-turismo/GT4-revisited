@@ -1,7 +1,8 @@
 #include "gt4r/audio/race_playlist.h"
 
-#include <bit>
-#include <cstring>
+#include "gt4r/base/program_random.h"
+
+#include <algorithm>
 
 namespace gt4r::audio {
 
@@ -14,24 +15,6 @@ RacePlaylist RacePlaylist::in_order(size_t count, const std::vector<int>& pieces
     return p;
 }
 
-u32 RacePlaylist::random_step(u32& state) {
-    state = state * 17u + 17u;
-    return state ^ (state << 16 | state >> 16);
-}
-
-float RacePlaylist::random_float(u32 a) {
-    if (a == 0) return 0.0f;
-    // The exponent from the leading bits (the sign bit set: the top); the mantissa the bits two
-    // places under the leading one, as the program shifts them.
-    const int lead = (a & 0x80000000u) ? -1 : (std::countl_zero(a) - 1) & 0x1F;
-    const u32 exponent = u32(0x7D - lead);
-    const u32 mantissa = (a << ((0u - exponent) & 31u)) >> 9;
-    const u32 bits = exponent << 23 | mantissa;
-    float f;
-    std::memcpy(&f, &bits, 4);
-    return f;
-}
-
 void RacePlaylist::reset_played() {
     bool none = true;
     for (Row& r : rows_) {
@@ -39,6 +22,14 @@ void RacePlaylist::reset_played() {
         if (r.enabled) none = false;
     }
     none_ = none;
+}
+
+void RacePlaylist::resume(int p) {
+    reset_played();
+    const auto enabled = std::count_if(rows_.begin(), rows_.end(), [](const Row& r) { return r.enabled; });
+    position_ = enabled > 0 && p > 0 ? int(p % enabled) : 0;
+    for (Row& r : rows_)
+        if (r.enabled && r.order >= 0 && r.order < position_) r.played = true;
 }
 
 void RacePlaylist::build() {
@@ -50,13 +41,13 @@ void RacePlaylist::build() {
         return;
     }
     for (Row& r : rows_) r.order = -1;
-    u32 state = seed_;
+    ProgramRandom random{seed_, online_test_};
     const size_t count = rows_.size();
     int order = 0;
     for (size_t pick = 0; pick < count; ++pick) {
         // A random row, then the first enabled one without a place from there on (wrapping); when
         // there is none the row the search ends on takes the place if it has none.
-        const float x = random_float(random_step(state)) * float(count);
+        const float x = random.next01() * float(count);
         size_t at = size_t(x);
         if (at >= count) at = 0;
         bool found = false;
@@ -70,7 +61,7 @@ void RacePlaylist::build() {
         (void)found;
         if (rows_[at].order < 0) rows_[at].order = order++;
     }
-    seed_ = u16(int(random_float(random_step(state)) * 65536.0f));
+    seed_ = u16(int(random.next01() * 65536.0f));
 }
 
 int RacePlaylist::next() {

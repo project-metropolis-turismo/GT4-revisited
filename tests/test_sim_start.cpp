@@ -4,12 +4,15 @@
 #include "test_framework.h"
 
 #include "gt4r/formats/course/course_file.h"
+#include "gt4r/race/race_display.h"
 #include "gt4r/sim/car_spec.h"
+#include "gt4r/sim/ai/drivers.h"
 #include "gt4r/sim/rules_start.h"
 #include "gt4r/sim/session.h"
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
 
 using namespace gt4r;
@@ -47,6 +50,8 @@ TEST(sim_rolling_start_places) {
     // place 400 m before the line, the first 300 m.
     CHECK(sim::rules::rolling_start_distance(-400, 20, 6, 5) == -400);
     CHECK(sim::rules::rolling_start_distance(-400, 20, 6, 0) == -300);
+    // (the online public test: the player third of six at the offset, the cars behind further back)
+    CHECK(sim::rules::rolling_start_distance(-400, 20, 3, 2) == -400 && sim::rules::rolling_start_distance(-400, 20, 3, 5) == -460);
 }
 
 TEST(sim_disc_rolling_start) {
@@ -209,6 +214,39 @@ TEST(sim_disc_contacts) {
     CHECK(met);
 }
 
+TEST(sim_disc_loaded_moment_and_driver_places) {
+    size_t ran = 0;
+    for (const auto& disc : test::discs()) {
+        if (disc->info().game != Game::GT4 || !sim::Program::load(*disc).release_known()) continue;
+        const std::string cars[] = {"rx7_r_br_01", "rx7_r_br_01"};
+        auto s = sim::Session::open(*disc, "tsukuba", cars);
+        sim::ai::SessionCars field(*s);
+        int rank = -1;
+        CHECK(!field.rank(0, rank)); // no race's places yet
+        s->set_crossings(0, 1), s->set_crossings(1, 1);
+        s->set_rank(0, 2), s->set_rank(1, 1);
+        CHECK(field.rank(0, rank) && rank == 2);
+        CHECK(field.rank(1, rank) && rank == 1);
+        // No gate contains this car. Its saved distance is zero. A stale grid position would
+        // put it ahead of cars already on the course when deciding whether to change lines.
+        auto c = s->record(0);
+        const auto x = s->gt4_record(0);
+        CHECK(s->cars()[0].course_v != 0);
+        c.pos.x = gt3r::ee::F(100000.0f);
+        c.f3e4 = gt3r::ee::F();
+        // A missed road query leaves the last triangle in the record.
+        c.g[0].miss = 1;
+        c.g[0].material = 5;
+        c.g[0].flags = 0x20;
+        s->load_moment(0, c, x);
+        CHECK(s->record(0).f3e4.bits == 0 && s->cars()[0].course_v == 0);
+        const auto& wheel = s->cars()[0].wheels[0];
+        CHECK(!wheel.on_ground && wheel.material == 5 && wheel.surface == 0x20);
+        ++ran;
+    }
+    if (!ran) SKIP("needs a Gran Turismo 4 disc (GT4R_DISC)");
+}
+
 TEST(sim_disc_wall_contact) {
     Disc* disc = full_disc();
     if (!disc) SKIP("needs the Gran Turismo 4 disc (GT4R_DISC)");
@@ -227,4 +265,62 @@ TEST(sim_disc_wall_contact) {
         }
     }
     CHECK(wall);
+}
+
+TEST(sim_disc_rev_counter_faces_of_every_car) {
+    // Every car's rev counter on every Gran Turismo 4 disc, as its set-up makes it (P +0x1074 the red line, +0x1075 the dial's
+    // maximum: race_display.md "The per-car numbers"): a face the disc has for every language (Japan's disc has some faces only in
+    // its JP and TW packs), and the red line inside the dial wherever the car runs past it. The Lister Storm V12 Race Car '99
+    // (7,000 for both its red line and its rev limit in its ENGINE row) runs to 7,200: the 8,000 face, its red zone from 7,000.
+    size_t ran = 0;
+    for (const auto& owned : test::discs()) {
+        Disc* disc = owned.get();
+        if (disc->info().game != Game::GT4) continue;
+        const sim::Program program = sim::Program::load(*disc);
+        if (!program.known()) continue;
+        ++ran;
+        db::SpecDb sdb = open_db(*disc);
+        const std::shared_ptr<const course::Runway> road = open_road(*disc, "tsukuba");
+        const db::Labels* cars = sdb.labels("GENERIC_CAR");
+        CHECK(road != nullptr && cars != nullptr);
+        if (!road || !cars) continue;
+        const auto read = [&](const std::string& path) {
+            const gt3r::Volume::Entry* e = disc->volume().find(path);
+            return e ? std::optional<Bytes>(disc->volume().read(*e)) : std::nullopt;
+        };
+        const std::shared_ptr<const gt3r::CoreImage> image = disc->program_image();
+        const std::vector<race::DialFace> faces = race::read_rev_faces(image->program, image->load_address);
+        CHECK(!faces.empty());
+        std::map<std::string, int> by_face;
+        size_t built = 0, no_zone = 0, past_end = 0;
+        bool lister = false;
+        for (const auto& [label, row] : cars->entries) {
+            std::vector<sim::Entry> e(1);
+            if (!sim::stock_car(sdb, program, label, e[0].equipment)) continue;
+            sim::Session s(sdb, program, road, e);
+            const sim::ParamBlock& p = s.params(0);
+            const float red = float(p.b(0x1074)) * 100.0f, dial = float(p.b(0x1075)) * 1000.0f, limit = float(s.record(0).p.e.rev_limit);
+            ++built;
+            CHECK(red > 0 && dial > 0);
+            const race::DialFace* f = race::pick_face(faces, dial);
+            CHECK(f != nullptr);
+            if (!f) continue;
+            if (!by_face[f->picture]++) CHECK(race::find_dial_face(read, f->picture).has_value());
+            if (red >= f->max) {
+                ++no_zone;
+                std::printf("  no red zone: %s, red line %.0f, runs to %.0f, dial %.0f\n", label.c_str(), red, limit, dial);
+                if (limit > f->max) ++past_end;
+            }
+            if (label == "storm_v12_race_99") {
+                lister = true;
+                CHECK(limit == 7200 && red == 7000 && f->picture == "rev_8000");
+            }
+        }
+        std::printf("  %s, %zu cars:", disc->info().serial.c_str(), built);
+        for (const auto& [face, n] : by_face) std::printf(" %s %d", face.c_str(), n);
+        std::printf("; %zu without a red zone\n", no_zone);
+        CHECK(built > 600 && lister);
+        CHECK(past_end == 0);
+    }
+    if (!ran) SKIP("needs a Gran Turismo 4 disc (GT4R_DISC)");
 }

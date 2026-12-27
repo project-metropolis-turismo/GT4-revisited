@@ -68,17 +68,28 @@ struct Line {
     std::vector<int> spaces; // a glyph's spaces before it on its line
     int space_count = 0;
     float pen = 0;
-    bool soft = false; // broken to fit, not at the text's own line end
+    bool soft = false;  // broken to fit, not at the text's own line end
+    bool split = false; // within a word, at a hyphen
 };
 
-} // namespace
-
-TextLayout layout_menu_text(std::string_view s, const TextStyle& st, float x, float y) {
+// `widths`: each beginning's width as well, at the top of each step of the walk.
+TextLayout lay_out(std::string_view s, const TextStyle& st, float x, float y, std::vector<std::pair<size_t, float>>* widths) {
     TextLayout lay;
     if (!st.font) return lay;
     const LatinFont& font = *st.font;
     const float sx = st.scale_x, sy = st.scale_y;
     std::vector<Line> lines(1);
+    // Each line by itself (0x491028): its width is the pen's less half a space; a face of one line
+    // the pen's whole (0x4912AC).
+    const FontGlyph* sp = font.glyph(' ');
+    // (Prologue's 0x445328: a quarter of the font's size, +0x0C >> 2, whatever its space's step.)
+    const float half_space = st.one_line ? 0.0f
+                             : st.spacing.gt3 ? float(font.size >> 2) * sx
+                                              : float((sp ? int(sp->advance) : int(font.size / 2)) / 2) * sx;
+    float ended = -1e30f; // the widest pen of the lines before the last
+    auto note_width = [&](size_t at) {
+        if (widths) widths->push_back({at, std::max(0.0f, std::max(ended, lines.back().pen) - half_space)});
+    };
     const FontGlyph* prev = nullptr;
     TextColor color = st.color;
 
@@ -113,7 +124,13 @@ TextLayout layout_menu_text(std::string_view s, const TextStyle& st, float x, fl
     };
 
     size_t i = 0;
+    // By words (`justify_width`) each word's last letter steps the pen by its own width (0x245C90 draws them one by one).
+    const bool words = st.justify_width > 0 && st.last_by_width;
+    float last = 0;
     while (i < s.size()) {
+        note_width(i);
+        if (words && (s[i] == ' ' || s[i] == '\n' || s[i] == '\v' || s[i] == '\x0e')) lines.back().pen -= last;
+        last = 0;
         // One code point of UTF-8.
         u32 c = u8(s[i]);
         size_t n = 1;
@@ -130,18 +147,19 @@ TextLayout layout_menu_text(std::string_view s, const TextStyle& st, float x, fl
                 color.r = u8(digit(0) * 17), color.g = u8(digit(1) * 17), color.b = u8(digit(2) * 17);
                 i = std::min(s.size(), at + 3);
                 continue;
-            } else if (m == 'B') { // a button of the Gaiji font, at its own size (0x494228)
+            } else if (m == 'B') { // a button of the Gaiji font, at the text's scale (0x494228)
                 if (i + 1 >= s.size()) break;
                 const u32 code = u8(s[i + 1]);
                 i += 2;
                 if (!st.gaiji) continue;
                 TextColor bc{100, 100, 100, color.a};
                 if (code >= 'c' && code <= 'f') bc = st.button_colors[code - 'c'], bc.a = color.a;
-                if (const FontGlyph* g = st.gaiji->glyph(code)) {
-                    prev = nullptr;
-                    latin(*st.gaiji, 0, *g, code, 1, 1, bc);
-                    prev = nullptr;
-                }
+                // (❓ Prologue's routine is not read: its buttons at their own size.)
+                const float bx = st.spacing.gt3 ? 1 : sx, by = st.spacing.gt3 ? 1 : sy;
+                prev = nullptr;
+                if (const FontGlyph* g = st.gaiji->glyph(code)) latin(*st.gaiji, 0, *g, code, bx, by, bc);
+                else if (!st.spacing.gt3) lines.back().pen += float(st.gaiji->size / 2) * bx; // (one the font lacks: blank, half its size wide)
+                prev = nullptr;
                 continue;
             } else if (m == 'F') { // a font by name up to a space: ❓ kept in the style's font
                 const size_t end = s.find(' ', i);
@@ -156,8 +174,9 @@ TextLayout layout_menu_text(std::string_view s, const TextStyle& st, float x, fl
             continue;
         }
         if (c == '\n' && st.one_line) continue;
-        if (c == '\n' || c == '\v') {
-            lines.back().soft = c == '\v';
+        if (c == '\n' || c == '\v' || c == 0x0E) {
+            lines.back().soft = c != '\n', lines.back().split = c == 0x0E;
+            ended = std::max(ended, lines.back().pen);
             lines.emplace_back();
             prev = nullptr;
             continue;
@@ -195,15 +214,11 @@ TextLayout layout_menu_text(std::string_view s, const TextStyle& st, float x, fl
             continue;
         }
         latin(font, st.spacing.pair, *g, c, sx, sy, color);
+        if (st.last_by_width && (words || i >= s.size())) last = float(int(g->advance) - int(g->width)) * sx;
     }
+    note_width(s.size());
+    lines.back().pen -= last;
 
-    // Each line by itself (0x491028): its width is the pen's less half a space; a face of one line
-    // the pen's whole (0x4912AC).
-    const FontGlyph* sp = font.glyph(' ');
-    // (Prologue's 0x445328: a quarter of the font's size, +0x0C >> 2, whatever its space's step.)
-    const float half_space = st.one_line ? 0.0f
-                             : st.spacing.gt3 ? float(font.size >> 2) * sx
-                                              : float((sp ? int(sp->advance) : int(font.size / 2)) / 2) * sx;
     const float line_advance = float(font.line_height) * sy;
     lay.lines = int(lines.size());
     lay.height = float(font.line_height) * sy + float(lay.lines - 1) * line_advance;
@@ -224,11 +239,11 @@ TextLayout layout_menu_text(std::string_view s, const TextStyle& st, float x, fl
         const Line& l = lines[k];
         float w = l.pen - half_space, gap = 0;
         // `equalized` (0x245C90): a line broken to fit is spread at its spaces so that it ends a
-        // space short of the width, each space at most 2.5 spaces wide (0x24600C); the last line
-        // and a line ended by a line end keep plain spaces.
+        // space short of the width (one split at a hyphen: at the width), each space at most 2.5
+        // spaces wide (0x24600C); the last line and a line ended by a line end keep plain spaces.
         if (st.justify_width > 0 && l.soft && l.space_count > 0) {
             const float space = float(sp ? int(sp->advance) : int(font.size / 2)) * sx;
-            gap = std::min((st.justify_width - space - w) / float(l.space_count), 1.5f * space);
+            gap = std::min((st.justify_width - (l.split ? 0.0f : space) - l.pen) / float(l.space_count), 1.5f * space);
             w += gap * float(l.space_count);
         }
         float ox = x;
@@ -241,6 +256,16 @@ TextLayout layout_menu_text(std::string_view s, const TextStyle& st, float x, fl
         }
     }
     return lay;
+}
+
+} // namespace
+
+TextLayout layout_menu_text(std::string_view s, const TextStyle& st, float x, float y) { return lay_out(s, st, x, y, nullptr); }
+
+std::vector<std::pair<size_t, float>> menu_text_widths(std::string_view s, const TextStyle& st) {
+    std::vector<std::pair<size_t, float>> widths;
+    lay_out(s, st, 0, 0, &widths);
+    return widths;
 }
 
 TextLayout layout_menu_text_in(std::string_view utf8, TextStyle st, float x, float y, float w, float h, int align) {

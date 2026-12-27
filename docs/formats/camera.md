@@ -43,17 +43,28 @@ matrix, and scale factors for the near and far planes.
 and, for cameras that ask for it, the screen's scale (1 unless set). No call that sets the
 screen's matrix or scale during a race was found, only photo mode's (aspect by its "photo
 aspect" option: the matrix's x is 1 / aspect for aspect >= 1, else its y is the aspect).
-🔎 So how the square frustum of angle A meets the 4:3 or 16:9 picture (which side spans A) is
+🔎 How the square frustum of angle A meets the picture (which side spans A) is
 decided below the camera system and has not been read. The shared engine's convention (the
-angle spans the 4:3 picture's width; a 16:9 picture shows more at the sides) is the working
-assumption for every angle in this file. A picture narrower than 4:3 (ours: fill on a squarer screen) keeps the angle across
+angle spans the 4:3 picture's width; a 16:9 picture shows more at the sides: ✔ below) is used
+for every angle in this file. A picture narrower than 4:3 (ours: fill on a squarer screen) keeps the angle across
 4:3's width and shows more above and below (`ViewPose::fovy(aspect)`).
-GT4's own 16:9 mode (the option's wide flag 0x6184F0) is set when the monitor figures' width / height (Option +0x30 /
-+0x34, 425 / 240 for 16:9, 275 / 205 for 4:3) is at least 1.5 (0x4390D0, applied by 0x4365B8 and 0x436640). Its readers
-found: the race display's side push (0x3AFD18 / 0x3AFD78 / 0x3AFDD8), the two-player layouts (0x32FCC8, 0x3A29A0), the
-lens flare's screen factor (0x3B80E8: 1.2140 wide, 0.9110 otherwise, 4/3 apart), loading and a few race routines. 🔎 None of
-them was seen to change the 3D projection, so whether the original's 16:9 shows more at the sides or less above and
-below is not known; ours shows more at the sides.
+GT4's own 16:9 mode (the wide flag 0x6184F0, +0x20 of the display's state at 0x6184D0) is set when the monitor figures'
+width / height (Option +0x30 / +0x34, 425 / 240 for 16:9, 275 / 205 for 4:3) is at least 1.5 (0x4390D0, applied by
+0x4365B8 and 0x436640). Its readers found by its own address: the race display's side push (0x3AFD18 / 0x3AFD78 /
+0x3AFDD8), the two-player layouts (0x32FCC8, 0x3A29A0), the lens flare's screen factor (0x3B80E8: 1.2140 wide, 0.9110
+otherwise, 4/3 apart), loading and a few race routines.
+**The 3D screen scale** ✔ (0x107328, reading the flag through the display's state): across 0.75 with the flag, else 1.0;
+down the state's +0x14; depth 1.0 (set by 0x4A7890). The menus' 3D (mRenderContextPS2's vf65 0x217058 and vf66 0x2177B8:
+vf66 makes the perspective from the view's angle about the 640 x 480 page, 0x4A59B8, then this scale) and the reflection
+camera (DynamicEnvmapCamera, 0x1D5C00) apply it. So in 16:9 every menu 3D view (the cars of car selection, the dealers,
+the garage and the showroom, Gran Turismo mode's map's places) is drawn 3/4 as wide, which a 16:9 TV stretching the
+picture 4/3 across brings back to its shape: the menus show the same view in either mode. Here the menu pages are drawn
+at 4:3 whatever the display, so their 3D is drawn unsqueezed in either mode.
+✔ The race's own picture in 16:9 (the online public test, a race loaded with the flag set beside the same one without it, the
+in-car view at the same place): what stands in it keeps its height and is drawn about 3/4 as wide, so the race shows more at the sides and
+loses nothing above or below; ours does the same. The lens is set as the race loads: the flag changed during a race moves
+only the race display. 🔎 The routine that sets it was not read; the race's readers of the flag are the same ones on the
+online public test and the US disc.
 
 **Near and far** ✔: the screen (camera manager +0x9C0) starts with near 0.1 m (+0x44) and far 750 m (+0x48) (0x3FB430). A camera
 keeps three factors, +0x1C on the near plane, +0x20 on the far and +0x24 its zoom (0x378F18), set when its angle is set (vf12):
@@ -74,9 +85,11 @@ A car file's info block (`CAR4` +0x10, [model.md](model.md)) lists the car's cam
 file's start), 0x20 bytes each:
 
 ```
-0x00 f32 x, y, z     where the car's origin is, seen from the camera before the camera's own turn:
-                     x right, y up, z towards the viewer. So the eye is -y metres above the car's
-                     origin and -z metres ahead of it (z = -6: 6 m behind).
+0x00 f32 x, y, z     the eye's place in the car's frame: x to the car's left, y down, z forward. So
+                     the eye is x metres to the left of the car's origin, -y metres above it and z
+                     metres ahead of it (z = -6: 6 m behind). The camera's view (0x37B580) is its own
+                     turn, then a shift by these, then the body's turn and place: a positive x puts
+                     the eye on the side opposite the one a positive yaw turns to.
 0x0C f32 pitch       degrees; the camera's own turn at its place. A positive pitch looks down
                      (the chase place's 8; mount 19, ahead of the car at yaw 180, looks back
                      down at it: seen in a picture with the sign either way)
@@ -90,17 +103,23 @@ file's start), 0x20 bytes each:
 The car's origin is the model's: on the ground under the car's middle (the program moves the
 body's reference point down its own up axis by the car's reference height).
 
+**The side of x** ✔: with x to the car's left the places beside the wheels look in at the car, on every car file of the US disc
+(807): mounts 14, 15, 16 and 17 turn toward the car's middle on 789, 790, 762 and 805 of them (x and the yaw's sine the same
+sign), and ours with mount 14 at Tsukuba shows the car's left flank and front wheel filling the right of the picture. Read as the car's
+right, they face away from the car. Prologue's program reads its cars' places the same way
+([prologue.md](prologue.md) "Camera mounts").
+
 | Mount | Flags | Zoom | What it is |
 |---|---|---|---|
 | 0 | 5 | 2.0503 (52 degrees) | the in-car view: on the centre line at about head height (AC 427: 0.94 m up, 0.52 m behind the origin; a pickup 1.29 m up) |
 | 1 | 2 | 2.699 (40.7 degrees) | the chase view: (0, -1.7, -6), pitch 8, on 249 of 256 cars; up to (0, -2.0, -6.5) on tall ones |
 | 2, 12, 13 | 0 | | unused on nearly every car |
-| 3, 4 | 7 | 2.0503 | beside the cabin looking back along the body (yaw about 160 to 190) |
+| 3, 4 | 7 | 2.0503 | beside the cabin on the left / right looking back along the body (yaw about -164 / 164: a little outward) |
 | 5 / 9 | 5 | 2.4142 (45) | front bumper looking ahead / rear bumper looking back, 0.6 m up |
 | 6 | 0xF | 2.0503 | the roof view: on the centre line above the roof (AC 427: 1.25 m up; a pickup 1.80 m) |
 | 7 / 8 | 7 | 1.7321 (60) | above the roof looking down ahead / back |
 | 10, 11 | 5 | 1.7321 | mount 0's place looking left / right (yaw -90 / 90, pitch 3) |
-| 14-17 | 3 | 2.4142 | beside the four wheels |
+| 14-17 | 3 | 2.4142 | outside the wheels, about 1.3 m from the centre line: 14 / 15 on the left / right looking ahead and in (yaw about 15 / -15), 16 / 17 looking back and in (yaw about 165 / -165) |
 | 18, 19 | 3 | 1.7321 mostly | outside the car, behind and ahead of it |
 | 20-24 | 0 | | on some cars only: shots of their own |
 
@@ -143,14 +162,23 @@ that rule; the in-car view is taken to use the same lens.
 camera's byte +0x266 asks, the screen's scale (vf13 0x37A208 into 0x3FB4C0: the screen's +0x4C, with +0x40 applied when asked). The
 in-car and chase views keep +0xC = 90, zoom 1 and +0x266 = 0; every other mount (the roof's, the bumper's, the ride-on places) sets
 +0xC = 2 atan(1 / the mount's zoom) and +0x266 = 1 (0x37B580's path); a lens set from outside (+0x267, the dive's on-board shots) also
-sets +0x266. With K 721.2 for zoom 1 unscaled and 601.0 for the roof's 2.0503 scaled, the screen's scale is 0.4064 (🔎 where it is
-set), so an unscaled zoom z shows tan 0.5916 / z to a side of a 4:3 picture and a scaled one 1.4556 / z (0.5916 / 0.4064: the
+sets +0x266. With K 721.2 for zoom 1 unscaled and 601.0 for the roof's 2.0503 scaled, the screen's scale is 0.4064 (as
+set by the monitor, below), so an unscaled zoom z shows tan 0.5916 / z to a side of a 4:3 picture and a scaled one 1.4556 / z (0.5916 / 0.4064: the
 replay rule above). **By picture** ✔: rendered from the original's own eye and turn in those states (`eye=` of `GT4R_RACE`), the chase
 view's scenery at Tsukuba (the pylon, the yellow wall, the ADVAN banner), the nose view's (the stand's roof, the 150 m board) and the
 roof view's at the Ice Arena (the people, the post, the tents) fall on the original's to a pixel or two across 640 and within a
 few pixels up and down (ours a little lower). **The chase view's place** ✔: in `state_before_first_corner_chase` the eye is 6.07 m
 behind and 1.43 m above the car's origin with the frame pitched 2.7 degrees nose up like the car, which is (0, 1.7, 6) of mount 1 in
 that frame; the view looks along it (the mount's pitch 8 unused), as below.
+
+**Spec II's Monitor settings.** The race (0x26BDB0, addresses in SCUS-97436) gives the camera manager
+(virtual 25, 0x2363D0) a matrix and a scale. At the center monitor the matrix (0x315528) magnifies both axes in
+proportion to D = Zoom × Distance. Distance is in millimeters from the viewer to the screen. The scale (0x3154A0)
+is atan2(Height / 2, D) in radians, about 0.4064 at the usual 4:3 settings. The bumper and chase views use D
+alone. The other mounts and race shots use D times that scale. Here each factor is relative to the preset
+identified by the saved screen dimensions (4:3 by default), so the app keeps its own aspect ratio. At zero
+zoom the projection uses one step (0.01) to keep its width and height. The camera's position and custom
+cameras' lenses stay the same.
 
 ### Chase view (view 1)
 
@@ -184,9 +212,15 @@ engine's 30 / 10; the pitch spring is the same 20 / 10.
 Looking back: heading + pi and the pitch negated, so the eye goes 6 m ahead of the car and
 looks back at it.
 
+The online public test's follower (0x2063D8) is another: it takes no mean of two accelerations and eases the pitch. On that
+program the view takes the simulation's followed heading and pitch; its gains, and Spec II's: [spec_ii.md](spec_ii.md) "The
+chase view".
+
 ### In-car view (view 0)
 
-The car's own body is not drawn. The eye is at mount 0 in the body's frame (heading, pitch and
+The car's own body is not drawn, nor its shadows (✔ Tsukuba, RX-8 '03 in the nose view through the hairpin: the
+original's road is clear to the picture's bottom edge, `~/gt4re-out/reference/25-sound-cars/rx8_03_tsukuba_tt.mp4` at
+~22 s; with the shadows ours drew a dark arch there, and on other courses a large dark patch under the gauges). The eye is at mount 0 in the body's frame (heading, pitch and
 roll), looking ahead. On top of that, in the order they turn the view (first is nearest the
 eye):
 
@@ -234,6 +268,16 @@ eye):
    (our own follower of the line through the wheels stays for a simulation that gives none).
 
 Looking back: heading + pi, pitch and roll negated; the sideways angle stays.
+
+### High chase view (view 20) ✔
+
+View 20 is no place of the car's (0x37AC14 sends it to 0x37B918; mount 20 is unused on every car): the replays' ride-on camera
+puts it on as the third of its places, ahead and back (0x621200, 0x621228); the change-view button does not reach it. The view is a
+look 9 degrees down about the eye, the eye 2.4 m above and 6.5 m behind the car's origin in a level frame turned by the car's own
+heading (between the last two steps, 0x3448B8: no lag, no pitch, no roll), and a half turn of that frame when looking back. The
+lens is the on-board camera's own (as the chase view's: +0xC kept, the screen's scale not applied, unless a lens is set from
+outside, +0x267); the car is drawn and heard from outside (CameraOnBoard::vf21). Prologue's third driving view is the same view
+with its own numbers ([prologue.md](prologue.md)). Here `DriveCamera::pose` for `kHighChase`.
 
 ### Roof view (view 6) and any other mount
 
@@ -288,8 +332,8 @@ one-view race (0x33EF6C ..) the rectangle is w = 260 W / 640, h = 58 H / 448 cen
 (`CameraManager::vf2` with no blend, `CameraOnBoard::vf13`) times Scale(k r, k, 1), r = (the rectangle's height / width) / (the
 display's: 448 / 640), so its pixels are as square as the view's; the view matrix is the same eye turned round by Scale(1, 1, -1).
 The far plane is 120 m (60 m in a split half, which also takes the course's half list, + 0x1C) and the size factor K (0x456918) is
-recomputed for it (121.38 in that state = 721.2 x 1.3 x 58 / 448): the mirror's cars take their level of detail by it (ours
-the same: `RaceWorld::render_mirror`'s `lines`, 58 or the split half's mirror height), cut at its far plane as the race view's. Then its fog (Env0 + 0xA90), its sky (slot 24, depth 1000), slot 1
+recomputed for it (121.38 in that state = 721.2 x 1.3 x 58 / 448; `RaceWorld::render_mirror`'s `lines`, 58 or the split half's
+mirror height). The mirror's cars are all at level 2, whatever their size ([model.md](model.md)), cut at its far plane as the race view's. Then its fog (Env0 + 0xA90), its sky (slot 24, depth 1000), slot 1
 by its list with Env0 + 0xF38, the multiply by + 0x3C, the cars, and a one-pixel outline round the rectangle.
 So the program's lens is the in-car lens zoomed 1.3 (half-height tangent 0.4437 / 1.3 = 0.341), the same factor as the shared engine's.
 The screen's own matrix in that state is diag(1.7320508, 2.2537780, 1, 1) (the in-car view: tan 0.5774 across the frame's x, 0.4437 up).
@@ -403,9 +447,13 @@ view: roll about z, pitch about x, yaw about y, then the eye. Focus on the targe
 
 **Record +0x18**: the dissolve in seconds when the shot ends (`CameraDesigner::vf25`
 0x37C9C8; 0.5 on every record of slot 48; 0 on most of slot 44's), handed up as the cut's
-dissolve. Here the last picture shown before the cut is frozen and drawn over the new shot at a
-weight falling from 1 to 0 over those seconds (the shared engine's dissolve pass); 🔎 the
-program's own blend was not read.
+dissolve. The last picture shown before the cut is frozen and drawn over the new shot: the race's fader takes
+the frame's time over the dissolve's seconds off a weight from 1 down to 0 (`RacePS2Base::vf74` 0x33C794, +0xCF3C),
+and the frozen picture is drawn at the **square** of that weight (vf108 0x342B28; Prologue's alike, 0x3810F8), so it
+is half gone after about 30% of the dissolve. ✔ The original's Grand Canyon standing start: the start camera's last
+picture is about half gone 0.3 s into its 1 s dissolve. Here the shared engine's dissolve pass, at the square of the
+weight left. A change of view that brings no length of its own takes the race's (+0xCF44, set by the race's
+constructors: 0.5 s in the single race, Gran Turismo mode, free runs, licenses; 1 s in the two players' race).
 
 **Which record** (0x3FD980 -> 0x396078 -> 0x3DDFF0): D at or past T wraps by the period; a
 binary search finds the **last record with start <= D**, taken only if D < its end (records are
@@ -418,8 +466,11 @@ record that starts meanwhile does not cut in.
 **The scenic shots** (slot 48; the camera manager's mode 5, 0x375980, forced on screen 0 while the
 race's menus show, `RaceBase::vf40` 0x388880): the records in file order from record 0, each
 run on time for its `end` seconds (t = frames since the cut / (end x 60), 0x3FC9A0), then the
-next, after the last record 0 again, cut with the ended record's dissolve; roll at full size. A
-course with no slot 48 record shows the on-board view.
+next, after the last record 0 again, cut with the ended record's dissolve; roll at full size. No
+car is drawn while they run: the mode's start (0x374A28) and its step (0x375AF4) set
+CameraDesigner +0x16D, which the camera's draw (`CameraDesigner::vf30` 0x37CA2C) reads to leave
+the cars out (✔ the original's pre-race menu at Tsukuba: flying shots of the empty track,
+reference/02-arcade). A course with no slot 48 record shows the on-board view.
 
 **D and the lap variants** (slot 44; 0x3FD980 -> 0x396078 -> 0x3DDFF0): the camera manager keeps the
 followed car's place per screen (block at manager + 0x10 + 0x19C x screen: +0x14 its position, +0x2C its
@@ -474,7 +525,7 @@ the race input's word +0x174, read by 0x3FB1E0) while the play mode is 1 to 4; t
 |---|---|
 | Up / Down | the car followed: the one ahead / behind in the race's order (0x3FD5A8), the shot chosen anew at once |
 | Cross | the course's cameras (mode 1) or the car's own (mode 2, `CameraRideOn`); in Dive a cut |
-| Square | the playback mode (screen +0x138): without the display 1 -> Dive 2 -> with the display 0 -> 1 ("Normal Replay", "Dive Replay", "Display") |
+| Square | the playback mode (screen +0x138): without the display 1 -> Dive 2 -> with the display 0 -> 1 ("Normal Replay", "Dive Replay", "Display"); from Display to Normal Replay the camera stays, and the modes after Dive start on the course's cameras (✔ the original's replay, issue #377's video); Prologue's has no Dive: the display's parts alone ([prologue.md](prologue.md) "The race display") |
 | Triangle held | zoom 1 to 4 of the course's car shots (0x3852A0: a spring k 40, c 10 toward 20 while held, x 0.8 a step after; zoom = 1 + 3 x / 20) |
 | Circle | the music on or off (race +0xCFBC; not in Dive, which turns it on), "BGM ON" / "BGM OFF" |
 | L3 | the speed x 4 or x 1 (race +0xD3C), two arrows or one |
@@ -482,24 +533,51 @@ the race input's word +0x174, read by 0x3FB1E0) while the play mode is 1 to 4; t
 | Select | holds it still (`SimplePause`: the black strip from 438 of 480 with "Press SELECT to resume"); in the Replay Theater's and the photo drive's replays the photo pause instead (`PhotoPause`: [photo.md](photo.md) "The photo pause") |
 | Start | ends it |
 
-The mode starts by the options: Dive with `replay_mode` DIVE, else by `replay_display_enable`. The place on the car is kept for the
+The mode starts by the options: Dive with `replay_mode` DIVE, else by `replay_display_enable`. **What the display shows** (its replay list 0x39F878, by the
+display's parts +0x58, which RaceDisplay::vf33 0x39CCF0 takes from the replay's word +0x60 in the play modes 2 and 3, less the steering
+in mode 3): the map (bit 0x2), the place (0x40), the laps (0x20), the times (0x10), the meters, and the mode's plate over the place and the laps
+(drawn after them); no REPLAY sign (its message is set up hidden, 0x39B6D4; ✔ the original's Tsukuba replay in Display: Position, Lap,
+the map, the lap clock, a section time with its gap, Best Lap, Last Lap and the meters, the plate "Display" over Position); the lap and section
+lines (the times event, 0x39FF78 under bit 0x10) as in the race, for the car followed;
+the small logo (0x1170) only when no part but the car's name (0x80) is on. The car's name (the text line 0x23DC, 5 s with fades of
+0.25 s each time Up / Down changes the followed car) shows in Normal Replay and Display; with the meters at the middle over the gear bar
+(the panel's layout 1: 320, 430), without them at the bottom left (40, 441) (✔ the original's replays, both places). ✔ The original's
+Tsukuba replay: a car chosen before the music's caption is over (under the opening card at about 3.3 s, between the card and the caption
+at about 6.7 s, under the caption at about 16 s) has no name, neither then nor after; one chosen after the caption has; Dive's cuts to
+other cars show none.
+Here: `screen_race.cpp` `name_time_`, `race_hud.cpp` `draw_car_name`. The replay's word (RaceDisplay::vf56 0x3A2040, by a level
++0x64): level 0 the options' word (save.md 0x1140) & 0x80, level 1 the options' word, level 2 0x800003FE (every part); the display
+starts at level `replay_display_enable` (0x39B5A8). So "Display" shows the parts the race options turn on, for the car followed (the
+display's car is the camera's target, RaceDisplay +0x2E), and "Normal Replay" the logo alone. 🔎 What sets level 2 (RaceDisplay::vf55
+0x3A1FA8 steps the level 0 -> 1 -> 2 -> 0 in the play modes 2 and 3; no key of the replay's was found calling it). The place on the car is kept for the
 race over changes of camera and car. The plate (`RaceReplayModeDisplay`, 0x39F018): black words in `hm_16` at 0.8 on `replay_plate`
 (230, 134, 0), 0.25 s in and out round 3 s; while it shows, the "REPLAY" sign does not. **The opening** (`RaceDisplay::vf30`
 0x39BEC8): the card and the course's logo from 0.1 s to 6.1, a second in and out, the rest of the display from 6.1 s over 0.5;
 ✔ the original's replays: black under the card until about 2.1 s, the picture there at 2.9 (❓ its fader); the music's caption from
 7.2 to 17.6 s, the small logo after it (❓ the program's own times).
 
-A **B-spec race** (play mode 1) is shown by the same modes: the course's cameras first, Cross the car's nose and back.
+On a standing grid, **B-spec** (play mode 1) opens on the player's car as in a replay. The course's cameras
+take over one second after the start signal. A rolling start uses them immediately. Cross switches to the
+car's nose and back. ✔ In the original's Tuning Car Grand Prix at Fuji Speedway '90s the Skyline is seen
+from the front at 2 and 1, from behind at START and 0.933 s, then from trackside at 1.066 s.
+`python3 tests/bspec_start.py "$US"` checks the opening camera at Fuji Speedway 2005 GT and Tsukuba.
 
 ## Dive
 
 Code: `src/gt4r/race/dive_camera.*`; the tables are read from the program. The playback mode 2 (the manager's mode 8, 0x376AF0):
 
 - **When it cuts** (`DiveController` 0x400A18 at manager +0xB80, from the race's music, `RaceBGMPS2::vf3` / `vf4`): at the markers of
-  track 0 of the playing piece (`.adm`, [sound.md](sound.md); read 1/30 s ahead, 0x33D170) while the next is within 8 s, else every
-  8 s; and on Cross. The seconds to the next marker are the new shot's length T.
-- **The car**: from 240 pictures after the mode's start each cut takes a car at random (0x376B84).
-- **The camera** (0x376638) by nine shares: T over 7.8 s 0x621108, under 2 s 0x6210B8, else 0x6210E0 (a car in the pits 0x621130):
+  track 0 of the playing piece (`.adm`, [sound.md](sound.md)) while the next is within 8 s, otherwise every 8 s, and on Cross.
+  The director reads two steps ahead, 1/30 s at 60 Hz (0x33D170), 1/25 s in a 50 Hz recording (Europe, 0x33D2C8).
+  The seconds to the next marker are the new shot's length T.
+- **The car**: after four seconds a cut can choose another car (240 steps at 0x400BA8, 200 in Europe at 0x400F28).
+- **A pit stop** takes priority over the music's choice of camera. After choosing the car, Dive checks that car's view each
+  step (SCUS-97328 v1.01, 0x376C40, 0x3FD620). Mode 1 cuts to the [pit camera](pit_scene.md)
+  and mode 3 to the forward view from place 0 on the car (0x376778, 0x3767E8). Neither waits for a marker or changes the car.
+  Dive cuts directly between them. A marker that leaves the same car and view in place keeps the shot, with the colors still
+  following the music. The exit shot continues past the lane's end to the next cut (0x376C50 to 0x376C80).
+- **The camera** (0x376638) by nine shares: T over 7.8 s 0x621108, under 2 s 0x6210B8, else 0x6210E0. The test for a fourth
+  table at 0x621130 always returns zero on SCUS-97328 v1.01 (0x35C7C0). The choices are
   on board; round the car in three ways; a fixed camera beside the road in three (`CameraAutoFix`); from above; the rest a roadside
   point of the script.
 - **Roadside point** (0x375F58): the points whose stretch the car is in or within 500 m of, scored (0x3FF1B0) by how the shot's
@@ -532,8 +610,8 @@ the sound (four steps a picture here).
 ## Camera motions: `Mot1` (course slots 52, 53)
 
 Code: `src/gt4r/race/start_camera.*`. A set of named clips keyed with cubic curves. The
-path-animation camera (kind 3) plays slot 52's `start_camera1` for a race's start (camera mode 3,
-0x3756D8) and slot 53's `replay_start_camera1` for a replay's (mode 4, 0x375860; names at
+path-animation camera (kind 3) plays slot 52's `start_camera1` for an A-spec start (camera mode 3,
+0x3756D8) and slot 53's `replay_start_camera1` for B-spec and replay (mode 4, 0x374720, 0x375860; names at
 0x69FB60 / 0x69FB48). All 110 courses have both: slot 52 holds one of `start_jingle3` ..
 `start_jingle9` (7 s) with `start_countdown_B1` (1.0167 s) and `_A1` (1 s); slot 53 holds
 `start_jingle2` (7 s) and `start_countdown_A2`, `_B2`, `_C1`, `_D1` (1 s each).
@@ -560,17 +638,29 @@ up vector (unit length); the field of view in radians (Tsukuba 0.722 = 41 degree
 ### The start's shots
 
 - **How long** (`CameraPathanim` vf39 0x37D338, vf10 0x37D620): entered while the start's hold
-  runs; it runs for the hold less 60 frames (race) or the hold plus 60 (replay), counting its
+  runs. It runs for the hold less 60 frames (A-spec) or the hold plus 60 (B-spec and replay), counting its
   remaining seconds r down. The clip is chosen by r, not by the time played (0x37D5B0; table
   0x621270 race, 0x621290 replay); the motion advances 1/60 s a frame and restarts at each
   change of clip. Race: the long clip while r >= 2, the second for 1 <= r < 2, the third for the
   last second. Replay: the long clip while r >= 4, then one clip a second. A 10 s hold: the
   whole 7 s clip, B1, A1, and the camera ends 1 s before the start signal (the driver's view
   takes the last second). An 8 s hold shows only the first 5 s of the long clip.
-- **Where**: the long clip at the course's **start place 0** (0x3FCA08: its place and heading,
-  the height from the road under it); the others at the **followed car's place and heading
-  when the camera began**, mirrored left to right for a car with entry flag +0x3444 bit 0
-  (0x37D874, ❓ that flag). The clips' frame: x across, y up, z toward the back of the anchor
+- **Its end** (vf10 0x37DAF8, vf26 0x37DB48): a race's camera ends with a 1 s dissolve (outside a replay, +0x1D0),
+  read by the camera manager at the change of camera (vf22 0x373210, through the camera's slot 26, kept at +0xAC0) and
+  handed to the race (`RacePS2Base::vf106` 0x33F93C, +0xCF40), whose fader takes the frame's time over those seconds
+  off the frozen last picture's weight (vf74 0x33C794): the start's shot fades into the driver's view as the count
+  shows 1. A replay's start camera ends without one.
+- **A rolling start's opening shots** end with a dissolve as the player's view takes over: their last picture
+  frozen and faded out in about 0.5 s (✔ the original's Tsukuba and Route 5 arcade races; the race's own 0.5 s
+  dissolve above). ❓ The path by which the hand-over reaches the race's fader is not read.
+- **Where**: the race's long clip at the course's **start place 0** (0x3FCA08: its place and
+  heading, the height from the road under it; on a race that runs on a road section, a license test away from the line,
+  the section's own place 0: 0x3952C0 / 0x395228 read the section record's +0x18 when the course object has a section,
+  +0xB0 >= 0); its other clips, and every clip of the replay's
+  (the long one too: vf10 0x37D714 takes start place 0 only outside a replay), at the **followed
+  car's place and heading when the camera began**, mirrored left to right for a car with entry
+  flag +0x3444 bit 0 (0x37D874, ❓ that flag). A replay's opening card therefore shows over the
+  player's car, standing last on the grid. The clips' frame: x across, y up, z toward the back of the anchor
   (the program's frame has the course's z the other way round). Seen on Tsukuba: the long clip
   flies from the line back over the grid to the last car, B1 is the player's car from in
   front, A1 from behind.
@@ -586,7 +676,7 @@ mounts appear to have taken their place.
 
 ## What runs where
 
-- **Gran Turismo 4's**: the in-car, chase and roof views (places, lenses as the program sets them, the chase view's follower, the nod, the
+- **Gran Turismo 4's**: the in-car, chase, high chase and roof views (places, lenses as the program sets them, the chase view's follower, the nod, the
   speed shake, the speed wobble, a hit's jolt), the replay script and its camera, the scenic shots, the start's shots, Dive, the
   ride-on places in replays; checked against the original's saved states and pictures as stated above.
 - **Gran Turismo 4's, read in the program**: the near plane (0.1 m; the tan-35 rule for the cameras other than a car's places) and the

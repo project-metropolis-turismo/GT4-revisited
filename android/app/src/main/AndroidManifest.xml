@@ -29,12 +29,12 @@
         android:isGame="true"
         android:appCategory="game">
 
-        <!-- The engine's activity code (engine/gt3r/android), under the game's own name -->
+        <!-- Keep one game for join links, and let Files open in its task for a result. -->
         <activity
             android:name="org.gt4revisited.gt4r.GT4Activity"
             android:label="@string/app_name"
             android:alwaysRetainTaskState="true"
-            android:launchMode="singleInstance"
+            android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"
             android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:preferMinimalPostProcessing="true"
@@ -46,7 +46,26 @@
             <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
             </intent-filter>
+            <!-- Join links (the engine's net/join_link.h): gt4r://join/<code> from gtmods.site's join page -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="gt4r" android:host="join" />
+            </intent-filter>
         </activity>
+        <!-- The device test (the engine's src/render/device_test.h): the game again, in a process of its own, so a
+             driver crash or hang there takes only the test down. -->
+        <activity
+            android:name="org.gt4revisited.gt4r.GT4DeviceTestActivity"
+            android:process=":devicetest"
+            android:taskAffinity="${applicationId}.devicetest"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:preferMinimalPostProcessing="true"
+            android:exported="false" />
         <!-- The user data folder (mods, screenshots, settings) in the Files app and file pickers:
              app storage is private otherwise. Its name and icon are the app's. -->
         <provider

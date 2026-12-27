@@ -54,6 +54,14 @@ TEST(gt4_display_text_starts) {
     CHECK(std::fabs(race::frame_place(side, 320, 0).x - 320) < 0.01f && std::fabs(race::frame_place(side, -320.0f / 3, 0).x) < 0.01f);
 }
 
+// The panel's lift (the display + 0x6C): in display mode 1 (B-spec) the panel, the steering picture and the status line are
+// drawn 30 higher, the help strip's 42 less min(0.3 x 42, 12). ✔ The original's B-spec race at Autumn Ring Mini Reverse: the
+// status line's baseline at about 372 of the canvas (400 less 30), the speed's plate above the strip.
+TEST(gt4_display_panel_lift_in_bspec) {
+    CHECK(race::panel_lift(true) == 30.0f);
+    CHECK(race::panel_lift(false) == 0.0f);
+}
+
 // The whole line as the race display draws it: GT4's own text layout (menu::layout_menu_text, one line, the pen's whole as the
 // width) placed by race::text_start, as race_hud's draw_text does. ✔ Every glyph of the original's race display in a GS dump of
 // the Tsukuba race (03-race, the first corner; frame pixels, lines of 448): the lap time "0'30.900" (RaceTimeDisplay: the element
@@ -66,7 +74,7 @@ TEST(gt4_display_text_starts) {
 TEST(disc_gt4_display_texts_land_as_the_original) {
     Disc* gt4 = nullptr;
     for (const auto& disc : test::discs())
-        if (disc->info().game == Game::GT4 && disc->info().region == "us") gt4 = disc.get();
+        if (disc->info().game == Game::GT4 && disc->info().region == "us" && !test::online_test(*disc)) gt4 = disc.get();
     if (!gt4) SKIP("set GT4R_DISC to the US Gran Turismo 4 disc (the dump's; Japan's fonts have other steps)");
     gt3r::Vfs vfs(&gt4->volume());
     const std::optional<Bytes> file = vfs.read("font/system.fnt");
@@ -109,4 +117,61 @@ TEST(disc_gt4_display_texts_land_as_the_original) {
         for (size_t k = 0; k < lay.glyphs.size() && k < l.xs.size(); ++k) CHECK(std::fabs(at.x + lay.glyphs[k].x - l.xs[k]) < 0.07f); // (the GS's 16ths)
         if (!lay.glyphs.empty()) CHECK(std::fabs(float(at.top) + lay.glyphs[0].y - float(l.top)) < 0.9f);
     }
+}
+
+// The odometer in the driver's views shows the car's odometer, not the race's distance (RaceDisplay::vf2 0x39E234): tenths of a
+// mile of 160 m or of a kilometer of 100 m, whole ones shown, at most 999,999.
+TEST(gt4_display_odometer_figure) {
+    CHECK(race::odometer_figure(0, false) == 0 && race::odometer_figure(999, false) == 0 && race::odometer_figure(1'000, false) == 1);
+    CHECK(race::odometer_figure(52'345'678, false) == 52'345 && race::odometer_figure(52'345'678, true) == 32'716);
+    CHECK(race::odometer_figure(1'599, true) == 0 && race::odometer_figure(1'600, true) == 1);
+    CHECK(race::odometer_figure(100'000'000, false) == 100'000 && race::odometer_figure(0xFFFFFFFFu, false) == 999'999);
+}
+
+TEST(gt4_display_wrong_way_detection_and_blinker) {
+    // Wrong-way detection (0x3C0878, 0x3C0038): triggers over 5 km/h backwards with no contact; clears going forward or under 3 km/h.
+    bool active = false;
+    float prev = -1;
+    const float lap = 1000.0f;
+    // Initial sample primes prev without triggering.
+    race::step_wrong_way(active, prev, 100.0f, lap, 10.0f, 0, false, false);
+    CHECK(!active);
+    // Moving forward keeps it off.
+    race::step_wrong_way(active, prev, 105.0f, lap, 10.0f, 0, false, false);
+    CHECK(!active);
+    // Moving backwards under 5 km/h does not trigger.
+    race::step_wrong_way(active, prev, 104.5f, lap, 1.0f, 0, false, false);
+    CHECK(!active);
+    // Moving backwards over 5 km/h during wall contact does not trigger.
+    race::step_wrong_way(active, prev, 103.5f, lap, 2.0f, 1, false, false);
+    CHECK(!active);
+    // Moving backwards over 5 km/h cleanly triggers.
+    race::step_wrong_way(active, prev, 102.0f, lap, 2.0f, 0, false, false);
+    CHECK(active);
+    // Hysteresis: stays on between 3 km/h and 5 km/h while still going backwards.
+    race::step_wrong_way(active, prev, 101.5f, lap, 1.0f, 0, false, false);
+    CHECK(active);
+    // Wraps backwards across the start/finish line (1 -> 999 m) and stays on.
+    prev = 1.0f;
+    race::step_wrong_way(active, prev, 999.0f, lap, 2.0f, 0, false, false);
+    CHECK(active);
+    // Slowing below 3 km/h clears it.
+    race::step_wrong_way(active, prev, 998.9f, lap, 0.5f, 0, false, false);
+    CHECK(!active);
+    // Trigger again, then moving forward clears it immediately.
+    race::step_wrong_way(active, prev, 997.0f, lap, 3.0f, 0, false, false);
+    CHECK(active);
+    race::step_wrong_way(active, prev, 999.0f, lap, 3.0f, 0, false, false);
+    CHECK(!active);
+
+    // Blinker timing (RaceDisplay::vf28 0x39D81C): 0.2 s period, 0.3 duty (0.06 s lit), 0.05 s rise, 0.1 s fall.
+    race::Blinker b = race::wrong_way_blinker();
+    b.set(-1, false);
+    b.step(0.05f); // lit for the full rise time -> reaches 1.0
+    CHECK(b.level > 0.99f);
+    b.step(0.05f); // now past 0.06 s duty -> falls toward 0
+    CHECK(b.level < 0.7f);
+    b.set(0, false); // stopped -> fades out cleanly
+    b.step(0.1f);
+    CHECK(b.level == 0.0f);
 }
