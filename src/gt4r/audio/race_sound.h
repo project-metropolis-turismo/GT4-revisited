@@ -102,6 +102,8 @@ public:
     // Ours: a live engine sound for the race's first car (the player's) when a mod gives it one (live_engine.h), its
     // stream on the host's device. To call before the cars are added; without it every car plays its banks.
     void enable_live_engine(LiveEngineHost host) { live_host_ = std::move(host); }
+    // While the game's sound is captured for a video (the mixer's alone), that car plays its banks, so the video has
+    // its engine.
     // The first car's live engine sound; null when it plays its banks.
     const LiveEngine* live_engine() const { return cars_.empty() ? nullptr : cars_[0]->live().get(); }
 
@@ -266,6 +268,7 @@ private:
     bool add_car(const std::string& label, const CarSoundFiles& files, int sold);
     LiveEngineHost live_host_;
     std::unique_ptr<LiveEngineOutput> live_output_;
+    std::shared_ptr<LiveEngine> live_; // the first car's, kept while a capture has the car on its banks
     std::vector<float> contact_; // contacts waiting for the next step
     std::vector<int> contact_kind_;
     CourseSound course_;

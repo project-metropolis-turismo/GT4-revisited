@@ -145,6 +145,7 @@ void RaceSound::attach_live(CarSound& car, int sold) {
     auto output = std::make_unique<LiveEngineOutput>(live, live_host_);
     if (!output->ok()) return; // (no stream: the car plays its banks)
     live_output_ = std::move(output);
+    live_ = live;
     car.set_live(std::move(live));
     LOG_INFO("Race sound: a live engine sound from %s, boost %.2f bar%s", path.c_str(), fitted.build.boost, sold >= 0 && sold != car.files().boost ? " for the turbine kit fitted" : "");
 }
@@ -527,7 +528,12 @@ void RaceSound::stop() {
 }
 
 void RaceSound::update(std::span<const CarSoundState> states, const SoundListener& camera, int target) {
-    if (live_output_) live_output_->follow();
+    if (live_output_) {
+        live_output_->follow();
+        // (a captured video has the mixer's sound alone: the car on its banks meanwhile)
+        const bool captured = live_host_.capturing && live_host_.capturing();
+        if (!cars_.empty() && captured == (cars_[0]->live() != nullptr)) cars_[0]->set_live(captured ? nullptr : live_);
+    }
     if (paused_) return;
     // The master level. In a replay the duck is asked for every step (RaceBase virtual 75): the
     // step toward it is worked out again from where the master is.

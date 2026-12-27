@@ -13,6 +13,8 @@
 #include <SDL3/SDL.h>
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -502,4 +504,67 @@ TEST(live_engine_reverb) {
     mixer.set_reverb_depth(0x0100, 0x0100);
     car.update(s, audio::SoundListener{}, true);
     CHECK(shared->reverb_depth() == 0x0100);
+}
+
+// A race whose first car has a live engine sound from a mod's folder: live in the race, on its banks while the game's
+// sound is captured for a video, and live again after it. The second car never takes one.
+TEST(live_engine_captured_race) {
+    namespace fs = std::filesystem;
+    const fs::path mods = fs::temp_directory_path() / "gt4r_live_engine_mods";
+    fs::remove_all(mods);
+    const auto write = [&](const std::string& path, const std::string& bytes) {
+        fs::create_directories((mods / "m" / path).parent_path());
+        std::ofstream(mods / "m" / path, std::ios::binary) << bytes;
+    };
+    // A bank of one layer over every rev, on a silent looping sample.
+    const std::string bank = [] {
+        std::string b = "ENGN";
+        const auto u32le = [&](u32 v) { for (int i = 0; i < 4; ++i) b += char(v >> (8 * i)); };
+        const auto u16le = [&](u32 v) { b += char(v), b += char(v >> 8); };
+        for (u32 v : {0u, 0x40u, 0u, 64u, 0x40u, 1u, 0x30u, 0u, 0u, 127u, 127u}) u32le(v);
+        u16le(4000), u16le(0), u16le(32767), u16le(0x3FFF), u32le(0x1000), u32le(0);
+        std::string data(64, '\0');
+        data[1] = 0x06, data[16 + 1] = 0x02, data[32 + 1] = 0x03;
+        return b + data;
+    }();
+    write("mod.ini", "[mod]\nname = m\n");
+    write("files/sound/engine/00001", bank), write("files/sound/normal0/00001", bank);
+    write("files/sound/normal0_live/00001", kFour);
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
+        fs::remove_all(mods);
+        SKIP("SDL's sound does not start here");
+    }
+    {
+        gt3r::Vfs vfs(nullptr);
+        vfs.scan_mods(mods.string(), nullptr);
+        gt3r::VoiceMixer mixer;
+        audio::SoundDriver driver(mixer);
+        audio::RaceSound race(vfs, mixer, driver, nullptr, audio::RaceSoundTables::flat());
+        bool capturing = false;
+        race.enable_live_engine({[] { return u32(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK); }, [] { return 1.0f; }, [&] { return capturing; }});
+        CHECK(race.add_car(1, 0) && race.add_car(1, 0));
+        CHECK(race.live_engine() != nullptr && race.car(1).live() == nullptr);
+        std::vector<audio::CarSoundState> cars(2);
+        for (auto& s : cars) s.rpm = 4000, s.throttle = 1, s.torque_full = 3, s.torque_friction = 1, s.position = {0, 0, 5};
+        const auto step = [&] {
+            for (int i = 0; i < 30; ++i) race.update(cars, audio::SoundListener{}, 0);
+            return race.car(0).report();
+        };
+        const audio::LiveEngine* live = race.live_engine();
+        auto r = step();
+        CHECK(r.live && r.engine_gain == 0 && r.exhaust_gain == 0 && live->levels().exhaust_left > 0);
+        CHECK(!race.car(1).report().live && race.car(1).report().exhaust_gain > 0);
+        capturing = true;
+        r = step();
+        CHECK(!r.live && r.engine_gain > 0 && r.exhaust_gain > 0 && race.live_engine() == nullptr);
+        CHECK(live->levels().exhaust_left == 0 && live->levels().engine_left == 0);
+        capturing = false;
+        r = step();
+        CHECK(r.live && r.exhaust_gain == 0 && race.live_engine() == live && live->levels().exhaust_left > 0);
+    }
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
+    fs::remove_all(mods);
 }

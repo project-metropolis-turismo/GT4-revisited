@@ -14,11 +14,13 @@
 
 namespace gt4r::audio {
 
-// What the stream follows: the playback device the game's sound is on (gt3r::AudioEngine::output_device_id) and the
-// Sound effects volume setting, 0..1.
+// What the stream follows: the playback device the game's sound is on (gt3r::AudioEngine::output_device_id), the Sound
+// effects volume setting, 0..1, and whether the game's sound is being captured for a video instead of played
+// (gt3r::AudioEngine::capturing), which this stream is no part of.
 struct LiveEngineHost {
     std::function<u32()> device;
     std::function<float()> effects_volume;
+    std::function<bool()> capturing;
     explicit operator bool() const { return bool(device); }
 };
 

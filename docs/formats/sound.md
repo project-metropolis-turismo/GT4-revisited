@@ -780,7 +780,10 @@ as it is): the whole sound is higher or lower by it, as a bank's voice is. What 
 reverb unit of the live sound's own (`gt3r::SpuReverb`), in the mixer's mode and at its return level, fed as a voice at
 the center of the panner feeds the mixer's: a tunnel is heard on the live sound as on the voices. A paused race silences it, and so does a quarter of a second without a step.
 
-Not done: the tools' and tests' sound rendered to
+A video export takes the mixer's sound, which this stream is no part of: while the game captures one
+(`gt3r::AudioEngine::capturing`) the car plays its two banks, and the live sound again after it.
+
+Not done: a video's own sound has the banks, not the live sound; the tools' and tests' sound rendered to
 memory (`render.h`) does not have it. Tested without a disc: `engine_synth_*` (each part against the same engines'
 figures in the reference implementation the code follows), `live_engine_*`.
 
