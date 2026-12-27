@@ -420,6 +420,13 @@ automatically and shares one depth texture across passes. With MSAA this can req
 See the [shader guide](https://github.com/matt-pulsipher/GT3-revisited/blob/78b9d010a1effb30358532413276a564108ad5f0/docs/MODDING.md#shader-mods)
 for the full list of inputs and the distance fog example.
 
+**Off-load engine sounds**: a mod can add, beside a car's engine or exhaust sound, a recording of the same engine with the
+throttle shut: `files/sound/engine_off/<number>` for `sound/engine/<number>`, `files/sound/normal0_off/<number>` for
+`sound/normal0/<number>` and so on to `turbo3_off` (the game's own format; `gt4tool sound <disc> car <label>` names a
+car's two files). The car then changes its tone, not only its level, as you lift off and get back on the throttle. A car
+without these files sounds as the game has it. Each such sound plays up to two more sounds at once: raise Settings >
+Audio > *Sounds at once* if a full grid loses sounds.
+
 **Mod events** are `events/<name>.ini` files in a mod, in GT3 Revisited's format (its modding guide's "Adding events"). A
 series joins the end of the Gran Turismo mode list selected by `[event] league`: `beginner` (default), `professional`
 (`r/pro/pro` also works), `extreme`, `japanese`, `american`, `european`, `endurance`, `rally` or `dealer:<key>`.
