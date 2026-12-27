@@ -10,6 +10,7 @@
 #include "gt4r/audio/engine_synth/exhaust_pipe.h"
 #include "gt4r/audio/engine_synth/gas_source.h"
 #include "gt4r/audio/engine_synth/intake_pipes.h"
+#include "gt4r/audio/engine_synth/note_edits.h"
 #include "gt4r/audio/engine_synth/rng.h"
 
 #include <array>
@@ -156,7 +157,8 @@ struct Running {
 
 class EngineSound {
 public:
-    EngineSound(double rate, const Layout& layout, const Build& build, const Sound& sound, const PipeSpec& pipe, std::uint32_t seed = 7);
+    EngineSound(double rate, const Layout& layout, const Build& build, const Sound& sound, const PipeSpec& pipe, std::uint32_t seed = 7,
+                const std::vector<NoteEdit>& edits = {});
 
     // Fills out[0..n) with the engine's sound, full scale 1.
     void render(float* out, int n, const Running& running);
@@ -173,6 +175,7 @@ private:
     EngineVoice voice_;
     ExhaustPipe pipe_;
     Leveler leveler_;
+    NoteEdits edits_;
     std::vector<float> raw_, direct_;
 };
 

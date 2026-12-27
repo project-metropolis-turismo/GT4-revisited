@@ -610,3 +610,44 @@ TEST(live_engine_with_off_load_banks) {
     for (int i = 0; i < 30; ++i) car.update(s, audio::SoundListener{}, true);
     CHECK(!car.report().live && car.report().engine_off_gain > 0 && car.report().exhaust_off_gain > 0);
 }
+
+TEST(live_engine_note_edits) {
+    using audio::engine_synth::NoteEdits;
+    std::string why;
+    const std::string edited = std::string(kFour) + "edit_1 = 300 -12 medium fixed\nedit_2 =  2   6 wide  revs\nedit_4 = 1500 -90 narrow fixed\nedit_5 = 1 1 medium fixed\n";
+    const auto spec = audio::parse_live_engine(edited, &why);
+    CHECK(spec.has_value());
+    if (!spec) return;
+    CHECK(spec->edits.size() == 3);
+    if (spec->edits.size() != 3) return;
+    CHECK(spec->edits[0].at == 300 && spec->edits[0].gain == -12 && spec->edits[0].q == 5 && !spec->edits[0].follows);
+    CHECK(spec->edits[1].at == 2 && spec->edits[1].gain == 6 && spec->edits[1].q == 1.6 && spec->edits[1].follows);
+    CHECK(spec->edits[2].gain == NoteEdits::kOut && spec->edits[2].q == 16);
+    for (const char* line : {"edit_1 = 300 -12 medium", "edit_1 = 300 -12 medium fixed 4", "edit_1 = 0 -12 medium fixed", "edit_2 = 300 loud medium fixed",
+                             "edit_3 = 300 -12 thin fixed", "edit_1 =", "edit_1 = 300 -12 medium sometimes"})
+        CHECK(!audio::parse_live_engine(std::string(kFour) + line + "\n", &why) && why.starts_with("edit_"));
+
+    // As the game plays it, at steady revs: the firing note (twice a turn) taken out is gone from the sound, and the
+    // engine at other revs still has it out, for it follows them.
+    const auto level = [](const audio::LiveEngineSpec& s, double rpm) {
+        audio::LiveEngine engine(s);
+        audio::engine_synth::Running r;
+        r.rpm0 = r.rpm1 = rpm, r.idle = 800, r.limit = 7000, r.load = r.charge = 1, r.fuel = true;
+        audio::LiveEngine::Levels levels;
+        levels.exhaust_left = levels.exhaust_right = levels.engine_left = levels.engine_right = 1;
+        std::vector<float> out, step(2 * 800);
+        for (int i = 0; i < 90; ++i) {
+            engine.set(r, levels);
+            engine.render(step.data(), 800);
+            if (i >= 30) out.insert(out.end(), step.begin(), step.end());
+        }
+        const double w = 2 * std::acos(-1.0) * (2 * rpm / 60) / audio::LiveEngine::kRate;
+        double c = 0, d = 0;
+        for (size_t k = 0; k < out.size() / 2; ++k) c += out[2 * k] * std::cos(w * double(k)), d += out[2 * k] * std::sin(w * double(k));
+        return std::hypot(c, d) / double(out.size() / 2);
+    };
+    const auto plain = audio::parse_live_engine(kFour, &why), out = audio::parse_live_engine(std::string(kFour) + "edit_1 = 2 -40 wide revs\n", &why);
+    CHECK(plain && out);
+    if (!plain || !out) return;
+    for (double rpm : {3000.0, 5400.0}) CHECK(level(*plain, rpm) > 0.01 && level(*out, rpm) < 0.02 * level(*plain, rpm));
+}

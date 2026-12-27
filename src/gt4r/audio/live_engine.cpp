@@ -3,6 +3,7 @@
 #include "gt4r/audio/car_sound.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <map>
@@ -177,6 +178,30 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
     p.length = std::clamp(p.length, 0.3, 8.0), p.diameter = std::clamp(p.diameter, 0.02, 0.15), p.cats = std::clamp(p.cats, 0, 2);
     p.bends = std::clamp(p.bends, 0.0, 12.0);
 
+    // The edits by note: "<note> <dB> <narrow | medium | wide> <fixed | revs>".
+    for (int i = 1; i <= NoteEdits::kMost; ++i) {
+        const std::string name = "edit_" + std::to_string(i);
+        const auto it = lines.find(name);
+        if (it == lines.end()) continue;
+        std::array<std::string_view, 4> parts;
+        std::string_view rest = trim(it->second);
+        for (std::string_view& part : parts) {
+            const size_t space = rest.find_first_of(" \t");
+            part = rest.substr(0, space);
+            rest = space == std::string_view::npos ? std::string_view() : trim(rest.substr(space));
+        }
+        NoteEdit e;
+        const int width = word(parts[2], {"narrow", "medium", "wide"}), follows = word(parts[3], {"fixed", "revs"});
+        if (!number(parts[0], e.at) || !number(parts[1], e.gain) || !(e.at > 0) || width < 0 || follows < 0 || !rest.empty()) {
+            bad = name;
+            continue;
+        }
+        e.gain = std::clamp(e.gain, NoteEdits::kOut, NoteEdits::kRaised);
+        e.q = width == 0 ? 16 : width == 1 ? 5 : 1.6;
+        e.follows = follows == 1;
+        spec.edits.push_back(e);
+    }
+
     real("volume", spec.volume);
     spec.volume = std::clamp(spec.volume, 0.0, 16.0);
     if (!bad.empty()) return fail(bad + ": not read");
@@ -227,7 +252,7 @@ engine_synth::Running live_running(const CarSoundState& car) {
 }
 
 LiveEngine::LiveEngine(const LiveEngineSpec& spec)
-    : sound_(kRate, spec.layout, spec.build, spec.sound, spec.pipe), volume_(spec.volume),
+    : sound_(kRate, spec.layout, spec.build, spec.sound, spec.pipe, 7, spec.edits), volume_(spec.volume),
       own_chargers_(spec.sound.turbo_on && sound_.voice().gas().build().boost > 0) {}
 
 void LiveEngine::set(const engine_synth::Running& running, const Levels& levels, float doppler) {

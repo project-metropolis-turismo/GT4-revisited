@@ -399,8 +399,9 @@ void EngineVoice::process(float* out, int n, double rpm0, double rpm1, double lo
     }
 }
 
-EngineSound::EngineSound(double rate, const Layout& layout, const Build& build, const Sound& sound, const PipeSpec& pipe, std::uint32_t seed)
-    : rate_(rate), voice_(rate, layout, build, sound, seed), pipe_(rate, pipe) {
+EngineSound::EngineSound(double rate, const Layout& layout, const Build& build, const Sound& sound, const PipeSpec& pipe, std::uint32_t seed,
+                         const std::vector<NoteEdit>& edits)
+    : rate_(rate), voice_(rate, layout, build, sound, seed), pipe_(rate, pipe), edits_(rate, edits) {
     raw_.resize(1024);
     direct_.resize(1024);
 }
@@ -417,6 +418,7 @@ void EngineSound::render(float* exhaust, float* direct, int n, const Running& r)
     leveler_.process(raw_.data(), want, float(level_pace(rate_, r.rpm1)), exhaust, n);
     const double full = loudness(s, r.rpm1, r.limit, 1);
     for (int k = 0; k < n; k++) direct[k] = others ? float(full * direct[k]) : 0.0f;
+    edits_.run(exhaust, direct, n, r.rpm0, r.rpm1);
 }
 
 void EngineSound::render(float* out, int n, const Running& r) {

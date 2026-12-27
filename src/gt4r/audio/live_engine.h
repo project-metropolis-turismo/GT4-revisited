@@ -33,6 +33,7 @@ struct LiveEngineSpec {
     engine_synth::Build build;
     engine_synth::Sound sound;
     engine_synth::PipeSpec pipe;
+    std::vector<engine_synth::NoteEdit> edits;
     double volume = 1;
 };
 
