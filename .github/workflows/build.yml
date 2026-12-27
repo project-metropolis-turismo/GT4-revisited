@@ -253,6 +253,8 @@ jobs:
           DEBUG_KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$DEBUG_KEYSTORE" ]; then
+            # (said where: GitHub's runners set XDG_CONFIG_HOME, which moves the folder the Android tools look in by themselves)
+            echo "ANDROID_USER_HOME=$HOME/.android" >> "$GITHUB_ENV"
             mkdir -p ~/.android
             printf %s "$DEBUG_KEYSTORE" | base64 -d > ~/.android/debug.keystore
           fi
