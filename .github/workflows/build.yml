@@ -199,6 +199,8 @@ jobs:
     needs: changes
     if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'android') && needs.changes.outputs.code == 'true'
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "gt3r-android"]') || 'ubuntu-24.04' }}
+    outputs:
+      signed: ${{ steps.apk-key.outputs.signed }} # 'true': the APK has the debug key every test APK has
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
       CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -283,11 +285,61 @@ jobs:
             .gradle-home/caches/modules-2
             .gradle-home/wrapper/dists
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+      # With the debug key above: the APK is signed with it, or the job fails (another key's APK would not install over the last).
+      - name: Check the APK's key
+        id: apk-key
+        run: |
+          apk=$(ls android/app/build/outputs/apk/debug/*.apk)
+          got=$("$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "$apk" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+          echo "The APK's key:  $got"
+          [ -n "$HAS_KEY" ] || { echo "No debug key given: this APK's key is new"; exit 0; }
+          want=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android | sed -n 's/.*SHA256: //p' | head -1 | tr -d ':' | tr 'A-F' 'a-f')
+          echo "The debug key:  $want"
+          [ -n "$got" ] && [ "$got" = "$want" ] || { echo "::error::The APK is not signed with the debug key given"; exit 1; }
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+        env:
+          HAS_KEY: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 != '' && '1' || '' }}
       - uses: actions/upload-artifact@v4
         continue-on-error: true # (an APK for testing; skipped when the account's Actions storage is full)
         with:
           name: gt4r-android-debug
           path: android/app/build/outputs/apk/debug/*.apk
+
+  # A fork's test build: a manual Android run of one of its two build branches replaces the APK of that branch's prerelease
+  # (tags test-sound and test-msr), so the newest is always at .../releases/download/test-sound/gt4r-test-sound.apk.
+  # The tag is made on the default branch and stays there: the job's token may not tag a commit whose workflows differ
+  # from it. The notes name the commit built.
+  test-release:
+    needs: android
+    if: github.event_name == 'workflow_dispatch' && !inputs.nightly && needs.android.outputs.signed == 'true' && (github.ref_name == 'sound-build' || github.ref_name == 'test-build')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name == 'sound-build' && 'test-sound' || 'test-msr' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: gt4r-android-debug
+          path: apk
+      - name: Test build's prerelease
+        run: |
+          mv apk/*.apk "gt4r-$TAG.apk"
+          {
+            echo "An unofficial test build of a fork of GT4 Revisited, not a release of the project: Android, debug (\"GT4R Debug\", beside a release copy)."
+            echo "It holds no game data: it needs your own disc image. Each new build replaces the last one here."
+            echo
+            echo "Its source: https://github.com/$GH_REPO/commit/$GITHUB_SHA (branch \`$GITHUB_REF_NAME\`; this page's tag is only a name). Built $(date -u '+%Y-%m-%d %H:%M') UTC. For releases, see the original project: https://github.com/matt-pulsipher/GT4-revisited/releases"
+          } > notes.md
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "gt4r-$TAG.apk" --clobber
+            gh release edit "$TAG" --prerelease --title "Test build: ${TAG#test-}" --notes-file notes.md
+          else
+            gh release create "$TAG" "gt4r-$TAG.apk" --prerelease --title "Test build: ${TAG#test-}" --notes-file notes.md
+          fi
 
   # iPhone and iPad (docs/BUILDING.md "iOS"): the app built unsigned, as a check that it builds. No artifact: an unsigned
   # app installs nowhere, and each player builds and signs their own. Built with Ninja through the compiler cache
