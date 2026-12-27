@@ -766,12 +766,13 @@ over; `parse_live_engine`). A file that does not read is logged and the car play
 | `intake`, `intake_kind`, `intake_volume`, `runner`, `unequal`, `plastic`, `suction` | the intake's own sound: on (1) or off; `carburetor`, `carburetors`, `port_street`, `port_race`, `direct_street`, `direct_race`, `throttles_street`, `throttles_box`, `throttles_race`; its level; a runner's length (m); and so on |
 | `chargers`, `spool_volume`, `blowoff_volume`, `lift`, `lift_tone` | a turbo's whistle and a supercharger's whine: on (1) or off, their level; what a lift of the throttle on boost gives (`recirculating`, `valve`, `flutter`), its level and pitch |
 | `exhaust_length`, `exhaust_diameter`, `converters`, `silencers`, `shape`, `bends`, `metal` | the exhaust as built (`engine_synth::PipeSpec`): m, m, 0..2, three of `none` / `through` / `chamber` / `resonator` from the middle to the tail, `plain` / `step` / `megaphone` / `narrow`, how many bends, `steel` / `worn` / `titanium` |
+| `edit_1` .. `edit_4` | a note of the whole sound lowered, raised or taken out (`engine_synth::NoteEdits`): the note, its change (dB, -40 .. 12; -40 takes it out), `narrow` / `medium` / `wide`, and `fixed` (the note in Hz) or `revs` (in times a turn of the crank, going with the revs): `edit_1 = 2 -12 medium revs` |
 | `volume` | the sound's level against a bank's samples at full scale (1) |
 
 What makes the sound (`engine_synth/`): a small simulation of the gas in each cylinder gives the flow out of the exhaust
 valves; that flow goes through the exhaust, a line of pipes with converters and silencers along it, and comes out at the
 loudness wanted for the revs and the throttle. The intake's pipes, a turbo's whistle, what a lift on boost gives and a
-supercharger's whine are made beside it. No file of the disc is read for any of it.
+supercharger's whine are made beside it. Then the edits by note, a filter each, on both alike. No file of the disc is read for any of it.
 
 Each step of the game gives the live sound (`CarSound::update`, `live_running`):
 

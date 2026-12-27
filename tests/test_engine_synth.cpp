@@ -383,3 +383,47 @@ TEST(engine_synth_blower) {
     const double out[] = {-0.04623, -0.07226, -0.18034, 0.01461, -0.03924, 0.17413, -0.03546, -0.10171};
     CHECK(matches(t.out, out, 8e-4));
 }
+
+TEST(engine_synth_note_edits) {
+    // Tones on one side and a sweep on the other, 1,000 to 6,000 rpm over a second: a fixed note lowered, the second
+    // turn of the crank raised and followed, a note taken out.
+    const std::vector<NoteEdit> edits = {{300, -12, 5, false}, {2, 6, 1.6, true}, {1500, -40, 16, false}};
+    const int n = 48000;
+    std::vector<float> x(n), y(n);
+    const auto fill = [&] {
+        const double turn = 2 * std::acos(-1.0);
+        for (int k = 0; k < n; k++) {
+            const double t = k / 48000.0;
+            x[k] = float(0.3 * std::sin(turn * 100 * t) + 0.2 * std::sin(turn * 310 * t) + 0.1 * std::sin(turn * 1500 * t));
+            y[k] = float(0.2 * std::sin(turn * (60 + 90 * t) * t));
+        }
+    };
+    fill();
+    NoteEdits chain(48000, edits);
+    for (int i = 0; i < n; i += 128) chain.run(x.data() + i, y.data() + i, std::min(128, n - i), 1000 + 5000.0 * i / n, 1000 + 5000.0 * std::min(i + 128, n) / n);
+    const int at[] = {100, 1000, 5000, 12000, 20000, 30000, 38000, 47999};
+    const double want_x[] = {0.250686, 0.067864, 0.301199, -0.194790, -0.409375, -0.157290, 0.365389, 0.043264};
+    const double want_y[] = {0.138334, 0.229691, 0.208678, -0.085965, -0.077114, -0.113688, -0.272082, -0.189342};
+    for (int i = 0; i < 8; i++) CHECK(near(x[at[i]], want_x[i], 2e-6) && near(y[at[i]], want_y[i], 2e-6));
+    CHECK(near(rms(x), 0.302129, 2e-6) && near(rms(y), 0.192810, 2e-6));
+
+    // Longer stretches at a time are the same sound.
+    const auto x1 = x, y1 = y;
+    fill();
+    NoteEdits longer(48000, edits);
+    for (int i = 0; i < n; i += 1280) longer.run(x.data() + i, y.data() + i, std::min(1280, n - i), 1000 + 5000.0 * i / n, 1000 + 5000.0 * std::min(i + 1280, n) / n);
+    double apart = 0;
+    for (int k = 0; k < n; k++) apart = std::max({apart, std::abs(double(x[k]) - x1[k]), std::abs(double(y[k]) - y1[k])});
+    CHECK(apart < 1e-5);
+
+    // Edits that change nothing leave every sample alone; past four are left out; wild figures stay in bounds.
+    fill();
+    const auto before = x;
+    NoteEdits none(48000, {{0, -12, 5, false}, {300, 0, 5, false}});
+    CHECK(none.empty());
+    none.run(x.data(), y.data(), n, 1000, 6000);
+    CHECK(x == before);
+    NoteEdits wild(48000, {{1e9, 900, 1e9, true}, {1e-9, -900, 0, true}, {30000, 12, 16, false}, {5, 12, 1.6, true}, {100, -40, 5, false}});
+    wild.run(x.data(), y.data(), n, 0, 20000);
+    for (float v : x) CHECK(std::isfinite(v) && std::abs(v) < 100);
+}
