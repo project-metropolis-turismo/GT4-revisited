@@ -9,6 +9,7 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <cstdio>
 #include <cstdlib>
@@ -40,6 +41,11 @@ double Value::to_number() const {
     }
     default: return kind == Null ? 0 : std::nan("");
     }
+}
+
+int Value::to_int(int fallback) const {
+    const double v = std::trunc(to_number());
+    return v >= std::numeric_limits<int>::min() && v <= std::numeric_limits<int>::max() ? int(v) : fallback;
 }
 
 bool Value::truthy() const {
@@ -103,6 +109,7 @@ struct StrobePlayer::Impl {
     int pressed = 0; // frames the focused button shows its down state
     int key_code = 0;
     float clock = 0;
+    bool smooth = false;
     StrobePlayer* self = nullptr;
 
     // ---- the stage
@@ -314,10 +321,8 @@ struct StrobePlayer::Impl {
         if (v.kind == Value::String) {
             const int at = movie->sprites[size_t(c.index)].label(v.s);
             if (at >= 0) return at;
-            const double n = v.to_number();
-            return std::isnan(n) ? c.frame : int(n) - 1;
         }
-        return int(v.to_number()) - 1; // the scripts count frames from 1
+        return std::max(1, v.to_int(c.frame + 1)) - 1; // the scripts count frames from 1
     }
 
     Value call(const Value& fn, Clip* self_clip, const std::vector<Value>& args) {
@@ -342,8 +347,8 @@ struct StrobePlayer::Impl {
         }
         if (obj.kind == Value::String && n == "substr") {
             const double at = args.empty() ? 0 : args[0].to_number(), len = args.size() > 1 ? args[1].to_number() : double(obj.s.size());
-            const size_t from = size_t(std::clamp(at < 0 ? at + double(obj.s.size()) : at, 0.0, double(obj.s.size())));
-            return Value::string(obj.s.substr(from, size_t(std::max(0.0, len))));
+            const auto bound = [&](double x) { return size_t(std::min(std::max(0.0, x), double(obj.s.size()))); };
+            return Value::string(obj.s.substr(bound(at < 0 ? at + double(obj.s.size()) : at), bound(len)));
         }
         if (obj.kind == Value::ClipRef && obj.clip) {
             Clip& c = *obj.clip;
@@ -390,7 +395,7 @@ struct StrobePlayer::Impl {
             return v;
         };
         auto pop_args = [&]() {
-            const int n = std::clamp(int(pop().to_number()), 0, 64);
+            const int n = std::clamp(pop().to_int(), 0, 64);
             std::vector<Value> args;
             for (int i = 0; i < n; ++i) args.push_back(pop());
             return args;
@@ -420,7 +425,7 @@ struct StrobePlayer::Impl {
             case 0x1C: { const Value n = pop(); st.push_back(get_variable(f, n.to_string())); break; }
             case 0x1D: { const Value v = pop(), n = pop(); set_variable(f, n.to_string(), v); break; }
             case 0x22: { // GetProperty(target, index): 13 the name
-                const int index = int(pop().to_number());
+                const int index = pop().to_int(-1);
                 const Value t = pop();
                 Clip* c = t.kind == Value::ClipRef ? t.clip : t.to_string().empty() ? target : get_variable(f, t.to_string()).clip;
                 st.push_back(c && *property(index) ? get_member(clip_value(c), property(index)) : Value{});
@@ -428,7 +433,7 @@ struct StrobePlayer::Impl {
             }
             case 0x23: { // SetProperty(target, index, value)
                 const Value v = pop();
-                const int index = int(pop().to_number());
+                const int index = pop().to_int(-1);
                 const Value t = pop();
                 Clip* c = t.kind == Value::ClipRef ? t.clip : t.to_string().empty() ? target : get_variable(f, t.to_string()).clip;
                 if (c && *property(index)) set_member(clip_value(c), property(index), v);
@@ -618,6 +623,30 @@ struct StrobePlayer::Impl {
         sprite_box(movie->buttons[size_t(b.index)].states[3], m, box, 0);
         return box[0] <= box[2] && box[1] <= box[3];
     }
+    // A track's key as drawn: its frame's, or, drawing between frames, part way to the next frame's while
+    // the clip plays on to it (the span's own next frame; not across the sprite's loop).
+    Movie::Key key_drawn(const Movie::Track& t, const Clip& c) const {
+        const Movie::Key& a = t.key_at(c.frame);
+        if (!smooth || !c.playing || clock <= 0 || c.kind != Clip::SpriteClip) return a;
+        const int next = c.frame + 1;
+        if (next >= movie->sprites[size_t(c.index)].frames || next >= t.end || next - t.first >= int(t.keys.size())) return a;
+        const Movie::Key& b = t.key_at(next);
+        const float f = std::min(clock, 1.0f);
+        auto mix = [f](float x, float y) { return x + (y - x) * f; };
+        auto mix_colour = [f](u32 x, u32 y) {
+            u32 out = 0;
+            for (int j = 0; j < 4; ++j) {
+                const float cx = float((x >> (8 * j)) & 0xFF), cy = float((y >> (8 * j)) & 0xFF);
+                out |= u32(std::lround(cx + (cy - cx) * f)) << (8 * j);
+            }
+            return out;
+        };
+        Movie::Key k;
+        k.rotation = a.rotation + std::remainder(b.rotation - a.rotation, 6.28318530718f) * f; // (the short way round)
+        k.skew = mix(a.skew, b.skew), k.sx = mix(a.sx, b.sx), k.sy = mix(a.sy, b.sy), k.x = mix(a.x, b.x), k.y = mix(a.y, b.y);
+        k.mul = mix_colour(a.mul, b.mul), k.add = mix_colour(a.add, b.add);
+        return k;
+    }
     static void local(const Movie::Key& k, float* m) {
         const float c = std::cos(k.rotation), s = std::sin(k.rotation);
         m[0] = k.sx * c, m[1] = k.sx * s, m[2] = -k.sy * s, m[3] = k.sy * c, m[4] = k.x, m[5] = k.y;
@@ -734,7 +763,7 @@ struct StrobePlayer::Impl {
             const Movie::Track& t = sp.tracks[i];
             if (!(t.first <= c.frame && c.frame < t.end)) continue;
             if (t.depth > clip_until) clip = outer, clip_until = 0; // (the mask ended)
-            const Movie::Key& k = t.key_at(c.frame);
+            const Movie::Key k = key_drawn(t, c);
             float l[6], w[6];
             local(k, l);
             if (const auto it = c.children.find(i); it != c.children.end()) { // (placed by a script)
@@ -782,7 +811,8 @@ struct StrobePlayer::Impl {
             } else if (t.kind == Movie::kExternal) {
                 Draw d;
                 // The picture's own name, else its clip's, else its name in the movie's table.
-                const std::string listed = size_t(t.index) < movie->externals.size() ? movie->externals[t.index].name : std::string();
+                d.box = size_t(t.index) < movie->externals.size() ? &movie->externals[t.index] : nullptr;
+                const std::string listed = d.box ? d.box->name : std::string();
                 d.external = !t.name.empty() ? t.name : !c.name.empty() ? c.name : !listed.empty() ? listed : std::string("_EXT");
                 std::memcpy(d.m, w, sizeof w), std::memcpy(d.mul, wm, sizeof wm), std::memcpy(d.add, wa, sizeof wa);
                 set_clip(d, clip);
@@ -835,6 +865,8 @@ void StrobePlayer::advance(float seconds) {
     if (m.clock > 1) m.clock = 0;
 }
 
+void StrobePlayer::smooth(bool on) { impl_->smooth = on; }
+
 void StrobePlayer::key(int code) {
     Impl& m = *impl_;
     m.key_code = code;
@@ -880,6 +912,8 @@ bool StrobePlayer::point(float x, float y, bool tap) {
     m.check_focus();
     return true;
 }
+
+bool StrobePlayer::button_under(float x, float y) const { return impl_->button_at(x, y) != nullptr; }
 
 bool StrobePlayer::button_box(const std::string& path, float box[4]) const {
     const Clip* c = impl_->focus;

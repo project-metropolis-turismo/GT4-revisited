@@ -210,12 +210,13 @@ struct RotateActor : Actor {
     }
 };
 
-// MChaseActor(widget) (0x2841C0, update 0x284270): the widget hops in place: from where it was
-// made, up by |sin| of a phase that steps 360 / (period x 60) degrees a picture, the fraction
-// dropped each time (`floating_range_y` up, `floating_range_x` across by sin). `doStart`,
-// `doStop` (back to its place).
+// MChaseActor(widget) (0x283618, 0x2841C0, update 0x284270): the widget hops in place: from where
+// it was made, up by |sin| of a phase that steps 8.5 degrees a picture, the fraction dropped each
+// time, so 8 (`floating_range_y` up, 16; `floating_range_x` across by sin, 0). `period` is that
+// step as seconds a round, 360 / (step x 60) (0x284218), and setting it sets the step (0x284240).
+// `doStart`, `doStop` (back to its place).
 struct ChaseActor : Actor {
-    float base_x = 0, base_y = 0, range_x = 0, range_y = 16, stride = 360.0f / (8.5f * 60.0f), period = 8.5f;
+    float base_x = 0, base_y = 0, range_x = 0, range_y = 16, stride = 8.5f;
     int phase = 0;
     bool stopped = true;
     // Prologue's (its 0x293E40): the widget chases the page's focus, the board's cone. A new focus is told to the widget's
@@ -480,6 +481,7 @@ struct Transition : Object {
     enum Kind { kColor, kCross, kBlock } kind = kColor;
     int mode = kNone, state = 3;
     bool active = false;
+    bool page_up = false; // a page has opened since it started (transition_page_opened)
     float cover = 0, stride = 1.0f / 15.0f;
     float t = 0;      // cross: the in half's progress, 1 to 0
     bool at_end = false;
@@ -497,7 +499,7 @@ struct Transition : Object {
         return float((seed >> 8) & 0xFFFF) / 65536.0f;
     }
     void start(int how) {
-        active = true, mode = how, at_end = false;
+        active = true, mode = how, at_end = false, page_up = false;
         if (kind == kColor) {
             state = how == kIn ? 1 : 0, cover = how == kIn ? 1.0f : 0.0f;
         } else if (kind == kCross) {
@@ -515,7 +517,10 @@ struct Transition : Object {
             } else timers.clear();
         }
     }
-    void step() {
+    // may_come_in: whether, covered and waiting, the page is ready (Runtime::transition_ready). shown: whether the pages
+    // have been drawn since it started (Runtime::transition_shown); the cross and block ones hold that picture, so they
+    // are not out before it.
+    void step(bool may_come_in, bool shown) {
         if (!active) return;
         if (kind == kColor) {
             if (state == 0) {
@@ -523,7 +528,7 @@ struct Transition : Object {
                 if (cover > 1) cover = 1, state = 1;
             } else if (state == 1) {
                 if (mode == kOut) active = false, state = 3; // stays covered: the scripts leave the project
-                else state = 2;
+                else if (may_come_in) state = 2;
             } else if (state == 2) {
                 cover -= stride;
                 if (cover <= 0) cover = 0, state = 3, active = false;
@@ -531,10 +536,10 @@ struct Transition : Object {
             return;
         }
         if (state == 0) {
-            state = 1;
+            if (shown) state = 1;
         } else if (state == 1) {
             if (mode == kOut) active = false, state = 3;
-            else state = 2;
+            else if (may_come_in) state = 2;
         } else if (state == 2 && kind == kCross) {
             t -= stride;
             if (t < 0) {
@@ -574,7 +579,9 @@ void attach_actor(LiveWidget& w, const Value& value) {
 void step_actor(script::Heap& actor) {
     if (auto* a = dynamic_cast<Actor*>(&actor)) {
         const auto w = a->widget.lock();
-        if (w && w->actor.get() == a) a->step(); // only while it is the widget's actor
+        // Only while it is the widget's actor, and only while the widget is updated: a hidden widget's
+        // actors (or those of a widget in a hidden box) stand still (widget_updated).
+        if (w && w->actor.get() == a && widget_updated(*w)) a->step();
     }
 }
 
@@ -597,9 +604,12 @@ TransitionPicture transition_picture(const Value& transition) {
     const auto t = transition.as<Transition>();
     if (!t || !t->active) return p;
     if (t->kind == Transition::kColor) p.cover = std::clamp(t->cover, 0.0f, 1.0f);
-    else if (t->kind == Transition::kCross && t->state == 2) {
-        p.page_opacity = std::clamp(1 - t->t, 0.0f, 1.0f);
-        p.page_scale = std::clamp(1 + t->t * t->t, 1.0f, 2.0f);
+    else if (t->kind == Transition::kCross && t->state <= 2) {
+        if (t->state == 2) {
+            p.page_opacity = std::clamp(1 - t->t, 0.0f, 1.0f);
+            p.page_scale = std::clamp(1 + t->t * t->t, 1.0f, 2.0f);
+        } else if (t->mode == Transition::kIn) p.page_opacity = 0; // panIn: covered from the start, no page shown before it to hold
+        else p.frozen = t->type != 0;
         if (t->type != 0) p.trail = true, p.trail_ratio = std::clamp(t->magnify_ratio, 0.0f, 1.0f), p.trail_diff = t->magnify_diff, p.trail_black = t->with_black != 0;
     } else if (t->kind == Transition::kBlock) {
         p.blocks = &t->timers;
@@ -614,13 +624,31 @@ int transition_phase(const Value& transition) {
     return t && t->active ? t->state : -1;
 }
 
-void transition_page_opened(const Value& transition) {
-    if (const auto t = transition.as<Transition>())
-        if (t->mode == Transition::kOut && t->state != 0) t->active = false, t->state = 3, t->cover = 0;
+bool transition_holds_pages(const Value& transition, bool ready) {
+    const auto t = transition.as<Transition>();
+    if (!t || !t->active) return false;
+    return t->state == 1 && !ready;
 }
 
-void step_transition(const Value& transition) {
-    if (const auto t = transition.as<Transition>()) t->step();
+bool transition_defers_focus(const Value& transition) {
+    const auto t = transition.as<Transition>();
+    return t && t->active && t->kind == Transition::kCross && t->state <= 2;
+}
+
+void transition_page_opened(const Value& transition) {
+    if (const auto t = transition.as<Transition>()) {
+        t->page_up = true;
+        if (t->mode == Transition::kOut && t->state != 0) t->active = false, t->state = 3, t->cover = 0;
+    }
+}
+
+bool transition_hides_new_page(const Value& transition) {
+    const auto t = transition.as<Transition>();
+    return t && t->active && t->state <= 1 && t->page_up;
+}
+
+void step_transition(const Value& transition, bool may_come_in, bool shown) {
+    if (const auto t = transition.as<Transition>()) t->step(may_come_in, shown);
 }
 
 void install_actor_natives(Runtime& rt, script::Module& menu) {
@@ -731,7 +759,7 @@ void install_actor_natives(Runtime& rt, script::Module& menu) {
         if (w) act->attached(*w);
         ChaseActor* p = act.get();
         if (w && w->runtime && w->runtime->is_prologue()) {
-            p->follows = true, p->range_x = 16, p->stride = 6, p->period = 1;
+            p->follows = true, p->range_x = 16, p->stride = 6;
             number_field(*act, "ratio", &p->ratio);
             flag_field(*act, "floating", &p->floating);
             act->property("floating_wait", [p] { return Value::number(p->wait / 60); }, [p](const Value& v) { p->wait = v.as_float() * 60; });
@@ -745,9 +773,8 @@ void install_actor_natives(Runtime& rt, script::Module& menu) {
             p->stopped = true, p->phase = 0;
             return Value{};
         });
-        act->property("period", [p] { return Value::number(p->period); }, [p](const Value& v) {
-            p->period = v.as_float();
-            p->stride = 360.0f / std::max(p->period * 60.0f, 1e-3f);
+        act->property("period", [p] { return Value::number(360.0f / std::max(p->stride * 60.0f, 1e-3f)); }, [p](const Value& v) {
+            p->stride = 360.0f / std::max(v.as_float() * 60.0f, 1e-3f);
         });
         number_field(*act, "floating_range_x", &p->range_x);
         number_field(*act, "floating_range_y", &p->range_y);

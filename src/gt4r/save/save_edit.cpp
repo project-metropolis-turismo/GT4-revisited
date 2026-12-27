@@ -2,10 +2,13 @@
 
 #include "gt4r/save/card_image.h"
 #include "gt4r/save/codec.h"
+#include "gt4r/save/host_files.h"
 #include "gt4r/save/memory_card.h"
 #include "gt4r/save/prologue_data.h"
 
 #include "formats/ps2/memcard.h"
+
+#include <SDL3/SDL_error.h>
 
 #include <algorithm>
 #include <bit>
@@ -14,7 +17,6 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
-#include <fstream>
 #include <random>
 
 namespace gt4r::save {
@@ -39,34 +41,19 @@ u32 clock_word() {
 std::string folder_of(const std::string& product) { return game_folder_name(product); }
 bool is_prologue(const std::string& product) { return is_prologue_product(product); }
 
-std::optional<Bytes> read_file(const fs::path& p) {
-    std::ifstream in(p, std::ios::binary);
-    if (!in) return std::nullopt;
-    Bytes b((std::istreambuf_iterator<char>(in)), {});
-    if (in.bad()) return std::nullopt;
-    return b;
-}
+std::optional<Bytes> read_file(const fs::path& p) { return host::read(p.string()); }
 
 // Beside the file, then put in its place: a file is the old one or the new one, never half of one.
 bool write_file(const fs::path& p, ByteSpan data, std::string* why) {
-    const fs::path tmp = p.string() + ".new";
-    std::error_code ec;
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (out) out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
-        if (out) out.flush();
-        if (!out) {
-            if (why) *why = "cannot write " + p.filename().string() + " (is the disk full, or the folder read-only?)";
-            out.close();
-            fs::remove(tmp, ec);
-            return false;
-        }
+    const std::string tmp = p.string() + ".new";
+    if (!host::write(tmp, data)) {
+        if (why) *why = "cannot write " + p.filename().string() + " (is the disk full, or the folder read-only?)";
+        host::remove(tmp);
+        return false;
     }
-    fs::rename(tmp, p, ec);
-    if (ec) {
-        if (why) *why = "cannot replace " + p.filename().string() + ": " + ec.message();
-        std::error_code ignored;
-        fs::remove(tmp, ignored);
+    if (!host::rename(tmp, p.string())) {
+        if (why) *why = "cannot replace " + p.filename().string() + ": " + SDL_GetError();
+        host::remove(tmp);
         return false;
     }
     return true;
@@ -107,9 +94,9 @@ void page_ecc(const u8* page, u8* spare) {
 } // namespace
 
 std::optional<Bytes> replace_in_card(ByteSpan image, const std::string& folder, const std::string& file, ByteSpan data, std::string* why) {
-    if (!gt3r::ps2::is_card_image(image)) return set_why(why, "not a memory card image"), std::nullopt;
+    const size_t stride = gt3r::ps2::card_page_stride(image);
+    if (!stride) return set_why(why, "not a memory card image"), std::nullopt;
     Bytes d(image.begin(), image.end());
-    const size_t stride = d.size() == gt3r::ps2::kCardSizeEcc ? kPage + kSpare : kPage;
     const u8* s = d.data();
     if ((s[0x28] | s[0x29] << 8) != int(kPage) || (s[0x2A] | s[0x2B] << 8) != 2) return set_why(why, "a card of another layout"), std::nullopt;
     const u32 alloc = get32(s + 0x34), root = get32(s + 0x3C);
@@ -173,16 +160,15 @@ std::optional<Bytes> replace_in_card(ByteSpan image, const std::string& folder, 
 }
 
 std::optional<EditPlace> edit_place(const std::string& path, const std::string& product, std::string* why) {
-    std::error_code ec;
     const fs::path p(path);
     const std::string name = folder_of(product);
-    if (fs::is_directory(p, ec)) {
-        if (fs::is_regular_file(p / name, ec)) return EditPlace{EditPlace::Kind::Folder, p.string()};
-        if (fs::is_regular_file(p / name / name, ec)) return EditPlace{EditPlace::Kind::Folder, (p / name).string()};
+    if (host::is_dir(path)) {
+        if (host::is_file((p / name).string())) return EditPlace{EditPlace::Kind::Folder, p.string()};
+        if (host::is_file((p / name / name).string())) return EditPlace{EditPlace::Kind::Folder, (p / name).string()};
         set_why(why, "That folder holds no saved game of this disc (" + name + ").");
         return std::nullopt;
     }
-    if (!fs::is_regular_file(p, ec)) {
+    if (!host::is_file(path)) {
         set_why(why, "There is no such file.");
         return std::nullopt;
     }
@@ -271,20 +257,20 @@ bool SaveDocument::decode(std::string* why) {
     std::vector<int> wanted;
     if (!read_game(*payload, loaded_, codes_, &wanted)) return set_why(why, "The saved game does not read.");
     payload_.assign(payload->begin(), payload->begin() + kPayloadSize);
-    if (files_.garage.size() < kHeader) return set_why(why, "The save's garage file is too short.");
+    if (!complete_garage(files_.garage.size(), layout_of_product(product_))) return set_why(why, "The garage file has the wrong size for this game.");
     u8 h[kHeader];
     std::memcpy(h, files_.garage.data(), kHeader);
     decode_header(h, loaded_.garage_key);
     if (get32(h + 0x38) != loaded_.garage_key || (get32(h + 0x2C) != loaded_.garage_serial && get32(h + 0x30) != loaded_.garage_serial))
         return set_why(why, "The garage file belongs to another saved game.");
     loaded_.money = s64(u64(get32(h)) << 32 | get32(h + 4));
+    const size_t slot_bytes = garage_slot(files_.garage.size());
     for (int i : wanted) {
         menu::GarageEntry& e = loaded_.garage[size_t(i)];
-        const size_t at = kHeader + size_t(i) * kSlotSize;
-        if (files_.garage.size() < at + kSlotSize) continue;
-        if (const std::optional<Bytes> rec = decode_slot(ByteSpan(files_.garage.data() + at, kSlotSize), loaded_.garage_key, u32(i))) {
-            e.record.emplace();
-            std::memcpy(e.record->bytes.data(), rec->data(), CarRecord::kSize);
+        const size_t at = kHeader + size_t(i) * slot_bytes;
+        if (files_.garage.size() < at + slot_bytes) continue;
+        if (const std::optional<Bytes> rec = decode_slot(ByteSpan(files_.garage.data() + at, slot_bytes), loaded_.garage_key, u32(i))) {
+            e.record = record_of_slot(*rec);
         }
     }
     return true;
@@ -326,6 +312,7 @@ Bytes SaveDocument::changed_payload() const {
     bool any = false;
     for (size_t i = 0x10; i < n; ++i)
         if (before[i] != after[i]) out[i] = after[i], any = true;
+    if (any && online_test_product(product_)) put_racing_numbers(out, state);
     if (any) put32(out.data() + 8, crc32(ByteSpan(out.data() + 0x10, (prologue_ ? kProloguePayloadSize : kPayloadSize) - 0x10)));
     return out;
 }
@@ -349,29 +336,34 @@ std::optional<EditFiles> SaveDocument::files(std::string* why) const {
         if (!valid_prologue(out.game)) return set_why(why, "the changed save did not check"), std::nullopt;
         return out;
     }
-    if (payload != payload_) out.game = scramble(to_layout(payload, layout_of_product(product_)), 0, clock_word());
+    if (payload != payload_) {
+        // (What only the release's own layout has stays as its file had it.)
+        const std::optional<Bytes> before = unscramble(files_.game, 0);
+        out.game = scramble(to_layout(payload, layout_of_product(product_), before ? ByteSpan(*before) : ByteSpan()), 0, clock_word(), FileKind::GameData, coding_of_product(product_));
+    }
     u8 h[kHeader];
     std::memcpy(h, out.garage.data(), kHeader);
     decode_header(h, loaded_.garage_key);
     if (state.money != loaded_.money) {
         put32(h, u32(u64(state.money) >> 32)), put32(h + 4, u32(state.money));
-        encode_header(h, loaded_.garage_key);
+        encode_header(h, loaded_.garage_key, coding_of_product(product_));
         std::memcpy(out.garage.data(), h, kHeader);
     }
     // A slot holds its car's record: the program writes it when the car stops being the one driven, whose record is in the
     // game data.
+    const size_t slot_bytes = garage_slot(out.garage.size());
     for (size_t i = 0; i < state.garage.size() && i < GameState::kGarageSize; ++i) {
         if (!state.garage[i].record || int(i) == state.riding_car) continue;
-        const ByteSpan record(state.garage[i].record->bytes.data(), CarRecord::kSize);
-        const size_t at = kHeader + i * kSlotSize;
-        if (out.garage.size() < at + kSlotSize) return set_why(why, "the garage file has no room for that car"), std::nullopt;
+        const size_t at = kHeader + i * slot_bytes;
+        if (out.garage.size() < at + slot_bytes) return set_why(why, "the garage file has no room for that car"), std::nullopt;
         // (Not changed: its slot as it is.)
         if (int(i) != loaded_.riding_car && i < loaded_.garage.size() && loaded_.garage[i].record && loaded_.garage[i].record->bytes == state.garage[i].record->bytes) continue;
-        if (const std::optional<Bytes> have = decode_slot(ByteSpan(out.garage.data() + at, kSlotSize), loaded_.garage_key, u32(i));
-            have && std::equal(record.begin(), record.end(), have->begin()))
+        const std::optional<Bytes> have = decode_slot(ByteSpan(out.garage.data() + at, slot_bytes), loaded_.garage_key, u32(i));
+        const Bytes record = slot_record(*state.garage[i].record, slot_bytes, have ? ByteSpan(*have) : ByteSpan());
+        if (have && std::equal(record.begin(), record.end(), have->begin()))
             continue;
-        const Bytes slot = encode_slot(record, loaded_.garage_key, u32(i), clock_word());
-        std::memcpy(out.garage.data() + at, slot.data(), kSlotSize);
+        const Bytes slot = encode_slot(record, loaded_.garage_key, u32(i), clock_word(), coding_of_product(product_));
+        std::memcpy(out.garage.data() + at, slot.data(), slot_bytes);
     }
     // Read back as the program reads them: the same state.
     std::string inner;
@@ -411,16 +403,14 @@ SaveDocument::Written SaveDocument::write(const std::string& backups) {
     }
     // The backup: the files as they are, before the first change.
     if (!backups.empty() && backup_.empty()) {
-        std::error_code ec;
         const fs::path from(place_.path);
         const std::string what = place_.kind == EditPlace::Kind::Image ? from.filename().string() : from.parent_path().filename().string();
         fs::path to = fs::path(backups) / (time_stamp() + " " + (what.empty() ? "save" : what));
-        for (int i = 2; fs::exists(to, ec); ++i) to = fs::path(backups) / (time_stamp() + " (" + std::to_string(i) + ") " + what);
-        fs::create_directories(place_.kind == EditPlace::Kind::Image ? to.parent_path() : to, ec);
-        if (place_.kind == EditPlace::Kind::Image) fs::copy_file(from, to, ec);
-        else fs::copy(from, to / from.filename(), fs::copy_options::recursive, ec);
-        if (ec) {
-            r.message = "Nothing was written: the backup could not be made (" + ec.message() + ").";
+        for (int i = 2; host::exists(to.string()); ++i) to = fs::path(backups) / (time_stamp() + " (" + std::to_string(i) + ") " + what);
+        bool ok = host::make_dirs((place_.kind == EditPlace::Kind::Image ? to.parent_path() : to).string());
+        if (ok) ok = host::copy_all(from.string(), place_.kind == EditPlace::Kind::Image ? to.string() : (to / from.filename()).string());
+        if (!ok) {
+            r.message = "Nothing was written: the backup could not be made (" + std::string(SDL_GetError()) + ").";
             return r;
         }
         backup_ = to.string();

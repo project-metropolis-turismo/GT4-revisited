@@ -12,8 +12,9 @@
 //   a rolling start: sound.rolling() on its first step (the racing music), then
 //                sound.start_signal() when the player's car reaches the line (the start's sound)
 //   events:      sound.contact(car, kind, force), sound.finish(), sound.pause(true / false)
-//   the replay:  sound.replay() as it begins (the replay's levels; the race's first piece again),
-//                then sound.set_replay_shot(designer) every step (the master's duck)
+//   the replay:  sound.replay() as it begins (the replay's levels; the run's start again: a standing start's jingle,
+//                count(frames_left) and start() as in the race, the race's first piece from the run's start; a rolling
+//                start's piece at once), then sound.set_replay_shot(designer) every step (the master's duck)
 //
 // The master level of the race's effects is the race effects option (on / off, 0..128 of 128)
 // x the mix table's race level for the output mode x a fade (in over 0.3 s as the race begins).
@@ -26,6 +27,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <variant>
@@ -69,6 +71,25 @@ bool racing_music(RaceMusic kind);
 const char* race_start_group(RaceMusic kind);
 const char* race_goal_group(RaceMusic kind);
 
+// B-spec's position-change chime (0x3D9A80 -> 0x3D9104 -> 0x393548: effect 0x30 "chime" at the
+// menus' effect level). Compares the race order once per frame while B-spec is active; returns true
+// when any car changes place and the race clock is at least 1,000 ms (0x3E8).
+struct BspecOrderChime {
+    std::vector<size_t> order;
+    void reset() { order.clear(); }
+    bool step(std::span<const size_t> current, s64 race_time_ms) {
+        if (current.empty()) return false;
+        if (order.size() != current.size()) {
+            order.assign(current.begin(), current.end());
+            return false;
+        }
+        bool changed = false;
+        for (size_t i = 0; i < current.size(); ++i)
+            if (order[i] != current[i]) order[i] = current[i], changed = true;
+        return changed && race_time_ms >= 1000;
+    }
+};
+
 class RaceSound {
 public:
     RaceSound(gt3r::Vfs& vfs, gt3r::VoiceMixer& mixer, SoundDriver& driver, std::shared_ptr<SoundLibrary> library, const RaceSoundTables& tables,
@@ -84,6 +105,8 @@ public:
     bool add_car(int sound_id, int variant);
     size_t cars() const { return cars_.size(); }
     CarSound& car(size_t i) { return *cars_[i]; }
+    // Car i's afterfire flames (null without the car): heard and drawn as one.
+    const race::ExhaustFlames* flames(size_t i) const { return i < cars_.size() ? &cars_[i]->flames() : nullptr; }
 
     // The course's ambience emitters (its CRSS section) and road (for the tunnels and the gates).
     void set_course(ByteSpan crss, std::shared_ptr<const course::Runway> road);
@@ -115,8 +138,11 @@ public:
     // A rolling start: the racing music as the race begins to run, the start's sound at the line.
     void rolling();
     void start_signal();
-    // The replay begins: the replay's two options instead of the race's, the race's first piece
-    // from its beginning.
+    // The start's sound again as the display's car comes out of the pits (0x3A06B0's event 6).
+    void pit_start() { play_effect("count_s", master()); }
+    // The replay begins: the replay's two options instead of the race's; a run started from a hold
+    // its start again (the jingle, then count() and start() heard as in the race, the race's first
+    // piece from the step the run started), any other the race's first piece from its beginning.
     void replay();
     // A contact of car `car` (the camera's car only is heard): kind 0 a wall (the impulse |j|, N s),
     // 1 a car (|j| / 15,000), 2 a course object; its strength as contact_strength() makes it.
@@ -135,8 +161,15 @@ public:
     size_t recorded_steps() const { return recorded_.size(); }
     // A run begins (also a retry): its kind of music, and by its start (the race information's +0xB4, 0x3C0208): 1 and 2 (a
     // hold of 8 or 10 s) the kind's start jingle, -1 (rolling) the racing music at once (rolling()), any other nothing until
-    // the start.
-    void begin_run(RaceMusic kind, int start);
+    // the start. `as_replay`: a recorded race of the disc's run again as its replay (the Replay Theater's, the title's
+    // time-out's: the program's load_replay plays them in the race's replay mode): heard with the replay's options, the
+    // master rising over 3 s as a replay's (replay()), the start as the run has it and the play list's next piece chosen at
+    // once (its caption shows before the start; first_song()), played at the start.
+    void begin_run(RaceMusic kind, int start, bool as_replay = false);
+    // A replay loaded from its file, before replay(): its race's kind and start as begin_run takes them, and the steps heard
+    // before the start's signal (none: a start without one of its own, a rolling one). replay() then plays it as the replay
+    // after the race: the start's jingle, count and signal, the play list's next piece as the race's first.
+    void begin_saved_replay(RaceMusic kind, int start, std::optional<size_t> before_start);
     // Ours: the racing music's next song, or the one heard before this one (-1), while the racing music plays. After a
     // song before, the next ones are those heard again, in turn, then new ones from the list. On the pause the song
     // waits silent until the race goes on.
@@ -144,7 +177,21 @@ public:
     // Ours: the racing song playing (none while no racing music plays), and its title and artist (the streamed
     // music's index for a disc piece, the file's tags for one of the player's songs).
     RaceSong now_playing() const { return racing_ ? song_ : RaceSong{}; }
+    // The run's first racing song (a replay plays it again; a recorded race's, chosen at its beginning); none before.
+    RaceSong first_song() const { return first_song_; }
     bool song_info(const RaceSong& s, std::string& title, std::string& artist) const;
+    // Ours, a video export's music: this run's racing songs in the order heard, song_at(first_song_at()) the run's first; an
+    // index past those heard takes the list's next, as a skip does, without playing it (none: no song). set_replay_song: the
+    // one of them the next replay() starts with (nullopt: the run's first).
+    RaceSong song_at(size_t i);
+    size_t first_song_at() const;
+    void set_replay_song(std::optional<size_t> at) { replay_song_at_ = at; }
+    // Ours, the video export's song box: `s` heard from its start at `share` of its level, though the race's sound is held;
+    // end_preview: its level back, and with `resume` the song that played before it started again (from its start, held as the
+    // race's sound is), else nothing (a replay about to start its own).
+    void preview_song(const RaceSong& s, float share);
+    void end_preview(bool resume);
+    bool previewing() const { return previewing_; }
     // The race's start jingle (before the count) and finish jingle (0x3A0228; the license tests' display, 0x3BD330, plays
     // none at their finish).
     void intro();
@@ -153,8 +200,11 @@ public:
     // coffee break's the kind's goal jingle), the cars and the course faded out over a second (0x391DC8).
     void license_result(int grade);
     void pause(bool paused);
+    bool paused() const { return paused_; }
     // A replay's music switched off and on (Circle: RaceBGM +0x34, 0x33C438): the piece waits.
     void set_music_on(bool on);
+    // Ours: the music held whatever the replay's switch says (a video export without music); its piece waits as it does there.
+    void set_music_muted(bool muted);
     void stop();
     // The master's fade: toward `target` over `seconds`.
     void fade(float target, float seconds);
@@ -186,10 +236,12 @@ private:
     void send(Held& h, float left, float right, float pitch);
     bool play_effect(const char* name, float level);
     bool play_stream(const char* group, int number, bool racing);
+    RaceSong next_racing();
     bool play_racing();
     bool play_song(const RaceSong& s);
     float stream_level(bool racing) const;
     void quiet_course();
+    void replay_piece();
 
     gt3r::Vfs& vfs_;
     gt3r::VoiceMixer& mixer_;
@@ -208,10 +260,16 @@ private:
     std::unique_ptr<sim::RoadGround> ground_;
     Held ambience_[CourseSound::kChannels], tunnel_[4], heri_, refueling_;
     std::vector<SoundListener> more_cameras_;
-    bool helicopter_ = false, refueling_on_ = false, paused_ = false, music_held_ = false, racing_ = false, started_ = false;
+    bool helicopter_ = false, refueling_on_ = false, paused_ = false, music_held_ = false, music_muted_ = false, racing_ = false, started_ = false;
     float fade_ = 0, fade_target_ = 1, fade_step_ = 1.0f / 18.0f;
+    unsigned long long log_step_ = 0; // (GT4R_SOUND_LOG=players: the steps counted)
     RaceSong song_;       // the racing song last started
     RaceSong first_song_; // the race's first racing song (a replay plays it again)
+    RaceSong replay_first_;                // the song a replay starts with (replay(): the first, or set_replay_song's)
+    bool previewing_ = false, preview_racing_ = false; // (preview_song; whether a racing song played before it, and which)
+    float preview_share_ = 1.0f;
+    RaceSong preview_back_;
+    std::optional<size_t> replay_song_at_; // (set_replay_song)
     YourMusic* yours_ = nullptr;
     bool remember_song_ = true;
     float trim_ = 1.0f; // one of the player's songs: its gain now (eased toward its measured one)
@@ -219,6 +277,10 @@ private:
     // (the live run's step of START, kept here), as its recording has it.
     size_t start_step_ = SIZE_MAX, replay_piece_step_ = SIZE_MAX;
     bool replay_ = false;
+    bool run_as_replay_ = false; // a recorded race run as its replay (begin_run): the replay's options, the start heard live
+    bool first_queued_ = false;  // its first piece chosen, not yet played (rolling() plays it)
+    bool replay_levels() const { return replay_ || run_as_replay_; }
+    bool intro_ = false; // the run began with its kind's start jingle (begin_run): its replay plays it again
     bool designer_shot_ = false, free_run_duck_ = false;
     void duck();
     std::shared_ptr<RacePlaylist> playlist_;

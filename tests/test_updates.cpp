@@ -104,11 +104,13 @@ TEST(updates_release_assets) {
     CHECK(net::release_asset(rv::RvPlatform::Linux, false) == "gt4r-linux-x86_64.tar.gz");
     CHECK(net::release_asset(rv::RvPlatform::Android, true) == "gt4r-android.apk" && net::release_asset(rv::RvPlatform::Android, false) == "gt4r-android.apk");
     CHECK(net::release_asset(rv::RvPlatform::MacOS, false).empty() && net::release_asset(rv::RvPlatform::Other, true).empty());
-    // The VR builds' own packages (the release workflow's gt4r-windows-x64-vr.zip and gt4r-quest.apk); a headset build never
+    // The VR builds' own packages (the release workflow's gt4r-windows-x64-vr.zip, gt4r-quest.apk and gt4r-linux-arm64-vr.AppImage); a headset build never
     // fetches the flat one, which would replace it.
     CHECK(net::release_asset(rv::RvPlatform::Windows, false, true) == "gt4r-windows-x64-vr.zip");
     CHECK(net::release_asset(rv::RvPlatform::Android, true, true) == "gt4r-quest.apk" && net::release_asset(rv::RvPlatform::Android, false, true).empty());
     CHECK(net::release_asset(rv::RvPlatform::MacOS, true, true).empty() && net::release_asset(rv::RvPlatform::Linux, false, true).empty());
+    // Linux arm64: the VR build only (gt4r-linux-arm64-vr.AppImage), which plays on a screen as well.
+    CHECK(net::release_asset(rv::RvPlatform::Linux, true, true) == "gt4r-linux-arm64-vr.AppImage" && net::release_asset(rv::RvPlatform::Linux, true).empty());
     // The page and the download from a relay's URL (the engine's rule).
     const rv::UpdateLinks l = rv::update_links("https://github.com/o/r/releases/latest/download/{asset}", net::release_asset(rv::RvPlatform::MacOS, true));
     CHECK(l.download == "https://github.com/o/r/releases/latest/download/gt4r-macos-arm64.zip" && l.notes == "https://github.com/o/r/releases/latest");
@@ -178,9 +180,18 @@ TEST(updates_presence_text) {
     CHECK(net::menu_presence("arcade", "CourseRoot").details == "Arcade");
     CHECK(net::menu_presence("gtmode", "GTTopRoot").details == "Gran Turismo mode");
     CHECK(net::menu_presence("labomode", "ReplayTheaterRoot").details == "Replay Theater");
+    CHECK(net::menu_presence("memcard", "FileSelector").details == "Replay Theater");
     CHECK(net::menu_presence("labomode", "PhotoRoot").details == "Photo Lab");
     CHECK(net::menu_presence("network", "x").details == "Multi-LAN Race");
     CHECK(net::menu_presence("", "").details.empty());
+    // [discord] join_code: the session code after the second line, as the lobby writes it; none for a direct session.
+    net::PresenceText lobby{"Online battle", "Hosting", 2, 6};
+    net::add_join_code(lobby, "ABCD2345");
+    CHECK(lobby.state == "Hosting · Code ABCD-2345" && lobby.party_size == 2);
+    net::PresenceText bare{"Online battle", "", 0, 0};
+    net::add_join_code(bare, "ABCD2345");
+    net::add_join_code(bare, "");
+    CHECK(bare.state == "Code ABCD-2345");
 }
 
 TEST(updates_relay_holds_us_to_our_versions) {

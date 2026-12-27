@@ -55,13 +55,15 @@ struct SkinVertex {
     bool packed = false;
     s32 ipos[3] = {0, 0, 0}, inormal[3] = {0, 0, 0}, iweight[4] = {0, 0, 0, 0};
     float scale = 1.0f;
+    u32 weight_unit = 0x3C010204u; // what an integer weight is multiplied by, a float's bits: 1/127, the unpacks' layout 1/128
 };
 struct SkinBlock {
     u32 dest = 0; // where the normals go in VU memory: 0x80 (lit), 0x40 (reflection pass), 0 none
     std::vector<SkinVertex> vertices;
     size_t end = 0; // the byte after the block
 };
-// The block at `at` (a packet's offset + its quadwords x 16). Throws FormatError.
+// The block at `at` (a packet's offset + its quadwords x 16). A packed block is stored as groups of vertices, or (the online
+// public test's disc) as VIF unpacks; its bytes say which. Throws FormatError.
 SkinBlock read_skin_block(ByteSpan mdls, size_t at, bool packed);
 
 // Every skinned vertex of a set by its stored position and normal (the floats to_gtm1 writes), so
@@ -101,5 +103,31 @@ using Palette = std::vector<gt3r::render::Mat4>;
 void blend(const SkinVertex& v, const Palette& palette, float pos[3], float normal[3]);
 
 size_t pose(const std::vector<gt3r::scene::Mesh>& bind, const SkinTable& table, const Palette& palette, std::vector<gt3r::scene::Mesh>& out);
+
+// A model's meshes bound to their skin once, for a figure posed every picture (the drivers in the
+// open cars): each vertex's blend inputs as the program's conversions give them (weight, position
+// x scale, normal), or, for a vertex the table lacks, its place by its mesh's transform (which no
+// pose moves). pose() then blends with the host's floats in blend()'s order: the same picture as
+// pose() above to within the last bit of a float, without the table's lookups or the PS2's
+// arithmetic per vertex.
+class BoundSkin {
+public:
+    BoundSkin() = default;
+    BoundSkin(const std::vector<gt3r::scene::Mesh>& bind, const SkinTable& table);
+    // `out` the bound meshes moved by the palette (each transform the identity). `out` as a
+    // previous call left it: only the positions and normals are written.
+    void pose(const Palette& palette, std::vector<gt3r::scene::Mesh>& out) const;
+    size_t skinned() const { return skinned_.size(); }
+
+private:
+    struct Skinned {
+        std::array<u32, 4> bones{};
+        float w[4] = {0, 0, 0, 0}, p[3] = {0, 0, 0}, n[3] = {0, 0, 0};
+        float bind_normal[3] = {0, 0, 0}; // kept when the blended normal has no length
+    };
+    std::vector<gt3r::scene::Mesh> meshes_; // the posed meshes' start: fixed vertices placed
+    std::vector<std::pair<u32, u32>> where_; // per skinned vertex: its mesh and vertex
+    std::vector<Skinned> skinned_;
+};
 
 } // namespace gt4r::mdls

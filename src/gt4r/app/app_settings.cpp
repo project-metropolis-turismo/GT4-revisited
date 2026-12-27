@@ -2,26 +2,34 @@
 
 #include "gt4r/app/app.h"
 #include "gt4r/app/game_area.h"
+#include "gt4r/app/picture_shape.h"
+#include "gt4r/race/replay_effects.h"
+#include "gt4r/save/host_files.h"
+#include "gt4r/settings/pcsx2_pack.h"
 
 #include "audio/audio_engine.h"
 #include "audio/voice_mixer.h"
 #include "base/file.h"
 #include "base/log.h"
 #include "formats/texture_pack.h"
+#include "game/save_folder.h"
 #include "gt4r/formats/sound/sound_index.h"
+#include "platform/document_tree.h"
 #include "platform/music_folder.h"
 #include "platform/render_scale.h"
+#include "render/mod_shader_source.h"
 #include "vfs/vfs.h"
+
+#include <SDL3/SDL_error.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
+#include <utility>
 
 namespace gt4r {
 
-namespace fs = std::filesystem;
 
 namespace {
 
@@ -47,12 +55,19 @@ void App::load_settings() {
     sound_settings_.music = level_of(config_, "music_volume", sound_settings_.music);
     sound_settings_.effects = level_of(config_, "effects_volume", sound_settings_.effects);
     sound_settings_.rear_cue = gt3r::to_lower(config_.get("audio", "rear_cue").value_or("on")) != "off";
+    {
+        const std::string i = gt3r::to_lower(config_.get("audio", "interpolation").value_or(""));
+        sound_settings_.interpolation = i == "sinc" ? 2 : i == "cubic" ? 1 : 0;
+        const int v = std::atoi(config_.get("audio", "voices").value_or("").c_str());
+        sound_settings_.voices = std::clamp(v, gt3r::VoiceMixer::kVoices, gt3r::VoiceMixer::kMaxVoices);
+    }
     // The player's music.
     SDL_CreateDirectory(default_music_dir().c_str());
     music_.set_files(data_dir_);
     music_.set_source(audio::parse_song_source(config_.get("music", "source").value_or("")));
     music_.set_same_song(gt3r::to_lower(config_.get("music", "next_race").value_or("")) == "same");
     music_.set_last_song(audio::RaceSong::parse(config_.get("music", "race_song").value_or("")));
+    music_.set_list_position(std::atoi(config_.get("music", "list_position").value_or("").c_str()));
     follow_music_folder(false);
 }
 
@@ -64,6 +79,10 @@ std::string App::music_folder() const {
 }
 
 bool App::music_folder_chosen() const { return !config_.get("music", "folder").value_or("").empty(); }
+
+void App::prepare_rendering_passes() {
+    if (gpu_ && effect_settings().use_engine_passes()) gpu_->prepare_cinema();
+}
 
 void App::set_music_folder(const std::string& path) {
     // The game's own folder picked in a picker (Android's shows it) is the default.
@@ -136,15 +155,31 @@ void App::set_video(const settings::Video& v) {
     save_config();
     if (v.fullscreen != was.fullscreen && !scripted_ && !gt3r::platform::is_mobile() && fullscreen() != v.fullscreen) SDL_SetWindowFullscreen(window_, v.fullscreen);
     if (v.vsync != was.vsync && !run_.windowless) SDL_SetRenderVSync(renderer_, v.vsync ? 1 : 0);
-    if (v.limit_60fps != was.limit_60fps) apply_frame_limit();
-    if (gpu_ && v.msaa != was.msaa) {
-        gt4_pipelines_.stop(); // (the sample count is part of every pipeline)
-        gpu_->set_msaa(v.msaa);
-        gt4_pipelines_.start(*gpu_);
-    }
+    const bool restart = v.frame_rate_target != was.frame_rate_target || v.thermal != was.thermal;
+    if (restart) thermal_start();
+    if (restart || v.vsync != was.vsync) apply_frame_limit();
+    if (v.msaa != was.msaa) apply_msaa(msaa());
     if (gpu_ && v.anisotropy != was.anisotropy) gpu_->set_anisotropy(v.anisotropy);
+    if (gpu_ && v.texture_compression != was.texture_compression) gpu_->set_texture_compression(v.texture_compression);
+    if (gpu_ && v.scenery_sort != was.scenery_sort) gpu_->set_scenery_sort(gt3r::render::scenery_sort_on(v.scenery_sort, gt3r::platform::is_mobile()));
     if (v.render_scale != was.render_scale || v.dynamic_resolution != was.dynamic_resolution) reset_dynamic_scale();
     if (v.texture_packs != was.texture_packs) use_texture_packs();
+    log_display();
+}
+
+void App::log_display() {
+    int pw = 0, ph = 0;
+    if (window_) SDL_GetWindowSizeInPixels(window_, &pw, &ph);
+    char head[160];
+    std::snprintf(head, sizeof head, "window %dx%d pixels%s, %.0f Hz, 3D at %s of it%s", pw, ph, fullscreen() ? " (full screen)" : "", refresh_rate(),
+                  gpu_ ? settings::percent(gpu_->render_scale()).c_str() : "none", dynamic_on_ ? " (dynamic)" : "");
+    // (the settings in effect: the performance benchmark's where the player set none)
+    settings::Video shown = video_;
+    shown.msaa = gpu_ ? gpu_->msaa() : msaa(), shown.car_detail = car_detail();
+    std::string line = std::string(head) + "; " + settings::describe(shown) + ", " + race::describe(effect_settings());
+    if (line == display_logged_) return;
+    LOG_INFO("Display: %s", line.c_str());
+    display_logged_ = std::move(line);
 }
 
 bool App::fullscreen() const { return window_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN); }
@@ -154,16 +189,51 @@ double App::refresh_rate() const {
     return mode ? double(mode->refresh_rate) : 0;
 }
 
-// The frame limit is SDL's main loop rate: every second, third ... refresh, which vsync still shows on a refresh.
 void App::apply_frame_limit() {
 #if GT3R_XR
     if (xr_) return; // (a headset paces the frames: a rate under its refresh would make it miss frames)
 #endif
-    const double rate = settings::limited_rate(refresh_rate(), video_.limit_60fps);
-    if (rate == frame_limit_) return;
-    frame_limit_ = rate;
-    if (rate > 0) SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, std::to_string(rate).c_str());
+    if (unpaced_ || run_.windowless || device_testing()) return;
+    const double hz = refresh_rate();
+    const bool fixed = benchmark_ || recorder_ || !shot_path_.empty() || !sweep_.empty();
+    const auto rates = gt3r::render::frame_rates(video_.frame_rate_target, hz, 0, fixed, race_logging_ ? thermal_apply(float(hz)) : 0);
+    detail_.set_refresh(float(hz), float(rates.draw));
+    if (dynamic_on_) dynamic_.set_refresh(float(hz), float(rates.draw));
+    if (rates == rates_) return;
+    rates_ = rates;
+    draw_clock_ = {};
+#if defined(SDL_PLATFORM_IOS)
+    display_link_ = {};
+#else
+    if (rates.update > 0) SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, std::to_string(rates.update).c_str());
     else SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE);
+#endif
+}
+
+void App::set_unpaced(bool on) {
+#if GT3R_XR
+    if (xr_) return;
+#endif
+    if (run_.windowless || !renderer_ || on == unpaced_) return;
+    unpaced_ = on;
+    if (on) {
+        SDL_SetRenderVSync(renderer_, 0);
+        SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE);
+        rates_ = {};
+        draw_clock_ = {};
+        // No multisampling: the export's own jittered renders smooth every edge, and each render's targets are a quarter
+        // the size (the sample count is part of every pipeline: they are built again, as the setting's change does).
+        if (gpu_ && gpu_->msaa() > 1) {
+            gpu_->set_msaa(1);
+        }
+        LOG_INFO("Video export: vsync, the frame limit and multisampling off");
+    } else {
+        SDL_SetRenderVSync(renderer_, video_.vsync ? 1 : 0);
+        unjudged_frames_ = 2; // (the export's last frame and the one after it: not the car detail's or the resolution's to judge)
+        apply_frame_limit();
+        apply_msaa(msaa());
+        LOG_INFO("Video export done: vsync, the frame limit and multisampling put back");
+    }
 }
 
 // The 3D views' size: the setting's, or the dynamic one under it. Pictures (--shot) keep the setting's.
@@ -175,40 +245,58 @@ void App::reset_dynamic_scale() {
 #endif
     int pw = 0, ph = 0;
     SDL_GetWindowSizeInPixels(window_, &pw, &ph);
+    // With 3D resolution on Automatic, how low dynamic resolution may go: lower on a device whose test missed 60 frames a second
+    // with every setting lowered (app/device_test.cpp).
+    const float lowest = !video_.render_scale && gt3r::render::device_test::result_low_floor(device_result_, device_text_) ? gt3r::platform::kMinRenderScale
+                                                                                                                           : gt3r::render::DynamicScale::kMin;
     const float scale = video_.render_scale ? *video_.render_scale : gt3r::platform::auto_render_scale(pw, ph, gt3r::platform::is_mobile());
     gpu_->set_render_scale(scale);
     gpu_->set_render_ceiling(0);
-    if (!video_.dynamic_resolution || scripted_) return;
+    // (A scripted run keeps the setting's size for its pictures; GT4R_DYNAMIC=1 lets one use dynamic resolution, to measure it.)
+    if (!video_.dynamic_resolution || (scripted_ && !SDL_getenv("GT4R_DYNAMIC"))) return;
     dynamic_on_ = true;
     const float top = video_.render_scale ? scale : std::max(scale, gt3r::platform::dynamic_ceiling(pw, ph));
-    dynamic_.reset(top, float(refresh_rate()), scale);
+    const float hz = float(refresh_rate());
+    dynamic_.reset(top, hz, scale, lowest);
+    if (rates_.draw > 0) dynamic_.set_refresh(hz, float(rates_.draw));
     gpu_->set_render_scale(dynamic_.scale());
     gpu_->set_render_ceiling(top); // (the targets sized once)
 }
 
-SDL_Point App::menu_model_size(const SDL_FRect& dst) const {
-    if (video_.sharp_menu_models || dst.w <= 0 || dst.h <= 0) return {0, 0};
-    // (the page is 480 x 360 UI units, the console's picture of it 640 x 448)
-    return {std::max(1, int(std::lround(dst.w * 640.0f / 480.0f))), std::max(1, int(std::lround(dst.h * 448.0f / 360.0f)))};
-}
-
 // The picture of the frame being drawn: the game's (Screen::follows_aspect) as wide as the aspect ratio makes it (a race's picture,
-// Screen::view_fills_narrow, with fill down to 1:1), the app's pages 640 x 360, both as large as the window holds.
-void App::layout_ui(bool game, bool view) {
+// Screen::view_fills_narrow, with fill down to 1:1). Revisited pages use the full window and adapt to the input device.
+void App::layout_ui(bool game, bool view, bool landscape) {
     int pw = 0, ph = 0;
     SDL_GetRenderOutputSize(renderer_, &pw, &ph);
 #if GT3R_XR
     if (xr_) SDL_GetCurrentRenderOutputSize(renderer_, &pw, &ph); // (the canvas stands in for the window)
 #endif
+    if (landscape && ui_ && pw > 0 && ph > 0) {
+        int ww = 0, wh = 0;
+        SDL_GetWindowSize(window_, &ww, &wh);
+#if GT3R_XR
+        if (xr_) ww = pw, wh = ph;
+#endif
+        const float scale = touch_ui_ && !gt3r::platform::is_mobile() ? float(ph) / 360 : SDL_GetWindowDisplayScale(window_);
+        const gt3r::MenuDevice device = menu_devices_.current(touch_ui_, input_->kind(0) != gt3r::DeviceKind::Keyboard);
+        const SDL_FRect safe = touch_ui_ ? safe_area_window() : SDL_FRect{0, 0, float(ww), float(wh)};
+        ui_->landscape_layout(pw, ph, ww, wh, safe, device, scale);
+        return;
+    }
     const int w = game ? settings::picture_width(video_.aspect, pw, ph, view) : Ui::kWidth;
     int cur_w = 0, cur_h = 0;
     SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
     SDL_GetRenderLogicalPresentation(renderer_, &cur_w, &cur_h, &mode);
     if (cur_w != w || cur_h != Ui::kHeight || mode != SDL_LOGICAL_PRESENTATION_LETTERBOX)
         SDL_SetRenderLogicalPresentation(renderer_, w, Ui::kHeight, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-    if (ui_) ui_->set_layout(float(w), float(Ui::kHeight), {0, 0, float(w), float(Ui::kHeight)}, false);
+    // The disc's aspect stays fixed. Its Revisited controls (replays,
+    // camera editor and capture) still need to know about finger input.
+    const bool touch = touch_ui_ && menu_devices_.current(true, input_ && input_->kind(0) != gt3r::DeviceKind::Keyboard)
+                                       == gt3r::MenuDevice::Touch;
+    if (ui_) ui_->set_layout(float(w), float(Ui::kHeight), {0, 0, float(w), float(Ui::kHeight)}, touch);
     if (touch_ui_) touch_.controls().set_game_area(float(w), float(Ui::kHeight)); // (the on-screen controls lay out beside it)
     game_area::set_width(float(w));
+    shape::g_widen = stretches_16_9(); // (mods' pictures drawn narrow for a 16:9 TV drawn wider)
 }
 
 // The window clear of a phone's display cutout and rounded corners (window units): where the on-screen controls go. SDL's own safe
@@ -268,8 +356,13 @@ void App::draw_fps(bool own_page) {
     int pw = 0, ph = 0;
     SDL_GetCurrentRenderOutputSize(renderer_, &pw, &ph);
     const float k = std::max(0.25f, std::min(float(pw) / Ui::kWidth, float(ph) / Ui::kHeight)); // pixels per UI unit
-    char text[16];
-    std::snprintf(text, sizeof text, "%d FPS", int(std::lround(fps_shown_)));
+    char text[32];
+    // Developer tools' Resolution beside the frame rate ([video] fps_resolution): the 3D views' size now (the dynamic
+    // resolution's, or the setting's).
+    if (video_.fps_resolution && gpu_)
+        std::snprintf(text, sizeof text, "%d FPS  %d%%", int(std::lround(fps_shown_)), int(std::lround(gpu_->render_scale() * 100)));
+    else
+        std::snprintf(text, sizeof text, "%d FPS", int(std::lround(fps_shown_)));
     const float w = std::ceil(Ui::text_width(text)) + 8, h = Ui::kChar + 4;
     // The area it keeps to (UI units): the whole output, or on phones and tablets the part clear of the cutout and rounded corners.
     float x0 = 0, y0 = 0, x1 = float(pw) / k, y1 = float(ph) / k;
@@ -289,8 +382,16 @@ void App::draw_fps(bool own_page) {
 
 // --- the mouse ---
 
-// The cursor goes 2 s after the mouse was last used, and comes back with it.
+// The cursor goes 2 s after the mouse was last used, and comes back with it. Mouse steering (ours, as GT3 Revisited's), a
+// player driving last frame: the arrow shows where the mouse steers and cannot leave the window (a pause lets it go).
 void App::idle_cursor(Uint64 now) {
+    const bool steering = std::exchange(driving_, false) && !scripted_ && !gt3r::platform::is_mobile() && input_ && input_->any_mouse_steering();
+    if (steering != mouse_grabbed_ && window_) SDL_SetWindowMouseGrab(window_, steering), mouse_grabbed_ = steering;
+    if (steering) {
+        if (cursor_hidden_) SDL_ShowCursor(), cursor_hidden_ = false;
+        mouse_used_ns_ = now;
+        return;
+    }
     if (cursor_hidden_ || scripted_) return;
     if (!mouse_used_ns_) mouse_used_ns_ = now;
     if (now - mouse_used_ns_ < 2'000'000'000) return;
@@ -310,20 +411,43 @@ void App::mouse_event(const SDL_Event& e) {
 // The mouse in a script (--keys): "move:<x>:<y>", "click:<x>:<y>", "back:<x>:<y>" (the right button), "wheel:<turns>:<x>:<y>",
 // "drag:<x0>:<y0>:<x1>:<y1>", in UI units.
 bool App::pointer_token(const std::string& token) {
-    using Action = gt3r::PointerInput::Action;
     const std::vector<std::string_view> part = gt3r::split(token, ':');
-    const auto num = [&part](size_t i) { return i < part.size() ? float(std::atof(std::string(part[i]).c_str())) : 0.0f; };
+    const auto num = [&part](size_t i) { return float(std::atof(std::string(part[i]).c_str())); };
     const std::string_view what = part.empty() ? std::string_view() : part[0];
-    Action a;
-    if (what == "move" && part.size() == 3) a = {Action::Kind::Hover, num(1), num(2)};
-    else if (what == "click" && part.size() == 3) a = {Action::Kind::Click, num(1), num(2)};
-    else if (what == "back" && part.size() == 3) a = {Action::Kind::Back, num(1), num(2)};
-    else if (what == "wheel" && part.size() == 4) a = {Action::Kind::Wheel, num(2), num(3)}, a.wheel = num(1);
-    else if (what == "drag" && part.size() == 5) {
-        scripted_pointer_.push_back({Action::Kind::Drag, num(3), num(4), num(1), num(2)});
-        a = {Action::Kind::DragEnd, num(3), num(4), num(1), num(2)};
+    // Deliver the same sequence to both input paths. The lobby and the camera tools
+    // read SDL events directly, while most screens use the app's gestures.
+    auto send = [&](const SDL_Event& e) {
+        pointer_.event(e, ui_ && ui_->landscape());
+        screen_event(e);
+    };
+    auto button = [&](bool down, Uint8 which, float x, float y) {
+        SDL_Event e{};
+        e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        e.button.down = down, e.button.button = which, e.button.x = x, e.button.y = y;
+        send(e);
+    };
+    if ((what == "click" || what == "back") && part.size() == 3) {
+        const Uint8 which = what == "back" ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+        button(true, which, num(1), num(2));
+        button(false, which, num(1), num(2));
+    } else if (what == "wheel" && part.size() == 4) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_MOUSE_WHEEL;
+        e.wheel.y = num(1), e.wheel.mouse_x = num(2), e.wheel.mouse_y = num(3);
+        send(e);
+    } else if ((what == "move" && part.size() == 3) || (what == "drag" && part.size() == 5)) {
+        const bool drag = what == "drag";
+        if (drag) button(true, SDL_BUTTON_LEFT, num(1), num(2));
+        SDL_Event e{};
+        e.type = SDL_EVENT_MOUSE_MOTION;
+        e.motion.x = num(drag ? 3 : 1), e.motion.y = num(drag ? 4 : 2);
+        if (drag) {
+            e.motion.state = SDL_BUTTON_LMASK;
+            e.motion.xrel = num(3) - num(1), e.motion.yrel = num(4) - num(2);
+        }
+        send(e);
+        if (drag) button(false, SDL_BUTTON_LEFT, num(3), num(4));
     } else return false;
-    scripted_pointer_.push_back(a);
     return true;
 }
 
@@ -336,6 +460,9 @@ void App::set_sound(const Sound& s) {
     config_.set("audio", "music_volume", two_digits(s.music));
     config_.set("audio", "effects_volume", two_digits(s.effects));
     config_.set("audio", "rear_cue", s.rear_cue ? "on" : "off");
+    static const char* kInterp[] = {"gaussian", "cubic", "sinc"};
+    config_.set("audio", "interpolation", kInterp[std::clamp(s.interpolation, 0, 2)]);
+    config_.set("audio", "voices", std::to_string(s.voices));
     save_config();
     apply_sound();
 }
@@ -346,6 +473,8 @@ void App::apply_sound() {
     audio_->set_music_volume(recorder_ ? 0.0f : sound_settings_.music); // (a recording has no music: video_recorder.h)
     audio_->set_sfx_volume(sound_settings_.effects);
     if (sound_) audio_->voices().set_surround_cue(sound_settings_.rear_cue); // (AppSound puts the game's on)
+    audio_->voices().set_interpolation(gt3r::VoiceMixer::Interpolation(std::clamp(sound_settings_.interpolation, 0, 2)));
+    audio_->voices().set_voice_limit(sound_settings_.voices);
 }
 
 // --- discs ---
@@ -375,48 +504,97 @@ std::string App::save_dir() const {
     return dir;
 }
 
+std::string App::games_dir() const { return save_dir() + (disc_ ? own_games_folder(disc_->info()) : std::string()); }
+
 std::string App::set_save_dir(const std::string& path, bool* has_its_own) {
     std::string to = path;
     if (!to.empty() && to.back() != '/' && to.back() != '\\') to += '/';
-    if (to == data_dir_) to.clear();
+    // (The data folder picked in a picker, as Android's and iOS's show it: the default.)
+    if (to == data_dir_ || gt3r::game::same_save_folder(to, data_dir_)) to.clear();
     const std::string from = save_dir(), target = to.empty() ? data_dir_ : to;
-    if (from == target) return {};
-    std::error_code ec;
-    fs::create_directories(fs::path(target), ec);
+    if (from == target || gt3r::game::same_save_folder(from, target)) return {};
+    // (Android: a folder picked in the system's picker, its tree URI: read and written through its provider, save/host_files.h.)
+    const std::string shown = gt3r::platform::is_document_tree_path(target) ? std::string("the selected folder") : target;
+    host::make_dirs(target);
     // It can be written in: a file made and taken away again.
     {
         const std::string probe = target + ".gt4r-folder-check";
         const u8 byte = 0;
-        if (!gt3r::write_host_file(probe, gt3r::ByteSpan(&byte, 1))) return "The folder cannot be written in: " + target;
-        fs::remove(fs::path(probe), ec);
+        if (!host::write(probe, gt3r::ByteSpan(&byte, 1))) return "Cannot save files in " + shown;
+        host::remove(probe);
     }
-    if (has_its_own) *has_its_own = fs::exists(fs::path(target) / "memorycard", ec) || fs::exists(fs::path(target) / "games", ec);
-    // What the new folder does not have is copied there; nothing of either is written over or taken away.
-    for (const char* part : {"memorycard", "memorycard2", "games", "replays", "photos"}) {
-        const fs::path a = fs::path(from) / part, b = fs::path(target) / part;
-        if (!fs::exists(a, ec) || fs::exists(b, ec)) continue;
-        fs::copy(a, b, fs::copy_options::recursive, ec);
-        if (ec) {
-            LOG_WARN("Save folder: %s: %s", a.string().c_str(), ec.message().c_str());
-            return "The saves could not be copied to " + target + " (" + ec.message() + ")";
+    if (has_its_own) *has_its_own = host::exists(target + "memorycard") || host::exists(target + "games") || host::exists(target + "spec-ii/memorycard") ||
+                                     host::exists(target + "spec-ii/games");
+    // What the new folder does not have is copied there; nothing of either is written over or taken away (a copy that fails is
+    // taken away again).
+    std::vector<std::string> copied;
+    std::vector<std::string> parts;
+    for (const char* games : {"", "spec-ii/"}) // (own_games_folder: the other Gran Turismo 4 discs', and Spec II's)
+        for (const char* part : {"memorycard", "memorycard2", "games", "replays", "photos", "usb"}) parts.push_back(std::string(games) + part);
+    for (const std::string& part : parts) {
+        const std::string a = from + part, b = target + part;
+        if (!host::exists(a) || host::exists(b)) continue;
+        if (part.rfind("spec-ii/", 0) == 0) host::make_dirs(target + "spec-ii");
+        if (!host::copy_all(a, b)) {
+            const std::string why = SDL_GetError();
+            LOG_WARN("Save folder: %s: %s", a.c_str(), why.c_str());
+            host::remove_all(b);
+            for (const std::string& done : copied) host::remove_all(done);
+            return "Could not copy saves to " + shown + (why.empty() ? std::string() : " (" + why + ")");
         }
+        copied.push_back(b);
     }
+#if defined(SDL_PLATFORM_ANDROID)
+    // The access to a picked folder the game leaves.
+    if (const std::string old = gt3r::platform::document_tree_of(from); !old.empty() && old != gt3r::platform::document_tree_of(target))
+        gt3r::platform::forget_document_tree(old);
+#endif
     if (to.empty()) config_.remove("saves", "folder");
     else config_.set("saves", "folder", to);
     save_config();
+    if (disc_ && !own_games_folder(disc_->info()).empty()) host::make_dirs(games_dir());
     LOG_INFO("Save folder: %s", target.c_str());
     return {};
+}
+
+bool App::save_dir_reachable() const {
+    if (!save_dir_chosen()) return true;
+    const std::string dir = save_dir();
+#if defined(SDL_PLATFORM_ANDROID)
+    if (const std::string tree = gt3r::platform::document_tree_of(dir); !tree.empty())
+        return gt3r::platform::document_tree_access(tree) && host::is_dir(tree);
+#endif
+    return host::is_dir(dir);
 }
 
 // --- mods ---
 
 // The enabled mods' pictures stand in for the game's textures from what loads next on.
-void App::use_texture_packs() { gt3r::texture_pack::set_pack(vfs_ && video_.texture_packs ? vfs_->textures() : nullptr); }
+void App::use_texture_packs() {
+    course_ahead_.forget(); // (built with the pictures before)
+    gt3r::texture_pack::set_pack(vfs_ && video_.texture_packs ? vfs_->textures() : nullptr);
+    // (Stretch images to 16:9's automatic: whether these mods have pictures squeezed for a 16:9 TV)
+    mods_squeezed_ = false;
+    if (vfs_ && video_.texture_packs)
+        for (const auto& m : vfs_->mods())
+            if (m.active() && settings::mod_squeezed_for_16_9(m)) {
+                mods_squeezed_ = true;
+                LOG_INFO("Mod %s: pictures drawn for a 16:9 TV (Stretch images to 16:9, automatic: on)", m.id.c_str());
+                break;
+            }
+}
+
+void App::apply_mod_shaders() {
+    if (gpu_) gpu_->set_mod_shaders(vfs_ ? vfs_->shader_passes() : std::vector<gt3r::render::ModShaderPass>{});
+}
 
 void App::rescan_mods() {
     if (!vfs_) return;
     forget_disc_music(); // (mods may replace the pieces)
+    course_ahead_.forget();
     vfs_->scan_mods(mods_dir(), &config_);
+    apply_mod_shaders();
+    pcsx2_relister_.start(*vfs_);
     use_texture_packs();
     sound_.reset(); // (its banks are read again, as the database is)
     db_.reset(), db_tried_ = false;
@@ -426,9 +604,12 @@ void App::rescan_mods() {
 void App::set_mod_enabled(const std::string& id, bool on) {
     if (!vfs_) return;
     forget_disc_music();
+    course_ahead_.forget();
     config_.set(vfs_->mods_section(), id, on ? "on" : "off");
     save_config();
     vfs_->set_mod_enabled(id, on);
+    if (on) pcsx2_relister_.start(*vfs_); // Refresh a newly enabled pack loaded from its saved listing.
+    apply_mod_shaders();
     use_texture_packs();
     sound_.reset(); // (its banks are read again, as the database is)
     db_.reset(), db_tried_ = false;

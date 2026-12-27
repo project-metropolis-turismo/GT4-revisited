@@ -19,6 +19,7 @@ MenuSound::MenuSound(std::shared_ptr<SoundLibrary> library, SoundDriver& driver,
     : library_(std::move(library)), driver_(driver), streams_(std::move(streams)) {}
 
 bool MenuSound::play(const std::string& name) {
+    last_ = {};
     const sound::EffectEntry* e = library_->effects().find(name);
     if (!e) return false;
     const std::shared_ptr<const sound::InstBank> bank = library_->effect_bank(e->bank);
@@ -26,15 +27,38 @@ bool MenuSound::play(const std::string& name) {
     SoundParams p;
     p.left = p.right = effect_option_ * library_->levels().level(kStereo, sound::VolumeTable::Menu);
     p.priority = kMenuPriority;
-    if (e->sequence) return driver_.play_effect(bank, e->index, e->key, p) != 0;
+    if (e->sequence) return (last_ = {driver_.play_effect(bank, e->index, e->key, p), false}).id != 0;
     // An effect that is a held note (the race's): one note, left to ring.
-    return driver_.note_on(bank, e->index, p) != 0;
+    return (last_ = {driver_.note_on(bank, e->index, p), true}).id != 0;
 }
 
 void MenuSound::load(const std::string& group) {
     unload();
     const int g = library_->music_group(group);
-    if (g >= 0 && library_->music_bank(g)) group_ = g;
+    if (g < 0) return;
+    if (async_banks_) { // (read ahead on the library's thread)
+        const std::vector<MusicPiece> pieces = library_->music_pieces(g);
+        if (pieces.empty()) return;
+        group_ = g;
+        library_->load_music_bank(pieces.front().file, [](MusicBank) {});
+    } else if (library_->music_bank(g)) {
+        group_ = g;
+    }
+}
+
+void MenuSound::update() {
+    if (!pending_ || !pending_->state.load()) return;
+    const std::shared_ptr<Pending> p = std::move(pending_);
+    if (p->state.load() != 1) return;
+    const std::optional<MusicBank> bank = library_->loaded_music_bank(p->file);
+    if (!bank || !*bank) return;
+    play_piece(*bank, p->number);
+    if (p->fade > 0) driver_.fade_music(SoundDriver::Fade::Up, 1.0f, 1.0f / std::max(p->fade * float(SoundDriver::kUpdateRate), 1.0f));
+}
+
+void MenuSound::play_piece(const MusicBank& bank, int number) {
+    driver_.set_volume(SoundDriver::Kind::Music, music_volume_ * music_option_ * library_->levels().level(kStereo, sound::VolumeTable::Sequence));
+    driver_.play_music(bank.bank, bank.sequences, number);
 }
 
 void MenuSound::unload() { stop_music(); }
@@ -44,6 +68,7 @@ void MenuSound::stop(bool remember) {
         if (size_t(group_) >= next_.size()) next_.resize(size_t(group_) + 1, 0);
         next_[size_t(group_)] = number() + 1;
     }
+    pending_.reset();
     driver_.stop_music(true);
     if (!recording_.empty()) {
         recording_.clear();
@@ -58,10 +83,16 @@ bool MenuSound::start(int group, int number, bool restart) {
     // The same group still playing plays on.
     if (!restart && group == group_ && active()) return true;
     if (active()) stop(true);
-    const MusicBank bank = library_->music_bank(group);
-    if (!bank) return false;
-    group_ = group;
     const std::vector<MusicPiece> pieces = library_->music_pieces(group);
+    MusicBank bank;
+    if (async_banks_) { // (a bank not read yet: read on the library's thread, below)
+        if (pieces.empty()) return false;
+        if (const std::optional<MusicBank> b = library_->loaded_music_bank(pieces.front().file)) bank = *b;
+    } else {
+        bank = library_->music_bank(group);
+        if (!bank) return false;
+    }
+    group_ = group;
     if (number < 0) number = size_t(group) < next_.size() ? next_[size_t(group)] : 0;
     if (!pieces.empty()) {
         const MusicPiece& piece = pieces[size_t(number) % pieces.size()];
@@ -75,8 +106,14 @@ bool MenuSound::start(int group, int number, bool restart) {
             }
         }
     }
-    driver_.set_volume(SoundDriver::Kind::Music, music_volume_ * music_option_ * library_->levels().level(kStereo, sound::VolumeTable::Sequence));
-    driver_.play_music(bank.bank, bank.sequences, number);
+    if (!bank) {
+        pending_ = std::make_shared<Pending>();
+        pending_->file = pieces.front().file;
+        pending_->number = number;
+        library_->load_music_bank(pending_->file, [p = pending_](MusicBank b) { p->state.store(b ? 1 : 2); });
+        return true;
+    }
+    play_piece(bank, number);
     return true;
 }
 
@@ -87,6 +124,11 @@ bool MenuSound::start_music(const std::string& group) {
 
 bool MenuSound::keep_music(const std::string& group) {
     if (group == "keep") return true;
+    // An empty name stops sequenced music (remembering the next piece) without stopping a stream (0x461928 -> 0x4616A0).
+    if (group.empty()) {
+        stop(true);
+        return false;
+    }
     return start(library_->music_group(group), -1, false);
 }
 
@@ -98,6 +140,10 @@ void MenuSound::fade_out_music(float seconds) {
         if (size_t(group_) >= next_.size()) next_.resize(size_t(group_) + 1, 0);
         next_[size_t(group_)] = number() + 1;
     }
+    if (pending_) { // (a piece whose bank is still being read: not heard yet)
+        pending_.reset();
+        return;
+    }
     if (!recording_.empty()) { // (a recording stops at once: nothing steps its level down)
         recording_.clear();
         if (recordings_.stop) recordings_.stop();
@@ -108,12 +154,17 @@ void MenuSound::fade_out_music(float seconds) {
 
 bool MenuSound::fade_in_music(const std::string& group, float seconds) {
     if (group == "keep") return true;
+    if (group.empty()) {
+        stop(true);
+        return false;
+    }
     const int g = library_->music_group(group);
     const bool starting = g >= 0 && !(g == group_ && active());
     if (!start(g, -1, false)) return false;
     // The game raises the volume from where the sequence's is: a sequence just started is at
     // full volume already, so nothing is heard to rise.
-    if (starting && recording_.empty()) driver_.fade_music(SoundDriver::Fade::Up, 1.0f, 1.0f / std::max(seconds * float(SoundDriver::kUpdateRate), 1.0f));
+    if (starting && recording_.empty() && pending_) pending_->fade = seconds;
+    else if (starting && recording_.empty()) driver_.fade_music(SoundDriver::Fade::Up, 1.0f, 1.0f / std::max(seconds * float(SoundDriver::kUpdateRate), 1.0f));
     return true;
 }
 
@@ -152,15 +203,19 @@ std::string MenuSound::stream_file(const std::string& kind, const std::string& c
 }
 
 bool MenuSound::start_stream(const std::string& kind, const std::string& code, int number, bool repeat, float volume) {
+    // The sequenced music and the streams are one player (the sound object's music, 0x2C3B60 -> 0x2C3BA0 -> 0x2C3DB8 ->
+    // 0x460A28; Prologue's 0x23FAC0 -> 0x2D1C00 -> 0x2D1C90): a stream's start stops the sequence that plays, which moves
+    // its group on to the next piece, whether or not the stream is found.
+    if (active()) stop(true);
     const std::string path = stream_file(kind, code, number);
     if (number == -1 && kind == "pcm") draw(1); // (the draw stream_file() looked at is taken)
     if (path.empty() || !streams_.play) return false;
     // The level (0x4608C8, kind -2 -> 0x460220 -> 0x45FFF8 -> 0x45FFC0): the script's volume x the mix table's
     // stream level, no option of its own. The pages that follow the menus' music option pass it themselves
     // (`option.menu_bgm_volume`, raw / 128: 0x180AA8): 0.3 x 115 / 128, the 4416 of the saved states. A volume
-    // above 1 is that option given raw (0 .. 128), as our own option object may give it.
-    const float given = volume > 1.0f ? volume / 128.0f : volume;
-    const float level = given * library_->levels().level(kStereo, sound::VolumeTable::Stream);
+    // above 1 (the jukebox's, 1.168: 149.5 of 128) is taken as it is, louder than the stream level (❓ what the program
+    // makes of such a volume is not read; read as the option given raw, / 128, it played unheard).
+    const float level = volume * library_->levels().level(kStereo, sound::VolumeTable::Stream);
     return streams_.play(path, repeat, level);
 }
 

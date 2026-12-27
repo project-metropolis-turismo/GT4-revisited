@@ -109,30 +109,35 @@ void StartCamera::begin(const CameraMotion* motion, bool replay, int hold_steps,
     prologue_.begin(nullptr, false, 0);
     motion_ = motion && !motion->clips.empty() ? motion : nullptr;
     replay_ = replay;
-    left_ = std::max(0, replay ? hold_steps + 60 : hold_steps - 60);
-    clip_ = -1, t_ = 0;
+    rate_ = sim::StepRate::current();
+    left_ = std::max(0, replay ? hold_steps + rate_.hz : hold_steps - rate_.hz);
+    clip_ = -1, t_ = 0, dissolve_ = 0;
     grid_pos_ = grid.pos, grid_heading_ = grid.heading;
     car_pos_ = car.position, car_heading_ = car_heading(car);
-    if (motion_ && left_ > 0) clip_ = choose(float(left_) / 60);
+    if (motion_ && left_ > 0) clip_ = choose(float(left_) / float(rate_.hz));
 }
 
 bool StartCamera::step() {
+    dissolve_ = 0;
     if (prologue_.step()) return true;
     if (!motion_ || left_ <= 0) return false;
     --left_;
-    const int c = choose(float(left_) / 60);
+    // Its end (CameraPathanim vf10 0x37DAF8 hands the camera manager a 1 s dissolve outside a replay, +0x1D0; the race's
+    // fader 0x33C794 takes the frame's time over it from the frozen picture's weight).
+    if (left_ == 0 && !replay_) dissolve_ = 1;
+    const int c = choose(float(left_) / float(rate_.hz));
     if (c != clip_) clip_ = c, t_ = 0;
-    else t_ += 1.0f / 60;
+    else t_ += rate_.length();
     return left_ > 0;
 }
 
-bool StartCamera::pose(ViewPose& out, const gt3r::render::Mat4* car_body) const {
-    if (prologue_.active()) return car_body && prologue_.pose(*car_body, out);
+bool StartCamera::pose(ViewPose& out, const gt3r::render::Mat4* car_body, int grid_place) const {
+    if (prologue_.active()) return car_body && prologue_.pose(*car_body, out, grid_place);
     if (!active() || clip_ < 0) return false;
     const MotionClip& clip = motion_->clips[size_t(clip_)];
     const MotionPose m = motion_pose(clip, t_);
-    // The anchor: the long clip at the grid's first place, the others at the followed car.
-    const bool at_grid = clip_ == 0;
+    // The anchor: the race's long clip at the grid's first place; its other clips and all the replay's at the followed car.
+    const bool at_grid = clip_ == 0 && !replay_;
     const RVec origin = rv(at_grid ? grid_pos_ : car_pos_);
     const float h = at_grid ? grid_heading_ : car_heading_;
     const RVec ahead{std::sin(h), 0, std::cos(h)}, up_axis{0, 1, 0};

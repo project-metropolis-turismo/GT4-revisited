@@ -2,7 +2,7 @@
 
 The general steps are in the [README](../README.md#building): CMake 3.21+, a C++20 compiler, SDL 3.4+
 (found on the system, else fetched and built from source), the `engine/gt3r` submodule checked out.
-This page has the platform details.
+This page has the platform details. See [desktop build measurements](BUILD_PERFORMANCE.md) for ccache, worktree reuse and build timings.
 
 | Platform | Compiler | State |
 |---|---|---|
@@ -16,6 +16,104 @@ This page has the platform details.
 | iOS arm64 (iPhone, iPad; and the Simulator) | Apple Clang (Xcode generator) | the app builds unsigned for devices and the Simulator (a signed build ❓ not made here); runs in the Simulator (2D only); see [iOS](#ios) |
 | Meta Quest (Android arm64-v8a, `-Pquest`) | NDK 27 Clang (Gradle), SDL's development branch | the APK builds, debug and signed release; not run on a headset; see [docs/VR.md](VR.md) |
 
+## Engine checkout
+
+Clone the project with its engine. The submodule points to the GT3 Revisited commit this build uses.
+
+```sh
+git clone --recurse-submodules https://github.com/matt-pulsipher/GT4-revisited.git
+```
+
+In an existing checkout, run `git submodule sync --recursive` followed by
+`git submodule update --init --recursive` after switching branches. GT4 0.4 needs the
+pinned engine for protocol 8, including course downloads and wheel offers.
+
+## Build information
+
+The log starts with what the app was built from, and `gt4r --version` prints the same: the source repository, commit,
+branch and tag of this checkout, then the engine's repository and commit (and the commit the submodule records, when
+another one is checked out), the build, the compiler and the time. What each line means:
+[the engine's page](../engine/gt3r/docs/dev/PLATFORMS.md#build-information).
+
+```text
+GT4 Revisited 0.2.2
+Copyright (c) 2026 Matthew Pulsipher and the GT4 Revisited contributors
+
+Source:          github.com/matt-pulsipher/GT4-revisited
+Revision:        ea223642964ffaf8df40ea18befab9ba37153730
+Branch:          master
+Tag:             v0.2.2
+Engine:          github.com/matt-pulsipher/GT3-revisited
+Engine revision: 8a882f3700000000000000000000000000000000-dirty
+Engine changes:  sha256 9bcbbfb20778b13c
+Build:           Release, Linux x86_64
+Compiler:        Clang 21.1.0
+Built:           2026-12-19 23:42:00 UTC
+Started:         2026-12-20 10:15:02 on Linux
+```
+
+A fork's log also shows its own copyright lines and, as *Upstream*, this repository. The build needs the project's copyright
+line in `LICENSE`, here and in the engine; a change to it, or to `GT4R_UPSTREAM`, means a new `GT4R_NOTICE_SHA256`
+(`CMakeLists.txt`).
+
+Without git (a source archive) the fields are Unknown unless the packager gives them, as CMake variables or in the
+environment: `GT4R_SOURCE_REPOSITORY`, `GT4R_SOURCE_REVISION`, `GT4R_SOURCE_BRANCH` and `GT4R_SOURCE_TAG` for this tree,
+`GT3R_SOURCE_REPOSITORY` and `GT3R_SOURCE_REVISION` for the engine.
+
+### Reading slow-frame warnings
+
+When a frame spends over 250 ms before presentation, `gt4r.log` breaks that time down by phase.
+The race timings give more detail within those phases. Race steps include sound
+updates, and feedback measures sending commands to the controller. Scene setup and drawing measure
+time on the game thread, including any waits for the graphics driver.
+
+The disc read count and time cover calls from that thread to the ISO or CHD reader. They include
+waiting for another reader and decoding CHD hunks. Background reads and unpacking volume files are excluded.
+Presentation and long gaps between frames have their own warnings.
+
+### Verifying attribution
+
+The build preserves original authorship when a distribution changes its name or repository. It regenerates missing
+build metadata from each project's copyright notice and upstream address. If a notice fails verification, restore the
+original line in that project's `LICENSE` and keep additional credits on separate lines. Rebuild to refresh the record.
+
+Include `base/build_info.h` to verify the application and engine independently.
+
+```cpp
+const auto& b = gt3r::build_info();
+bool app_ok = b.attribution.project == "GT4R" && b.attribution.verifies(b.source);
+bool engine_ok = b.has_engine && b.engine_attribution.project == "GT3R"
+                 && b.engine_attribution.verifies(b.engine);
+```
+
+The [engine API](../engine/gt3r/docs/dev/PLATFORMS.md#verifying-attribution) describes the fields and checks.
+
+## Tests
+
+`gt4r_tests` runs the unit tests; with `GT4R_DISC` (disc images separated by `;`) also the ones that read a disc:
+
+```bash
+build/gt4r_tests -j auto                                          # no disc: every test that needs one skips
+GT4R_DISC="<gt4 iso>;<prologue iso>;<japan iso>" build/gt4r_tests -j auto   # with the discs, in parallel
+GT4R_DISC="..." build/gt4r_tests ai_pits race_entry               # tests whose name holds "ai_pits" or "race_entry"
+build/gt4r_tests --list ai_                                       # the names those would run
+```
+
+A name is a substring of the tests' names, and a run takes several. `-j N` (`-j auto`: one per processor) runs the
+tests in N processes at a time, each on a batch of them, and prints a batch's lines as it ends (so not in the usual
+order); the last line sums up the whole run (`N run, M skipped, K failed checks`). The whole suite with the three discs
+takes about 18 minutes in one process on the development Mac and about 3½ with `-j auto`. `--shard K/N` runs only
+every N-th of the chosen tests from the K-th, to split a run between machines. Each process works in a folder of its
+own under the system's temporary folder, so runs can go at once. `ctest --test-dir build` runs `gt4r_tests -j auto`.
+
+Spec II and the US online public test share a serial. Check each image with `build/gt4tool info <iso>` and
+include both in `GT4R_DISC` to cover the differences between them. To check the first-use notice on desktop
+and in the touch layout, run the app test with three disc images. It uses temporary settings.
+
+```bash
+python3 tests/spec_ii_notice.py "<Spec II 1.10 iso>" "<US online public test iso>" "<US retail iso>"
+```
+
 ## Linux
 
 ### What runs where
@@ -23,7 +121,7 @@ This page has the platform details.
 The window, input, sound, file dialog and the GPU device are SDL 3's (through the shared engine's
 platform layer: Vulkan, else OpenGL ES 3.0, else the 2D screens alone); the data folder is SDL's
 preference folder. Ours on Linux: the process's resident memory for the app's statistics
-(`/proc/self/statm`, `app.cpp`); the LAN discovery uses the same POSIX sockets as on macOS (`net/discovery.cpp`). The game's code is
+(`/proc/self/statm`, `app.cpp`); the LAN discovery uses the same POSIX sockets as on macOS (the engine's `net/discovery.cpp`). The game's code is
 the same on every one.
 
 ### On a Linux machine
@@ -48,7 +146,7 @@ tools/linux/build.sh --native                # or: cmake -S . -B build -G Ninja 
 
 `--native` builds into `build-linux-<arch>-<compiler>`. Distributions without an SDL 3.4 package
 (Ubuntu 24.04 and older) get SDL fetched and built with the rest (network access on the first
-configure); libchdr is always fetched.
+configure); libchdr and Speex are always fetched.
 
 ### In Docker (from macOS or Linux)
 
@@ -168,7 +266,7 @@ driver's OpenGL ES; without either the game runs its 2D screens only.
 ### With Visual Studio
 
 Needs Visual Studio 2022 or its Build Tools with the "Desktop development with C++" workload,
-CMake 3.21 or newer and Git (SDL3, zlib and libchdr are fetched and built the first time).
+CMake 3.21 or newer and Git (SDL3, zlib, libchdr and Speex are fetched and built the first time).
 
 ```bat
 git clone --recursive <this repository> gt4r
@@ -209,7 +307,8 @@ build above links SDL statically.
 
 ### On GitHub Actions
 
-The workflow (`.github/workflows/build.yml`) builds and runs the no-disc tests on `windows-2022`, and a
+The workflow (`.github/workflows/build.yml`) builds and runs the no-disc tests on `windows-2022` (with Ninja in the
+MSVC environment, `tools/ci/msvc-env.ps1`, through ccache: `tools/ci/windows-ccache.ps1`), and a
 manual run (`gh workflow run build.yml --ref <branch> -f platforms=windows`) builds the package too,
 lists its files with the archive's SHA256, and starts it once with no disc (job `package`, step
 "Smoke run (Windows)"): its log is printed, and on a manual run the picture is in the log as base64
@@ -263,12 +362,12 @@ names the functions.
 
 | Build | Compiler | State | Checked |
 |---|---|---|---|
-| iOS arm64, device (unsigned) | Xcode 27.2, `-G Xcode -DCMAKE_SYSTEM_NAME=iOS` | ✅ builds | `gt4r.app` (Release, iphoneos) built here as CI's `ios` job builds it (build only, as GT3 Revisited's) |
+| iOS arm64, device (unsigned) | Xcode 27.2, `-G Xcode -DCMAKE_SYSTEM_NAME=iOS` | ✅ builds | `gt4r.app` (Release, iphoneos) built here; CI's `ios` job builds it with Ninja (`-G Ninja -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64`), and with the Xcode generator on master's push runs (build only, as GT3 Revisited's) |
 | iOS arm64, device (signed, installed) | Xcode, your own team | ❓ not run on a device | needs an iPhone or iPad and an Apple ID; the device draws with SDL_GPU on Metal |
 | iOS Simulator arm64 | Xcode 27.2 (iOS 26 Simulator, iPhone 17) | ✅ runs, 2D only | the disc opened through the Files app's picker (from On My iPhone › GT4 Revisited), found again at the next start in the next install's folder; the game boots (copyright, name entry on the game's own keyboard with the system's closed, opening, title), Arcade's pages, Gran Turismo mode's map, the home screen (no Quit), the touch controls, GT4R menu clear of the camera housing. SDL_GPU rejects the Simulator's GPU, so it has no 3D: a race says 3D drawing is not available |
 
 The app is built from the same sources with CMake's Xcode generator (needed: it signs the app and compiles its icon
-catalog); no Xcode project is kept in the repository. SDL is always built from source (an installed one is a macOS
+catalog; another generator, such as CI's Ninja check, builds it unsigned and without the icon); no Xcode project is kept in the repository. SDL is always built from source (an installed one is a macOS
 build); the shaders are the MSL ones macOS uses. iOS 16 or later, iPhone and iPad, landscape. `gt4tool`, `gt4r_diff`
 and the tests are not built for iOS.
 
@@ -365,15 +464,29 @@ The key's certificate fingerprint (SHA-256) is in the job's log; it is the same 
 
 1. Set the version in the top-level `CMakeLists.txt` (`project(GT4Revisited VERSION x.y.z)`); the
    app and the APK take it from there (the APK's version code is `x*10000 + y*100 + z`: 0.1.0 is
-   100). Push the version's tag from the commit to release: `git tag v0.1.0 && git push origin v0.1.0`.
+   100). Write the version's notes in `docs/RELEASE_NOTES.md`, under the heading
+   `# GT4 Revisited 0.1.0`. Once that is merged, push the version's tag from the commit to release:
+   `git tag v0.1.0 && git push origin v0.1.0`. There is no need to wait for the commit's CI.
 2. The tag's run (Actions, workflow `build`): job `draft` creates a draft release `v0.1.0`
-   (title "GT4 Revisited v0.1.0"; its notes are GitHub's generated ones, only a "Full Changelog"
-   link when no pull requests were merged since the last release); the four `package` jobs build
-   and upload `gt4r-macos-arm64.zip`, `gt4r-linux-x86_64.tar.gz`, `gt4r-windows-x64.zip` and the PC VR
-   package `gt4r-windows-x64-vr.zip` to it, job `package-android` builds, signs and uploads
+   (title "GT4 Revisited v0.1.0", notes the version's section of `docs/RELEASE_NOTES.md`, its links
+   pointing at the tag; GitHub's generated notes, with a warning, when the file has no section for
+   it: `tools/release/release-notes.sh v0.1.0` prints what the draft will get). The tag's `checked` job waits
+   for Linux, Windows and Android on the same commit. The unsigned iOS build is advisory.
+   Once the tag's Mac package job succeeds, a queued or running macOS test can finish separately.
+   Before publishing, confirm local Mac tests passed on the tagged revision and check for any
+   late failures. If a required check fails or is cancelled, re-run the failed
+   jobs (`gh run rerun <id> --failed`), then re-run `checked`. The five `package` jobs build
+   and upload `gt4r-macos-arm64.zip`, `gt4r-linux-x86_64.tar.gz`, `gt4r-linux-x86_64.AppImage`, `gt4r-windows-x64.zip`, the PC VR
+   package `gt4r-windows-x64-vr.zip` and the Linux arm64 VR package `gt4r-linux-arm64-vr.AppImage` to it, job `package-android` builds, signs and uploads
    `gt4r-android.apk`, job `package-quest` the Meta Quest app `gt4r-quest.apk` (the same key); job
-   `release` adds `SHA256SUMS` of those files.
-3. On the Releases page, open the draft, check its seven files, write the notes, then publish.
+   `release` adds `SHA256SUMS` of those files once they and `checked` passed.
+   On public tags, each package job attests its files before upload, including Android and Quest.
+   Verify an individual download with
+   `gh attestation verify <file> --repo <owner>/<repository> --source-ref refs/tags/vX.Y.Z`.
+3. Once `release` succeeds, review the draft and its eight packages (seven if the Mac is pending), checksums and notes, then publish. The workflow
+   `.github/workflows/discord.yml` then mentions `@everyone` on the project's Discord with the notes' opening
+   paragraphs (secret `DISCORD_WEBHOOK_URL`). **Actions → discord → Run workflow** previews a published release's
+   message without posting it.
 
 The files keep the same names in every release, so
 `https://github.com/<owner>/<repository>/releases/latest/download/gt4r-macos-arm64.zip` (and the
@@ -385,6 +498,20 @@ files don't count against the account's storage quota. A failed `package` job ca
 (Re-run failed jobs): it replaces its file in the draft, and job `release` then runs again. Pushing
 the tag again for a draft that already exists adds to that draft; a tag whose release is already
 published is left alone (job `draft` stops the run).
+
+**When GitHub has no Mac runners.** A public version tag can finish without its Mac ZIP
+or defer the macOS check only if GitHub explicitly reports both a macOS capacity shortage
+and a failure to assign the job. No runner or step may have started. Queued packages wait.
+The pending test rule above requires a successful Mac package and does not defer the ZIP.
+Other failures still block finalization. Check the warnings on `checked` and `release`, even
+if the cancelled package leaves the overall run red. Don't publish an unfinished draft.
+
+If you publish the seven other packages first, the Mac download link will return 404 until
+the ZIP arrives. In the original tag run, re-run only **package (macos-15, macos-arm64)**.
+It builds and attests the missing ZIP, checks the tag and published files, then adds the ZIP.
+The dependent `release` job refreshes `SHA256SUMS` and attestations. If only the checksums
+need updating, re-run `release` alone. Re-run deferred checks on the commit's original build.
+Manual test runs and nightlies have no capacity exception.
 
 **Build attestations** (`gh attestation verify <file> --repo <owner>/<repository>`) need a public
 repository. A run on a private repository makes none and still succeeds. For a release made while
@@ -405,7 +532,57 @@ Without `release_tag`, a manual run builds the packages as workflow artifacts (A
 and makes no release. A manual run for Android alone (the phone and Quest APKs): `-f platforms=android`; `-f
 platforms=windows` builds the Windows and PC VR packages.
 
-❓ The private repository has no Actions minutes: jobs `package-android` and `package-quest` and the
-PC VR package have not run on GitHub yet. They run first on the release tag after the repository is made public. The
-APK jobs' steps were checked on a Mac: `assembleRelease` (and `assembleRelease -Pquest`) with a throwaway key,
-`apksigner verify` and the APKs' checks.
+### Launchers
+
+Launchers that install and update games from their GitHub releases (RecompLauncher) read
+`recomplauncher.json` at the top of each desktop package: job `package` copies
+`packaging/recomplauncher.json` there, beside the program (`gt4r.exe`, `gt4r.app`, `bin/gt4r`). It
+asks for the player's disc image (`.iso` or `.chd`; the serials of the tested discs), starts the
+game with it, and names the save folders and files in the data folder. Its `config` and `settings`
+put the common display settings on the launcher's page of the game: a choice writes its key in
+`config.ini`'s `[video]`, as the game's own Settings does. The launcher can write a key but not take
+it out, so a setting the performance benchmark chooses has `auto` there as its default and first
+choice. A display setting renamed, or given another default or other values, changes there too (test
+`launcher_settings_page`). Such a launcher starts the game with `RECOMPLAUNCHER=1`, and the game
+then offers no update (the launcher installs every release itself): its startup check only tells the
+player when online play needs a newer version ([specs/net.md](specs/net.md) "Versions and updates"),
+and with `RECOMPLAUNCHER_DATA`, the folder it keeps for the game, which the game uses as its data
+folder ([PLAYING.md](PLAYING.md)). The file follows the launcher's schema (`$schema` in it); check
+it there after changing it. Its `saves` and the data folder's layout move together: a new save
+folder is added at the end of the list, and a moved one keeps its place in it.
+
+### Nightly builds
+
+Every day the workflow (jobs `nightly` and `nightly-release`) packages `master` for testers as the
+prerelease **nightly** (`https://github.com/<owner>/<repository>/releases/tag/nightly`).
+Nothing to do by hand; `gh workflow run build.yml -f nightly=true` makes one at once.
+
+- **When.** Scheduled starts at 08:17, 09:47 and 11:17 UTC, because GitHub starts scheduled runs
+  late, or skips them, when it is busy. The first that runs makes the day's nightly; the later ones
+  do nothing, unless it failed, when they try again. A run still going after 75 minutes is stuck:
+  the next start cancels it and builds instead. The package jobs stop after 60 minutes.
+- **Which commit.** `master`'s newest commit when the run starts, whether or not its push run has
+  passed (the nightly run builds packages only; its tests run in the push run). A nightly is made
+  whenever something merged since the last one; a day when the nightly already holds that commit
+  builds nothing.
+- **Failures.** A failed nightly opens the issue "Nightly build failed" (or comments on it); the next
+  nightly made closes it.
+- **Version.** `CMakeLists.txt`'s x.y.z, with the patch one higher once `vx.y.z` is tagged, plus
+  `-nightly.YYYYMMDD`: after 0.1.2 is released, 0.1.3-nightly.20261201
+  (`tools/release/nightly-version.sh` gives it to CMake and Gradle; the checkout stays as it is). The app, its
+  log and the APK's versionName show it. The APK's version code is that x.y.z's, so a nightly APK
+  installs over the release before it, and the release of its x.y.z installs over it.
+- **Files.** The packages under the releases' stable names, `SHA256SUMS` and attestations,
+  replaced only when every package job passed (a failure keeps the previous nightly whole). The
+  release is made again each time (same tag, same links), so its date is the build's. The tag
+  `nightly` moves to the nightly's commit. Direct links: `.../releases/download/nightly/<name>`. The
+  package jobs pass their files on as artifacts kept two days. The notes list the commits since the
+  newest release.
+- **Updates.** A prerelease is never `.../releases/latest`, and the relay's versions file names
+  releases only, so released games are never told about a nightly. A nightly is told about the
+  release that passes its x.y.z by the usual check (x.y.z-nightly counts as older than x.y.z:
+  [net.md](specs/net.md) "Versions and updates"); it is not told about newer nightlies.
+- **Online.** The relay sees x.y.z: a nightly plays with every game of its x.y, releases and
+  nightlies alike, and the oldest version for online play applies to it as to a release. A change
+  that breaks online play between versions is the next x.y: bump the minor version in
+  `CMakeLists.txt` when it is merged, so nightlies carrying it race only one another.

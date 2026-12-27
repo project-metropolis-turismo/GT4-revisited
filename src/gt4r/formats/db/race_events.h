@@ -69,6 +69,8 @@ public:
     std::optional<Opponent> opponent(u32 enemy_id) const;
     // An event's pool of opponents (specdb/<set>/RACES/<35, row>), in the file's order; empty without one.
     std::vector<Opponent> pool(const RaceEvent& e) const;
+    // The most cars a course takes, the player's included (its COURSE row's +0x11, MCourseData.GetMaxCarNum); 0 unknown.
+    int course_cars(const std::string& course) const;
     // The opponents the race draws for `count` places (RaceInformation::vf15, 0x3BB5A8): each place a random
     // entry of the pool not drawn yet (the next free one on from a random place), `random` giving numbers in
     // [0, 1). Once every entry is drawn, the random entry as it falls (repeats).
@@ -93,5 +95,12 @@ private:
     SpecDb* db_;
     SpecDb::Reader read_;
 };
+
+// An event by its label, or by the scripts' code of a test or mission under the region's prefix (0x430D20: the program's
+// region, then "jp"; race_labels).
+std::optional<RaceEvent> find_event(const RaceEvents& events, const std::string& label, const std::string& region);
+
+// A race's laps as set up from its event's row (+0x43, a byte: up to 255; the Suzuka 1000km runs 172): at least 1.
+inline int event_laps(int laps) { return laps < 1 ? 1 : laps > 255 ? 255 : laps; }
 
 } // namespace gt4r::db

@@ -16,6 +16,7 @@
 
 #include "gt4r/sim/car_layout.h"
 #include "gt4r/sim/rules.h"
+#include "gt4r/sim/step_rate.h"
 
 #include <functional>
 
@@ -55,7 +56,7 @@ struct PhaseExtra {
 };
 template <class X, class V> void phase_fields(X& x, V&& v) {
     using layout::Block;
-    const Block C = Block::Car, P = Block::Params;
+    const Block C = Block::Car;
     const u32 S = layout::kState;
     for (int k = 0; k < 8; ++k) v("phases.special", k, C, 0x788 + u32(k), x.special[size_t(k)]);
     v("phases.finished", -1, C, S + 0x4B2, x.finished), v("phases.failed", -1, C, S + 0x4B3, x.failed);
@@ -154,10 +155,12 @@ s32 rival_level(const PassBy& p, int i, int count, F lap, s32* who = nullptr);
 void moods(const ex::Car& c, Extra& x, const MoodTables& t, const WheelLayout& l, const std::array<u32, 32>& soft, s32 rival);
 // 0x35D158: a pod standing still (|velocity| along and across the body not above 1 km/h) with the handbrake fully pulled.
 bool standing(const ex::Car& c, const Extra& x);
+// The steps the pod takes to sit down.
+inline int sit_steps() { return StepRate::current().steps(0x22, 0x1D); }
 // 0x35D1D0 (phase 6, after the driver's input): special[0] up by one to 34 while standing, down to 0 otherwise.
 void stop_count(const ex::Car& c, Extra& x);
 // 0x35D230: the pod sits (special[0] at 34).
-inline bool sitting(const PhaseExtra& x) { return x.special[0] == 0x22; }
+inline bool sitting(const PhaseExtra& x) { return x.special[0] == sit_steps(); }
 
 // ---- phase 4 ------------------------------------------------------------------------------------------------------
 

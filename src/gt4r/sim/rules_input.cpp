@@ -5,6 +5,7 @@
 #include "base/ee_math.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/record.h"
+#include "gt4r/sim/step_rate.h"
 #include "sim/exact/build_math.h"
 #include "sim/exact/tick.h"
 
@@ -38,7 +39,7 @@ const F kSteerUnit = F::raw(0x40747648);     // 12 / pi
 const F kComputerView = F::raw(0x3F2AACD9);  // 0.6667
 const F kWheelView = F::raw(0x3F8E38E3);     // 1.1111
 const F kWheel6View = F::raw(0x40A00000);    // 5
-const F kSixty = F::raw(0x42700000), kHundred = F::raw(0x42C80000), kNineHundred = F::raw(0x44610000), k4096 = F::raw(0x45800000);
+const F kHundred = F::raw(0x42C80000), kNineHundred = F::raw(0x44610000), k4096 = F::raw(0x45800000);
 const F kThree = F::raw(0x40400000), kFour = F::raw(0x40800000), kEight = F::raw(0x41000000);
 const F kThousandth = F::raw(0x3A83126E);
 
@@ -111,15 +112,17 @@ PadFrame PadFrame::from_bytes(const u8* b) {
     f.steer = gt3r::s16(w16(4)), f.b6 = b[6], f.nitrous = b[7];
     f.throttle = w16(8), f.brake = w16(0xA), f.back = w16(0xC), f.third = w16(0xE);
     std::memcpy(f.buttons.data(), b + 0x10, 16);
+    f.clutch = b[0x1F];
     return f;
 }
 
 void PadFrame::to_bytes(u8* b) const {
     auto w16 = [&](int o, u16 v) { b[o] = u8(v), b[o + 1] = u8(v >> 8); };
-    b[0] = flags, b[1] = kind, b[2] = u8(shift), b[3] = count;
+    b[0] = flags, b[1] = kind, b[2] = u8(shift), b[3] = flags & kPadClutch ? u8(16) : count;
     w16(4, u16(steer)), b[6] = b6, b[7] = nitrous;
     w16(8, throttle), w16(0xA, brake), w16(0xC, back), w16(0xE, third);
     std::memcpy(b + 0x10, buttons.data(), 16);
+    b[0x1F] = clutch;
 }
 
 void post_mail(PadFrame& frame, PadMail& mail, s8 control, bool player) {
@@ -143,12 +146,13 @@ void post_mail(PadFrame& frame, PadMail& mail, s8 control, bool player) {
 PadTables pad_tables(const Program& program, u8 course_road) {
     PadTables t;
     if (!program.known()) return t;
+    t.online_test = program.release() == Release::OnlineTest;
     const u32 K = kPadSettings;
     auto b = [&](u32 o) { return program.b(K + o); };
     auto w = [&](u32 a) { return F::raw(program.w(a)); };
     // 0x620270 ..: 100 / (60 b), at most 1
     for (u32 k = 0; k < 6; ++k) {
-        const F r = kHundred / (f_of(b(0x14 + k)) * kSixty);
+        const F r = kHundred / (f_of(b(0x14 + k)) * StepRate::current().a_second());
         t.ramp[k] = kOne < r ? kOne : r;
     }
     t.analog_jump = f_of(b(0x04)) * kHundredth;
@@ -333,7 +337,7 @@ void steer_prefilter(ex::Car& c, InputExtra& x, const PadTables& t, const InputR
 
 void steer_follow(ex::Car& c, InputExtra& x, const PadTables& t, int row, int back, F target, F slip) {
     const size_t r = size_t(row), i = size_t(2 * row + back);
-    const F cmd = c.steer_cmd, v = x.steer_rate, dt = c.dt;
+    const F cmd = t.online_test ? x.follow_value : c.steer_cmd, v = x.steer_rate, dt = c.dt;
     const F kslip = t.follow_slip[r], kback = t.follow_back[r];
     F a = (target - cmd) * t.follow_k[r] - v * t.follow_damping[r];
     F rate = t.follow_rate[i], fast = t.fast_rate[i];
@@ -362,12 +366,12 @@ void steer_follow(ex::Car& c, InputExtra& x, const PadTables& t, int row, int ba
     else if (nv < -rate) nv = -rate;
     const F next = cmd + nv * dt;
     if ((cmd <= target && target <= next) || (target <= cmd && next <= target)) {
-        c.steer_cmd = target;
+        (t.online_test ? x.follow_value : c.steer_cmd) = target;
         x.steer_rate = k0;
         return;
     }
     x.steer_rate = nv;
-    c.steer_cmd = next;
+    (t.online_test ? x.follow_value : c.steer_cmd) = next;
 }
 
 void steer_command(ex::Car& c, sim::Extra& xx, const WheelLayout& l, const PadTables& t, const SteerTables& g, const InputRace& race,
@@ -474,7 +478,7 @@ void steer_command(ex::Car& c, sim::Extra& xx, const WheelLayout& l, const PadTa
         } else if (type == 4) {
             cmd = c.p.max_lock * s;
         }
-        c.steer_cmd = cmd;
+        c.steer_cmd = cmd, x.follow_value = cmd;
     } else if (kind == 6) {
         x.steer_kind = 3;
         F s = f_of(f.steer);
@@ -486,6 +490,7 @@ void steer_command(ex::Car& c, sim::Extra& xx, const WheelLayout& l, const PadTa
         if (x.wheel_ratio != 0 && !loose) s = pedal_curve(t.curve[0], s);
         c.lock_hi = hi, c.lock_lo = lo;
         c.steer_cmd = c.p.max_lock * s;
+        x.follow_value = c.steer_cmd;
     } else if (pad) {
         c.lock_hi = hi, c.lock_lo = lo;
         F target;
@@ -519,8 +524,10 @@ void steer_command(ex::Car& c, sim::Extra& xx, const WheelLayout& l, const PadTa
             }
         }
         steer_follow(c, x, t, row, x.steer_kind == 1 ? 0 : 1, target, slip);
+        if (t.online_test) c.steer_cmd = x.follow_value; // (0x20A498)
     } // (another analog kind leaves the command and its bounds as they are)
-    if ((kind == 4 || kind == 6) && (xx.aids.assist & 8) && t.aid_speed_lo < c.speed) {
+    // (the online public test's: every frame with an analog axis but a pad's kinds, 0x20A018 .. 0x20A068)
+    if ((t.online_test ? !pad : kind == 4 || kind == 6) && (xx.aids.assist & 8) && t.aid_speed_lo < c.speed) {
         const F d = slip_aim(c, xx.chassis.yaw_follow, t.aid_yaw_gain) - slip;
         F share = kOne;
         if (c.speed < t.aid_speed_hi) share = c.speed / (t.aid_speed_hi - t.aid_speed_lo);
@@ -591,7 +598,11 @@ void lean_steer(ex::Car& c, sim::Extra& xx, const PadTables& t, const SteerTable
     else if (next_cmd < -full) c.steer_cmd = -full, rate = k0;
 }
 
-void pad_clutch(ex::Car& c, const PadFrame& f, u8 style) {
+void pad_clutch(ex::Car& c, const PadFrame& f, u8 style, bool pedal) {
+    // Ours: a bound clutch pedal (PadFrame::clutch) is the request, from all the way out to pressed home, but for the race's holds:
+    // below idle the clutch slips rather than opening (rules_drive.cpp pedal_engage).
+    c.pedal.on = u8(pedal && style == 1 && (f.flags & kPadClutch) != 0);
+    c.pedal.engage = F(float(255 - f.clutch) / 255.0f);
     if (c.race_hold != 0 || c.hold != 0 || c.driver_kind == 8) {
         c.clutch_req = k0;
         return;
@@ -605,6 +616,7 @@ void pad_clutch(ex::Car& c, const PadFrame& f, u8 style) {
         c.shift_req = 0;
         return;
     }
+    if (c.pedal.on) return void(c.clutch_req = c.pedal.engage);
     if (style == 6 && (f.shift != 0 || h(f.back) != 0)) {
         c.clutch_req = k0;
         return;
@@ -682,6 +694,52 @@ void pad_controls(ex::Car& c, sim::Extra& xx, const WheelLayout& l, const PadTab
     c.reverse_req = gt3r::s8(back != 0 ? 1 : 0);
     F p = k0;
     u8 state = 0;
+    if (t.online_test) {
+        // The online public test's (0x20A690): a digital throttle rises in state 2 (3 with the back axis); run out, 2 ends
+        // and 3 becomes 1, which an analog throttle with the back axis sets too. States 1 and 3 keep reverse asked for.
+        bool held = false;
+        if (!th_analog) {
+            p = c.throttle_pedal;
+            if (th != 0) {
+                p = p + t.ramp[0];
+                if (kOne < p) p = kOne;
+                x.throttle_state = back != 0 ? 3 : 2;
+            } else {
+                p = p - t.ramp[1];
+                if (p < k0) {
+                    p = k0;
+                    if (x.throttle_state == 2) x.throttle_state = 0;
+                    else if (x.throttle_state == 3) x.throttle_state = 1;
+                }
+                held = true;
+            }
+        } else if (th != 0) {
+            p = f_of(s32(th)) * kStick;
+            p = jump(t, p);
+            if (!wheel && t.slew_analog != 0) {
+                const F target = p;
+                p = c.throttle_pedal;
+                if (p < target) {
+                    p = p + t.ramp[0];
+                    if (target < p) p = target;
+                } else if (target < p) {
+                    p = p - t.ramp[1];
+                    if (p < target) p = target;
+                }
+            }
+            x.throttle_state = back != 0 ? 1 : 0;
+        } else if (x.throttle_state >= 2) {
+            p = c.throttle_pedal - t.ramp[1];
+            if (p <= k0) {
+                p = k0;
+                x.throttle_state = x.throttle_state == 3 ? 1 : 0;
+            }
+            held = true;
+        }
+        if (held && (x.throttle_state == 1 || x.throttle_state == 3)) c.reverse_req = 1;
+        if (x.throttle_state < 2 && wheel && !one_speed(c.p.d)) p = pedal_curve(t.curve[1], p);
+        c.throttle_pedal = p;
+    } else {
     if (!th_analog) {
         p = c.throttle_pedal;
         if (th != 0) {
@@ -721,6 +779,7 @@ void pad_controls(ex::Car& c, sim::Extra& xx, const WheelLayout& l, const PadTab
     }
     if (state == 0 && wheel && !one_speed(c.p.d)) p = pedal_curve(t.curve[1], p);
     c.throttle_pedal = p;
+    }
 
     // the brake
     if (!(f.flags & 4)) {
@@ -776,7 +835,7 @@ void pad_controls(ex::Car& c, sim::Extra& xx, const WheelLayout& l, const PadTab
         one_speed_creep(c, f);
         return;
     }
-    pad_clutch(c, f, style);
+    pad_clutch(c, f, style, clutch_pedal_works(xx.drive.d));
     if (!stepless(c.p.d)) return;
     // a stepless box creeps: the throttle at least what holds the engine 500 rpm above idle
     if (!(c.handbrake < kHandbrakeHeld) && !(kWalk <= gt3r::ee::sqrt(c.speed * c.speed + c.lat_speed * c.lat_speed))) return;
@@ -814,7 +873,7 @@ void pit_answer(ex::Car& c, sim::Extra& x, const PadFrame& f) {
         const u16 a = flags;
         if (!(a & 0x100)) return;
         flags = u16(a ^ 0x100);
-        if ((flags & 0xC0) == 0) c.hold = 90;
+        if ((flags & 0xC0) == 0) c.hold = StepRate::current().steps<u16>(90, 75);
     }
 }
 
@@ -855,8 +914,11 @@ void bspec_command(ex::Car& c, sim::Extra& xx, const PadTables& t, const InputHo
     }
 }
 
-void line_ground(ex::Car& c, InputExtra& x, const InputHooks& hk) {
-    x.line_height = c.pos.z;
+void line_ground(ex::Car& c, InputExtra& x, const InputHooks& hk, bool online_test) {
+    // (the online public test's 0x2138A0 asks from 2 m above the line's last height, and keeps that height when nothing is
+    // found)
+    const F last = x.line_height;
+    x.line_height = online_test ? last + F::raw(0x40000000) : c.pos.z;
     if (!hk.ground) return;
     const F p[3] = {x.line_point[0], x.line_height, -x.line_point[1]};
     const GroundAnswer a = hk.ground(p); // (the second try with the road cell's hint asks the same: the query starts without one)
@@ -864,6 +926,7 @@ void line_ground(ex::Car& c, InputExtra& x, const InputHooks& hk) {
         x.line_height = a.height;
         x.line_triangle = a.triangle;
     } else {
+        if (online_test) x.line_height = last;
         x.line_triangle = u32(-s32(x.line_triangle));
     }
 }
@@ -874,8 +937,8 @@ void driver_input(ex::Car& c, sim::Extra& x, const WheelLayout& l, const PadTabl
     if (u8(c.control) < 2 && f.buttons[4] != 0) bspec_command(c, x, t, hk, f.buttons[4], f.buttons[5]);
     // (not a ghost: the conductor's virtual 25, nothing in a single player's race)
     // the nitrous
-    if (f.nitrous != 0 && c.driver_kind == 0 && k0 < x.drive.fuel.nitrous_share && k0 < x.drive.fuel.nitrous_left) {
-        x.drive.fuel.nitrous_steps = 6;
+    if ((t.online_test ? f.nitrous & 1 : f.nitrous) != 0 && c.driver_kind == 0 && k0 < x.drive.fuel.nitrous_share && k0 < x.drive.fuel.nitrous_left) {
+        x.drive.fuel.nitrous_steps = StepRate::current().steps(6, 5);
         c.torque_wot = c.torque_wot * (x.drive.fuel.nitrous_share + kOne);
     }
     c.full_throttle = 1;
@@ -907,7 +970,7 @@ void driver_input(ex::Car& c, sim::Extra& x, const WheelLayout& l, const PadTabl
         c.throttle_pedal = k0, c.brake_pedal = k0;
         set_brakes(c, l, c.throttle_pedal);
     }
-    line_ground(c, x.input, hk);
+    line_ground(c, x.input, hk, t.online_test);
     if (x.aids.mark_mode == 6) {
         const F k = t.special_blend;
         x.input.special_steer = x.input.special_steer * (kOne - k) + c.steer_cmd * k;

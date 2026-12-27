@@ -7,6 +7,7 @@
 
 #include "formats/tex1.h"
 #include "gt4r/base/types.h"
+#include "gt4r/menu/spec_ii.h"
 #include "gt4r/sim/equipment.h"
 
 #include <algorithm>
@@ -139,6 +140,10 @@ class Runtime;
 // The same for a race's entries (entry 0 the player's): each car's label and its race equipment (none: as sold), built
 // as the showroom car; empty when the runtime has no showroom.
 std::vector<int> championship_grid_places(Runtime& rt, const std::vector<std::pair<std::string, std::optional<sim::Equipment>>>& entries);
+// A championship's grid at its sequence's start (the Drive screen, the field drawn or taken up again): a kept championship's
+// by championship_grid_places, also when it was left before its first race (0x119008: 0x3EE9F8 when the kept flag is set);
+// none (std::nullopt: the drawn order) for a new one.
+std::optional<std::vector<int>> championship_start_places(Runtime& rt, const std::vector<std::pair<std::string, std::optional<sim::Equipment>>>& entries);
 
 // A car's record as the garage keeps it: the program's CarGarage (0x4B8 bytes, saved as they
 // are; docs/formats/save.md "The car record"): three settings sheets, each a car equipment record
@@ -212,7 +217,15 @@ struct DayEvent {
 // bytes; and a course's unit has its course's code.
 constexpr size_t kLicenseUnit = 0x1F8, kLicenseUnits = 125, kCourseUnit = 0x238, kCourseUnits = 128, kMachineUnits = 4;
 
+// The zone of a program's region (MOption::setGameZoneDefault): its car lists' name ("CN_carlist").
+std::string game_zone_of(const std::string& region);
+// Gran Turismo mode's dealers' lists of a new game's zone (projects/gtmode/US_carlist.adc; db::DealerLists).
+std::string dealer_lists_file(const std::string& region);
+
 struct GameState {
+    // Spec II's switches (spec_ii.h); not saved here: its scripts set them at every start.
+    SpecIISwitches spec_ii;
+
     // Which project and page the menus go to and came from (MGame's attributes).
     std::string major_menu_project, major_menu_page, major_menu_widget;
     std::string last_sequence = "boot", next_sequence;
@@ -232,7 +245,7 @@ struct GameState {
         struct Row {
             u64 kept = 0; // the row's first 8 bytes, as loaded (❓ not named)
             u8 played = 0, enabled = 1;
-            gt3r::s8 order = -1, order2 = -1; // the place in the playing order (-1 none); its copy (the scripts' [3])
+            gt3r::s8 order = -1, order2 = -1; // the place in the playing order (-1 none; the scripts' [3]); on the jukebox's page (their [0])
             u32 kept_tail = 0;
         };
         u32 rows = 0; // 0 until the menus fill the list: then the racing group's pieces
@@ -279,6 +292,9 @@ struct GameState {
     // experience by the course's and the car's class.
     std::array<u16, 3 * 64> bspec_book{};
     int withdrawn = 0, withdrawn_gt4p = 0, met_type = 0;
+    // The online public test's profile alone: a Gran Turismo 4 save's credits brought over, the online account's name.
+    int withdrawn_gt4 = 0;
+    std::string account;
 
     // The calendar: today's day number and the diary, one event a past day, the latest last.
     static constexpr u32 kFirstDay = 2'453'462; // 2005-04-02, a new game's first day
@@ -301,6 +317,9 @@ struct GameState {
     // Records: a race's result by its unit (the RACE table's place of its label), the license
     // tests' and the courses' rankings.
     std::array<u32, 768> race_units;
+    // The mods' events' races' records (formats/db/mod_events.h), by race code, each a word as race_units' (none: 0xFFF0). Not
+    // in the game's save: a file beside it (save/memory_card.h).
+    std::map<std::string, u32> mod_race_units;
     Bytes license_record, course_record, machine_record;
     // Gran Turismo 4 Prologue's license units as its save holds them (48 x 0x2E0; save/prologue_data.h); empty: none.
     Bytes prologue_license;
@@ -328,6 +347,8 @@ struct GameState {
     // Everything saved that is not named above, as the last loaded game had it (a new game: as
     // the program's constructors make it). The save module writes the named fields over it.
     Bytes saved_image;
+    // The same as the release's own file had it, for a release whose game data is laid out otherwise (save::Layout::OnlineTest).
+    Bytes release_image;
 
     // The title's demonstrations (MDemonstration, Status + 0x3B018; made by 0x434590): the kind of the one chosen (0 none,
     // 1 autodemo, 2 menu, 3 replay, 4 skip_replay), its name and argument, and the counts the autodemo sequence keeps.

@@ -3,8 +3,10 @@
 
 #define SDL_MAIN_USE_CALLBACKS 1
 #include "gt4r/app/app.h"
-#include "gt3r_version.h"
+#include "gt4r/app/app_identity.h"
+#include "base/build_info.h"
 #include "gt4r_version.h"
+#include "net/join_link.h"
 
 #include <SDL3/SDL_main.h>
 
@@ -36,10 +38,15 @@ void to_console() {
 } // namespace
 
 SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
+    // GT4 Revisited's join links (the engine's net/join_link.h): gt4r://join/<CODE>, and the local port the running copy
+    // takes them on (beside the LAN's 47634..47637).
+    gt3r::net::set_join_link_config({"gt4r", 47628});
     for (int i = 1; i < argc; ++i)
         if (!std::strcmp(argv[i], "--version")) {
             to_console();
-            std::printf("GT4 Revisited %s (engine %s)\n", GT4R_VERSION, GT3R_VERSION);
+            gt4r::name_the_engine();
+            std::fputs(gt3r::build_info_text().c_str(), stdout);
+            std::fflush(stdout);
             return SDL_APP_SUCCESS;
         }
     for (int i = 1; i < argc; ++i)
@@ -48,10 +55,16 @@ SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
             std::printf("GT4 Revisited %s\n\n", GT4R_VERSION);
             std::printf("usage: gt4r [disc.iso|disc.chd] [options]\n\n"
                         "With a disc and no other choice the game starts from power on; Select on the\n"
-                        "title (or its GT4R menu button) leaves it for the home screen ([game] start =\n"
-                        "hub in config.ini: the home screen first).\n\n"
+                        "title or Gran Turismo mode's map (or their GT4R menu button) leaves it for the\n"
+                        "home screen ([game] start = hub in config.ini: the home screen first).\n\n"
                         "  --browse <path>     open the asset browser on a file of the disc\n"
-                        "  --screen <name>     open game, hub, settings, controls, cars, courses, menus or race at start\n"
+                        "  --screen <name>     open game, hub, settings, controls, cars, courses, menus, race or\n"
+                        "                      cameraeditor (GT4R_CAMERA_EDITOR=<id>: that camera) at start\n"
+                        "  --host              start in Online battle hosting a session; its code is printed\n"
+                        "                      (\"Session code: ABCD-EFGH\"; hosted by address when no relay\n"
+                        "                      server is set)\n"
+                        "  --join <code>       start in Online battle joining the session with this code\n"
+                        "  gt4r://join/<code>  the same, as a link (?server=<relay>: through that relay server)\n"
                         "  --shot <out.png>    save a picture of one frame, then quit\n"
                         "  --shot-frame <n>    which frame --shot saves (default 30); with --shot a frame\n"
                         "                      is a 60th of a second, held to that pace (--fast: not held;\n"
@@ -82,10 +95,19 @@ SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
                         "  --headless          any run without a window (GT4R_HEADLESS=1)\n"
                         "  --pace <n>          frames a second of a run without a window that goes by\n"
                         "                      the clock (default 60; display: its rate; off: not held)\n"
+                        "  --benchmark <file>  benchmark a host GT4RRPL2 replay deterministically, writing JSON\n"
+                        "                      to --benchmark-out <file> (--benchmark-warmup <n>,\n"
+                        "                      --benchmark-timeout <s>, --benchmark-settings canonical|inherit,\n"
+                        "                      --benchmark-music fixed|off|inherit, --msaa <n>, --render-scale <x>,\n"
+                        "                      --gles, --gles-driver)\n"
                         "  --no-gpu            2D screens only\n"
-                        "  --version           the version, then quit\n");
+                        "  GT4R_PROFILE=1      log a hierarchical frame profiler report on exit\n"
+                        "  --version           the version and what it was built from, then quit\n");
             return SDL_APP_SUCCESS;
         }
+    // A join link when a copy is already running: that copy opens it, and this one ends here.
+    for (int i = 1; i < argc; ++i)
+        if (gt3r::net::is_join_link(argv[i]) && gt3r::net::hand_over_join_link(argv[i])) return SDL_APP_SUCCESS;
     auto* app = new App();
     *state = app;
     return app->init(argc, argv) ? SDL_APP_CONTINUE : SDL_APP_FAILURE;

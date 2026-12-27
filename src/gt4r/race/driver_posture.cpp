@@ -98,6 +98,23 @@ Cockpit read_posture_cockpit(ByteSpan file, bool co_driver) {
     return c;
 }
 
+void move_to_other_side(Cockpit& c) {
+    const V3 move{-c.seat.x + -c.seat.x, f(0), f(0)};
+    c.wheel = c.wheel + move;
+    c.pedal[0] = c.pedal[0] + move;
+    c.pedal[1] = c.pedal[1] + move;
+    c.seat = c.seat + move;
+    for (V3* p : {&c.lever, &c.place_6c, &c.place_third}) p->x = -p->x;
+}
+
+bool seat_driver(std::vector<Cockpit>& seats, bool left) {
+    if (seats.empty()) return false;
+    const Cockpit& driver = seats[0];
+    if (driver.handlebars || driver.seat.x == f(0) || (driver.seat.x < f(0)) == left) return false;
+    for (Cockpit& c : seats) move_to_other_side(c);
+    return true;
+}
+
 DriverRecord blend_records(const DriverRecord& a, const DriverRecord& b, F t) {
     if (t == f(0)) return a;
     if (t == f(1)) return b;
@@ -249,6 +266,21 @@ F pedaling(F x) {
 
 } // namespace
 
+ModelBlock model_block(const Cockpit& c, const DriverRecord& r, bool co_driver, bool by_class) {
+    ModelBlock b;
+    b.wheel_angle = r.at(0x34);
+    const FigureClass cls = by_class ? figure_class(c.kind) : FigureClass::Whole;
+    if (co_driver || c.handlebars || cls == FigureClass::Board || c.style == 5) return b;
+    const LeverMotion m = lever_motion(c.style, r);
+    F s1, c1, s0, c0;
+    ee::sincos(m.across, s1, c1);
+    ee::sincos(m.along, s0, c0);
+    const F zero = f(0), one = f(1), ns1 = -s1;
+    b.lever = true;
+    b.lever_matrix = {c1, c0 * ns1, ns1 * ns1, zero, s1, c0 * c1, c1 * -s0, zero, zero, s0, c0, zero, zero, zero, zero, one};
+    return b;
+}
+
 PostureInput driving_posture(const Cockpit& c, const DriverRecord& r, V3 pos, V3 angles, bool co_driver, bool by_class) {
     const F zero = f(0), one = f(1);
     PostureInput in;
@@ -298,7 +330,7 @@ PostureInput driving_posture(const Cockpit& c, const DriverRecord& r, V3 pos, V3
     k.chest_offset_world = {zero, chest_up, zero};
     const int hand = set_places(p, c, V3{zero, seat_up, seat_back});
     p.lever[1] = turned_about(c.place_6c);
-    p.lever[2] = style == 3 ? turned_about({f(0.512999952f), f(1.02199996f), f(-0.104999997f)}) : turned_about(c.place_6c);
+    p.lever[2] = style == 3 ? turned_about(c.place_third) : turned_about(c.place_6c);
     if (!c.handlebars) {
         k.wrist_phase[0][hand] = r.at(0xB4);
         k.wrist_phase[1][hand] = r.at(0xCC);

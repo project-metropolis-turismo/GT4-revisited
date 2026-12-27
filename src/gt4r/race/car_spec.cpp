@@ -1,7 +1,12 @@
 #include "gt4r/race/car_spec.h"
 
-#include <cstring>
+#include "gt4r/formats/model/car_model.h"
+#include "vfs/vfs.h"
+
 #include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <numbers>
 
 namespace gt4r::race {
 
@@ -50,10 +55,11 @@ CarSpec read_car_spec(db::SpecDb& db, const std::string& car) {
         } else {
             ok = false;
         }
-        if (modify.size() >= 0x15 && rd16(modify, 0x02 + 2 * size_t(axle))) {
+        if (modify.size() >= 0x15) {
+            // (A tread of 0: one wheel in the middle, the three-wheelers' front.)
             const float tread = float(rd16(modify, 0x02 + 2 * size_t(axle))) * 0.001f;
             const float offset = float(std::int8_t(modify[0x13 + size_t(axle)])) * 0.001f;
-            s.half_track[axle] = (tread - 2 * offset) * 0.5f;
+            s.half_track[axle] = std::max(0.0f, (tread - 2 * offset) * 0.5f);
         } else if (chassis.size() >= 0x16 && rd16(chassis, 0x12 + 2 * size_t(axle))) {
             // The width across the tires' outer faces, less a tire's width.
             s.half_track[axle] = (float(rd16(chassis, 0x12 + 2 * size_t(axle))) * 0.001f - s.tire_width[axle]) * 0.5f;
@@ -72,6 +78,31 @@ CarSpec read_car_spec(db::SpecDb& db, const std::string& car) {
     }
     s.from_database = ok;
     return s;
+}
+
+CarIconSize CarIconSize::read(ByteSpan chassis, ByteSpan racing_modify) {
+    auto dimension = [](ByteSpan row, size_t offset, float& meters) {
+        if (row.size() < offset + 2) return;
+        if (const u16 mm = rd16(row, offset)) meters = float(mm) / 1000;
+    };
+    CarIconSize size;
+    dimension(chassis, 0x00, size.length);      // 0x445D90
+    dimension(chassis, 0x02, size.height);      // 0x445DC0
+    dimension(racing_modify, 0x06, size.width); // 0x445DF0
+    return size;
+}
+
+float CarIconSize::yaw_degrees() const {
+    // 0x394100: fit the car across the picture plane, turning further toward head-on for long, wide cars.
+    constexpr float half = 128.0f / kUnitsPerMeter / 2, minimum = 158;
+    const float half_length = length / 2, half_width = width / 2;
+    const float d2 = half_length * half_length + half_width * half_width;
+    if (d2 <= half * half) return minimum;
+    const float root = std::sqrt(d2 - half * half) * half_length;
+    float c = (half_width * half + root) / d2;
+    if (c > 1 || c < -1) c = (half_width * half - root) / d2;
+    const float angle = std::acos(std::clamp(c, -1.0f, 1.0f)) * 180 / std::numbers::pi_v<float>;
+    return std::max(minimum, (180 - angle) * 1.05f);
 }
 
 std::optional<std::array<float, 4>> car_box(db::SpecDb& db, const std::string& car) {
@@ -133,6 +164,31 @@ std::array<u32, 4> paint_chip(db::SpecDb& db, const std::string& car, u32 paint)
         if (!(out[0] & 0x1000000u)) out[0] = u32(r[0x24]) | u32(r[0x25]) << 8 | u32(r[0x26]) << 16 | 0x1000000u; // (Prologue's: one color)
     }
     return out;
+}
+
+int open_top_kind(db::SpecDb& db, const std::string& car) {
+    const db::Labels* cars = db.labels("GENERIC_CAR");
+    const db::Table* rows = db.table("GENERIC_CAR");
+    if (!cars || !rows) return 0;
+    const std::optional<u32> id = cars->id(car);
+    if (!id) return 0;
+    const ByteSpan r = rows->row(*id);
+    return r.size() > 0x14 ? r[0x14] : 0;
+}
+
+bool open_body(int kind, size_t cars, bool dirt_course, bool split_screen) {
+    if (kind >= 2) return true;
+    return kind == 1 && cars < 3 && !dirt_course && !split_screen;
+}
+
+std::optional<Bytes> read_race_body(const gt3r::Vfs& vfs, const std::string& path, bool spec_ii) {
+    auto file = vfs.read(path);
+    if (!spec_ii || path != "car/open/jay_0001" || !file || vfs.source_of(path) != "disc" || !car::CarFile::is_car(*file)) return file;
+    // Spec II duplicates the driverless lod body here. Restore the open car's cockpit kind in the race copy
+    // so the character choice and the pose both use the classic driver (docs/formats/spec_ii.md).
+    const car::CarFile c = car::CarFile::parse(*file);
+    if (!c.driver && c.info && u64(c.info) + 4 <= file->size() && (*file)[c.info + 2] == 0) (*file)[c.info + 2] = 6;
+    return file;
 }
 
 RailCar rail_car(const CarSpec& spec) {

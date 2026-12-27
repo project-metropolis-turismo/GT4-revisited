@@ -43,6 +43,8 @@ bool vertical_list(const LiveWidget& box) { return box.data.number("direction") 
 bool taking(Runtime& rt) {
     const script::Value mask = rt.vm().attribute(rt.context(), "event_mask");
     if (mask.is_number() && mask.as_float() == 0) return false;
+    const int phase = transition_phase(rt.vm().attribute(rt.context(), "transition"));
+    if (phase == 0 || phase == 1) return false; // (a cross transition has no cover: Runtime::page_hidden)
     return rt.fade_cover() <= 0 && rt.current_page() != nullptr;
 }
 
@@ -103,6 +105,7 @@ PointerHit hit_in(Runtime& rt, const std::vector<DrawnBox>& drawn, const std::ve
                 const bool reachable = !rows.empty() && can.count(rows[size_t(std::clamp(up->index(), 0, int(rows.size()) - 1))].get());
                 if (!reachable) continue;
                 out.kind = PointerHit::Kind::SelectRow, out.box = up->self(), out.row = row_in(*up, *w);
+                if (out.row != up->index() && up->row_disabled(out.row)) return PointerHit{}; // (one the keys pass over)
                 out.widget = const_cast<LiveWidget*>(w)->self();
                 return out;
             }
@@ -307,6 +310,22 @@ PointerHit pointer_hit(Runtime& rt, const std::vector<DrawnBox>& drawn, float x,
     return hit_in(rt, drawn, focus_candidates(*page, false), x, y);
 }
 
+bool pointer_car_view(Runtime& rt, const std::vector<DrawnBox>& drawn, float x, float y) {
+    const LiveWidget* page = rt.current_page();
+    if (!page || !page->members.count("zoom_range") || !page->members.count("onTick") || !taking(rt)) return false;
+    if (pointer_hit(rt, drawn, x, y).kind != PointerHit::Kind::None) return false;
+    // The car fills the page behind its controls. Leave even the gaps between thumbnails to their list.
+    for (auto it = drawn.rbegin(); it != drawn.rend(); ++it) {
+        if (!it->widget || !inside(it->box, x, y) || it->alive.expired()) continue;
+        const LiveWidget& w = *it->widget;
+        if (w.is("ScrollBox") || w.is("ListBox") || is_select_box(w)) return false;
+        if (w.is("CarFace"))
+            for (const LiveWidget* up = w.parent_widget(); up; up = up->parent_widget())
+                if (up == page) return true;
+    }
+    return false;
+}
+
 bool pointer_hover(Runtime& rt, const std::vector<DrawnBox>& drawn, float x, float y) {
     if (!taking(rt) || open_bar(rt)) return false;
     const PointerHit h = pointer_hit(rt, drawn, x, y);
@@ -350,21 +369,18 @@ bool pointer_tap(Runtime& rt, const std::vector<DrawnBox>& drawn, float x, float
     }
     // On what has the focus: a bar moves toward the tap (its keys along it) while its value changes by them, else Accept.
     const LiveWidget& w = *h.widget;
-    if (h.kind == PointerHit::Kind::Widget && (w.is("SliderBar") || w.is("ScaleBar"))) {
-        const bool popup_mode = w.is("SliderBar") ? w.data.number("popup") != 0 : w.child("popup") != nullptr;
-        if (!popup_mode || popup_open(w)) {
-            const bool along_x = w.is("SliderBar") ? w.data.number("direction") == 0 : w.data.number("horizontal") != 0;
-            const W popup = popup_mode ? w.child("popup") : nullptr;
-            const W pinch = popup ? popup->child("pinch") : w.child("pinch");
-            const Rect at = pinch ? pinch->screen_rect() : w.screen_rect();
-            const float mid = along_x ? at.x + at.w / 2 : at.y + at.h / 2, p = along_x ? x : y;
-            const float half = std::max(along_x ? at.w / 2 : at.h / 2, 4.0f);
-            if (std::fabs(p - mid) > half) {
-                rt.key(along_x ? (p < mid ? Key::Left : Key::Right) : (p < mid ? Key::Up : Key::Down));
-                return true;
-            }
-            if (!popup_mode) return true; // (on the pinch: nothing to move)
+    if (h.kind == PointerHit::Kind::Widget && bar_pointable(w)) {
+        const bool along_x = w.is("SliderBar") ? w.data.number("direction") == 0 : w.data.number("horizontal") != 0;
+        const W popup = popup_open(w) ? w.child("popup") : nullptr;
+        const W pinch = popup ? popup->child("pinch") : w.child("pinch");
+        const Rect at = pinch ? pinch->screen_rect() : w.screen_rect();
+        const float mid = along_x ? at.x + at.w / 2 : at.y + at.h / 2, p = along_x ? x : y;
+        const float half = std::max(along_x ? at.w / 2 : at.h / 2, 4.0f);
+        if (std::fabs(p - mid) > half) {
+            rt.key(along_x ? (p < mid ? Key::Left : Key::Right) : (p < mid ? Key::Up : Key::Down));
+            return true;
         }
+        if (!popup) return true; // (on the pinch: nothing to move)
     }
     rt.key(Key::Accept);
     return true;
@@ -383,10 +399,28 @@ bool pointer_drag(Runtime& rt, const std::vector<DrawnBox>& drawn, PointerDrag& 
     if (!drag.started) {
         drag = {};
         drag.started = true;
-        if (taking(rt)) drag.box = list_at(rt, drawn, x0, y0, false);
-        if (taking(rt) && !drag.box.lock()) drag.pan = scroll_window_at(rt, drawn, x0, y0);
+        // A bar whose keys move it now (no popup, or its popup open): the focus there and the value following the point. Any
+        // other bar (its popup closed) leaves the drag to the list or the scroll window under it.
+        if (taking(rt)) {
+            const PointerHit h = pointer_hit(rt, drawn, x0, y0);
+            if (h.kind == PointerHit::Kind::Widget && bar_pointable(*h.widget)) {
+                if (!is_focus(rt, h)) focus_on(rt, h.widget);
+                drag.bar = h.widget, drag.on_bar = true;
+            }
+        }
+        if (taking(rt) && !drag.on_bar) drag.box = list_at(rt, drawn, x0, y0, false);
+        if (taking(rt) && !drag.on_bar && !drag.box.lock()) drag.pan = scroll_window_at(rt, drawn, x0, y0);
         drag.left = 0;
         drag.x = x0, drag.y = y0;
+    }
+    if (drag.on_bar) {
+        if (const W bar = drag.bar.lock(); bar && taking(rt) && bar_pointable(*bar)) bar_point(rt, *bar, x, y);
+        if (end) drag = {};
+        return true;
+    }
+    if (!drag.box.lock() && !drag.pan.lock()) {
+        if (end) drag = {};
+        return false;
     }
     const W box = drag.box.lock();
     bool used = false;

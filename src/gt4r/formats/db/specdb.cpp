@@ -1,12 +1,17 @@
 #include "gt4r/formats/db/specdb.h"
 
+#include "gt4r/formats/course/course_recipe.h"
+
 #include "gt4r/formats/db/mod_cars.h"
 #include "gt4r/formats/db/mod_makers.h"
+#include "gt4r/formats/db/mod_wheels.h"
+#include "gt4r/formats/db/mod_events.h"
 #include "gt4r/formats/db/specdb_prologue.h"
 
 #include "base/log.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstring>
 
 namespace gt4r::db {
@@ -215,9 +220,27 @@ SpecDb::SpecDb(Reader read, const Lister& list, std::string language) : read_(st
             break;
         }
     if (folder_.empty()) throw FormatError("This disc has no car database (specdb/).");
+    // Prologue's Traditional Chinese release has Japan's set and its own, and its start-up script takes its own (config-prologue:
+    // region "tw"): known by its narration, the release's alone.
+    if (const std::string own = "GT4_PROLOGUE_TW1000/"; prologue::is_prologue_folder(folder_)) {
+        const auto has = [&](const std::string& folder, const std::string& name) {
+            const std::vector<std::string> names = list(folder);
+            return std::find(names.begin(), names.end(), name) != names.end();
+        };
+        if (has("specdb", own) && has("narration", "tw/") && !has("narration", "jp/")) folder_ = "specdb/" + own;
+    }
     prologue_ = prologue::is_prologue_folder(folder_);
     for (const std::string& name : list(folder_))
         if (name.size() > 4 && name.compare(name.size() - 4, 4, ".dbt") == 0) names_.push_back(name.substr(0, name.size() - 4));
+    language_ = names_of(language_);
+}
+
+std::string SpecDb::names_of(const std::string& language) const {
+    const auto has = [&](const std::string& l) { return std::find(names_.begin(), names_.end(), "CAR_NAME_" + l) != names_.end(); };
+    if (prologue_ || has(language)) return language;
+    for (const char* other : {"japanese", "american"})
+        if (has(other)) return other;
+    return language;
 }
 
 SpecDb::~SpecDb() = default;
@@ -243,9 +266,11 @@ const ModMakers& SpecDb::mod_makers() {
 }
 
 std::optional<ModPicture> SpecDb::mod_picture(std::string_view path) {
+    if (mods_state_ == 1) return std::nullopt; // (the mods being worked out read the disc's pictures: has_file)
+    if (const std::optional<ModPicture> p = mod_events().picture(path)) return p;
     if (const std::optional<ModCars::Picture> p = mod_cars().picture(path)) return ModPicture{p->disc, p->png};
     if (const std::optional<ModCars::Picture> p = mod_makers().picture(path)) return ModPicture{p->disc, p->png};
-    return std::nullopt;
+    return mod_wheels().picture(path);
 }
 
 // The mods' cars are worked out from the tables as the disc has them; then what they add goes into every table, label list
@@ -265,18 +290,109 @@ void SpecDb::prepare_mods() {
                 m = ModCars();
             }
     mods_ = std::make_unique<ModCars>(std::move(m));
+    if (!prologue_)
+        if (const std::optional<Bytes> list = read_("mods/.cars"); list && !list->empty())
+            read_mod_courses(std::string_view(reinterpret_cast<const char*>(list->data()), list->size()));
+    // (before the events, whose races may be on them: into what is read already, then into each as it is read)
     for (auto& [name, t] : tables_)
-        if (t) mods_->extend(name, *t);
+        if (t) extend_courses(name, *t);
     for (auto& [name, l] : labels_)
-        if (l) mods_->extend(name, *l);
+        if (l) extend_courses(name, *l);
+    courses_ready_ = true;
+    // The mods' wheels: against the disc's WHEEL labels and row size.
+    ModWheels w;
+    if (!prologue_) try {
+            std::optional<Labels> disc_labels;
+            if (const std::optional<Bytes> file = read_(folder_ + "WHEEL.idi")) disc_labels = Labels::parse(*file);
+            size_t row_size = 0;
+            if (const auto it = tables_.find("WHEEL"); it != tables_.end() && it->second) row_size = it->second->row_size();
+            else if (const std::optional<Bytes> file = read_(folder_ + "WHEEL.dbt")) row_size = Table::parse(*file).row_size();
+            w = ModWheels::build(read_, disc_labels ? &*disc_labels : nullptr, row_size);
+            for (const ModWheelStatus& s : w.statuses())
+                if (!s.loaded()) LOG_WARN("Mod wheel %s (%s): %s", s.label.c_str(), s.mod.c_str(), s.error.c_str());
+        } catch (const std::exception& e) {
+            LOG_WARN("Mod wheels: %s", e.what());
+            w = ModWheels();
+        }
+    wheels_ = std::make_unique<ModWheels>(std::move(w));
+    for (auto& [name, t] : tables_)
+        if (t) mods_->extend(name, *t), wheels_->extend(name, *t);
+    for (auto& [name, l] : labels_)
+        if (l) mods_->extend(name, *l), wheels_->extend(name, *l);
     for (auto& [name, s] : strings_)
         if (s) mods_->extend(name, *s);
+    // The mods' events, worked out on the tables as they stand now (mod cars in), then added to every table read and to come.
+    ModEvents ev;
+    if (!prologue_)
+        if (const std::optional<Bytes> list = read_("mods/.cars"); list && !list->empty()) try {
+                ev = ModEvents::build(*this, std::string_view(reinterpret_cast<const char*>(list->data()), list->size()));
+                for (const ModEventStatus& s : ev.statuses())
+                    if (s.loaded()) LOG_INFO("Mod event %s (%s): loaded", s.series.c_str(), s.mod.c_str());
+                    else LOG_WARN("Mod event %s (%s): %s", s.series.c_str(), s.mod.c_str(), s.error.c_str());
+            } catch (const std::exception& e) {
+                LOG_WARN("Mod events: %s", e.what());
+                ev = ModEvents();
+            }
+    events_ = std::make_unique<ModEvents>(std::move(ev));
+    for (auto& [name, t] : tables_)
+        if (t) events_->extend(name, *t);
+    for (auto& [name, l] : labels_)
+        if (l) events_->extend(name, *l);
     mods_state_ = 2;
+    warn_dealers();
+}
+
+// Each mod car for sale whose brand no dealer's list has: the warning the menus give it as they put it on its maker's
+// (mod_car_dealer), from the dealers' lists file alone (one script file read, not run).
+void SpecDb::warn_dealers() {
+    if (dealer_lists_.empty() || !mods_ || mods_->empty()) return;
+    const std::optional<Bytes> file = read_(dealer_lists_);
+    if (!file) return;
+    DealerLists lists;
+    try {
+        lists = DealerLists::read(*file);
+    } catch (const std::exception& e) {
+        LOG_WARN("Mod cars' dealers: %s: %s", dealer_lists_.c_str(), e.what());
+        return;
+    }
+    std::map<int, std::string> makers = makers_, brands = tuners_;
+    for (const ModMakerDef& m : mod_makers().makers()) makers[m.maker] = m.key, brands[m.tuner] = m.key;
+    const Table* cars = table("GENERIC_CAR");
+    const Labels* labels = this->labels("GENERIC_CAR");
+    if (!cars || !labels) return;
+    for (const std::string& label : mods_->labels()) {
+        const ModCarDef* def = mods_->def(label);
+        const std::optional<u32> id = labels->id(label);
+        const ByteSpan row = id ? cars->row(*id) : ByteSpan();
+        if (!def || !def->for_sale || row.size() < 0x18) continue;
+        const auto m = makers.find(row[0x0F]);
+        const auto b = brands.find(row[0x10]);
+        const std::string maker = m != makers.end() ? m->second : std::string();
+        const std::string brand = b != brands.end() ? b->second : std::string();
+        const gt3r::data::DealerChoice c = mod_car_dealer(
+            brand, maker, [&](const std::string& key) { return lists.new_or_legend.count(key) > 0; },
+            [&](const std::string& key) { return lists.complete.count(key) > 0; });
+        if (!c.warning.empty()) mods_->warn(label, c.warning);
+    }
+}
+
+const ModEvents& SpecDb::mod_events() {
+    prepare_mods();
+    return *events_;
+}
+
+const ModWheels& SpecDb::mod_wheels() {
+    prepare_mods();
+    return *wheels_;
 }
 
 const ModCars& SpecDb::mod_cars() {
     prepare_mods();
     return *mods_;
+}
+
+void SpecDb::warn_mod_car(const std::string& label, const std::string& warning) {
+    if (mods_) mods_->warn(label, warning);
 }
 
 std::vector<std::string> SpecDb::add_mod_cars() {
@@ -304,6 +420,7 @@ std::vector<std::string> SpecDb::add_mod_cars() {
     std::vector<std::string> added = more.labels();
     mods_->merge(std::move(more));
     mods_state_ = 2;
+    warn_dealers();
     return added;
 }
 
@@ -354,6 +471,8 @@ std::optional<Bytes> SpecDb::race_file(u32 race_row) {
     prepare_mods();
     if (mods_)
         if (std::optional<Bytes> f = mods_->race_file(race_row)) return f;
+    if (events_)
+        if (std::optional<Bytes> f = events_->race_file(race_row)) return f;
     char name[40];
     std::snprintf(name, sizeof name, "RACES/%08X%08X", 35u, race_row);
     return read_(folder_ + name);
@@ -368,6 +487,9 @@ const Table* SpecDb::table(const std::string& name) {
         if (const std::optional<Bytes> file = read_(folder_ + file_name + ".dbt")) t = Table::parse(*file);
         if (t && prologue_) t = prologue::to_gt4(name, *t, *this);
         if (t && mods_) mods_->extend(name, *t);
+        if (t && wheels_) wheels_->extend(name, *t);
+        if (t && events_) events_->extend(name, *t);
+        if (t && courses_ready_) extend_courses(name, *t);
         it = tables_.emplace(name, std::move(t)).first;
     }
     return it->second ? &*it->second : nullptr;
@@ -381,6 +503,9 @@ const Labels* SpecDb::labels(const std::string& name) {
         if (const std::optional<Bytes> file = read_(folder_ + (prologue_ ? prologue::file_name(name) : name) + ".idi")) l = Labels::parse(*file);
         if (l && prologue_) l = prologue::to_gt4(std::move(*l));
         if (l && mods_) mods_->extend(name, *l);
+        if (l && wheels_) wheels_->extend(name, *l);
+        if (l && events_) events_->extend(name, *l);
+        if (l && courses_ready_) extend_courses(name, *l);
         it = labels_.emplace(name, std::move(l)).first;
     }
     return it->second ? &*it->second : nullptr;
@@ -402,6 +527,22 @@ const Strings* SpecDb::strings(const std::string& name) {
 // COURSE_NAME_<language> rows one. The rows have the ids of GENERIC_CAR's and COURSE's.
 // CAR_VARIATION_<language> rows start with the id of the car's rows in VARIATION<language>, one
 // row per paint, labelled "<model>_<n>".
+
+std::string SpecDb::paint_model(const std::string& language, u32 group) {
+    const Labels* labelled = labels("VARIATION" + language);
+    const std::string* label = labelled ? labelled->label(group) : nullptr;
+    if (!label) return {};
+    // The program reads the files' name from the row's first word, a number of the language's strings (0x307970 in SCUS-97436).
+    // The label is that name and the paint's number; a row may be labelled with the name alone (Spec II's fpv_0003). A mod
+    // car's row keeps its donor's number: its label names its own files.
+    const Table* paints = table("VARIATION" + language);
+    const Strings* pool = strings(language + "_StrDB");
+    size_t first = 0;
+    if (paints && pool && paints->rows(group, first))
+        if (const ByteSpan row = paints->row_at(first); row.size() >= 4 && pool->at(rd32(row, 0)) == *label) return *label;
+    return label->substr(0, label->rfind('_'));
+}
+
 std::vector<CarEntry> SpecDb::cars() {
     std::vector<CarEntry> out;
     const Labels* l = labels("GENERIC_CAR");
@@ -409,18 +550,17 @@ std::vector<CarEntry> SpecDb::cars() {
     const Strings* pool = strings(language_ + "_StrDB");
     const Table* car_paints = table("CAR_VARIATION_" + language_);
     const Table* paints = table("VARIATION" + language_);
-    const Labels* paint_labels = labels("VARIATION" + language_);
     if (!l) return out;
     for (const auto& [label, id] : l->entries) {
         CarEntry c{id, label, {}, {}, 0};
         if (names && pool)
             if (const ByteSpan row = names->row(id); row.size() >= 4) c.name = pool->at(rd32(row, 0));
-        if (car_paints && paints && paint_labels)
+        if (car_paints && paints)
             if (const ByteSpan row = car_paints->row(id); row.size() >= 4) {
                 const u32 group = rd32(row, 0);
                 size_t first = 0;
                 c.paints = u32(paints->rows(group, first));
-                if (const std::string* pl = paint_labels->label(group)) c.model = pl->substr(0, pl->rfind('_'));
+                c.model = paint_model(language_, group);
             }
         out.push_back(std::move(c));
     }
@@ -438,6 +578,21 @@ std::optional<u32> SpecDb::default_part(const std::string& car_label, u32 table_
     for (size_t o = 0; o + 8 <= row.size(); o += 8)
         if (rd32(row, o + 4) == table_id && rd32(row, o) != 0xFFFFFFFFu) return rd32(row, o);
     return std::nullopt;
+}
+
+u32 SpecDb::description_id(const std::string& car_label) {
+    // (The name table's labels: it has rows for a few cars GENERIC_CAR lacks; the ids are the same.) The language's own table,
+    // else Japan's: on Japan's disc only CAR_NAME_japanese carries the numbers (CAR_NAME_american's +0x0C is 0).
+    auto in = [&](const std::string& language) -> u32 {
+        const Table* names = table("CAR_NAME_" + language);
+        std::optional<u32> id;
+        if (const Labels* l = names ? labels("CAR_NAME_" + language) : nullptr) id = l->id(car_label);
+        if (const Labels* l = names && !id ? labels("GENERIC_CAR") : nullptr) id = l->id(car_label);
+        const ByteSpan row = id ? names->row(*id) : ByteSpan{};
+        return row.size() >= 16 ? rd32(row, 12) : 0;
+    };
+    const u32 own = in(language_);
+    return own != 0 || language_ == "japanese" ? own : in("japanese");
 }
 
 // CHASSIS (table 6) rows, u16 millimetres: +0x00 length, +0x02 height, +0x04 wheelbase, +0x06 weight
@@ -480,6 +635,96 @@ bool SpecDb::car_wheels(const std::string& car_label, WheelLayout& out) {
     return out.wheelbase > 0;
 }
 
+void SpecDb::read_mod_courses(std::string_view list) {
+    mod_courses_.clear(), mod_course_rows_.clear();
+    std::optional<Labels> disc_labels;
+    std::optional<Table> disc_rows;
+    if (const std::optional<Bytes> f = read_(folder_ + "COURSE.idi")) disc_labels = Labels::parse(*f);
+    if (const std::optional<Bytes> f = read_(folder_ + "COURSE.dbt")) disc_rows = Table::parse(*f);
+    if (!disc_labels || !disc_rows || disc_rows->size() == 0) return;
+    std::set<u32> ids;
+    for (const auto& [label, id] : disc_labels->entries) ids.insert(id);
+    std::vector<ModCourse> found;
+    for (size_t at = 0; at < list.size();) {
+        size_t end = list.find('\n', at);
+        if (end == std::string_view::npos) end = list.size();
+        const std::string_view line = list.substr(at, end - at);
+        at = end + 1;
+        const size_t tab = line.find('\t');
+        if (tab == std::string_view::npos) continue;
+        ModCourse c;
+        c.mod = std::string(line.substr(0, tab)), c.file = std::string(line.substr(tab + 1));
+        const size_t slash = c.file.find_last_of('/');
+        if (slash == std::string::npos || slash < 8 || c.file.compare(slash - 8, 8, "/courses") != 0 || !gt3r::to_lower(c.file).ends_with(".ini")) continue;
+        c.label = c.file.substr(slash + 1, c.file.size() - slash - 5);
+        c.name = c.label;
+        found.push_back(std::move(c));
+    }
+    // The last mod of the list first: of two mods' courses of a label its files win (gt3r::Vfs), so its INI does.
+    std::set<std::string> taken;
+    for (auto it = found.rbegin(); it != found.rend(); ++it) {
+        ModCourse& c = *it;
+        try {
+            const std::optional<gt3r::IniDocument> ini = gt3r::course::load_course_ini(c.file);
+            if (!ini) throw FormatError("cannot read it");
+            if (const std::optional<std::string> n = ini->get("course", "name"); n && !n->empty()) c.name = *n;
+            if (disc_labels->id(c.label)) throw FormatError("the disc has a course " + c.label);
+            if (!taken.insert(c.label).second) throw FormatError("a mod of higher priority has a course " + c.label);
+            c.weather = gt3r::course::course_weather(*ini);
+            // The row: its base's (a disc course by its label), else Tsukuba's: a paved circuit with a rolling start, fuel and B-spec.
+            const std::optional<u32> circuit = disc_labels->id("tsukuba");
+            ByteSpan row = circuit ? disc_rows->row(*circuit) : disc_rows->row_at(0);
+            bool has_base = false; // a course of the disc
+            if (const std::optional<std::string> base = ini->get("course", "base"); base && !gt3r::course::recipe_value_is_file(*base)) {
+                const std::optional<u32> id = disc_labels->id(*base);
+                if (!id) throw FormatError("base: there is no course '" + *base + "'");
+                row = disc_rows->row(*id), has_base = true;
+            }
+            Bytes r(row.begin(), row.end());
+            const std::optional<u8> surface = course::mod_course_surface(*ini, has_base && r.size() > 0x10 ? std::optional<u8>(r[0x10]) : std::nullopt);
+            if (surface && r.size() > 0x10) r[0x10] = *surface;
+            // The most cars on it (+0x11), the player's included: its own, else its base course's; 6 without one.
+            if (r.size() > 0x11) {
+                if (const std::optional<std::string> n = ini->get("course", "cars")) {
+                    int cars = 0;
+                    const auto [end_at, ec] = std::from_chars(n->data(), n->data() + n->size(), cars);
+                    if (ec != std::errc() || end_at != n->data() + n->size() || cars < 1 || cars > 6) throw FormatError("cars: 1 to 6, not '" + *n + "'");
+                    r[0x11] = u8(cars);
+                } else if (!has_base) r[0x11] = 6;
+            }
+            // (from the label, as a mod car's: a recording keeps its course by this number, whatever mods come and go)
+            c.id = mod_row_id(c.label, "COURSE", 0);
+            while (!ids.insert(c.id).second) c.id = 0x40000000u | ((c.id + 1) & 0x3FFFFFFFu);
+            mod_course_rows_.emplace_back(c.id, std::move(r));
+        } catch (const std::exception& e) {
+            c.error = e.what();
+            LOG_WARN("Mod course %s (%s): %s", c.label.c_str(), c.mod.c_str(), c.error.c_str());
+        }
+    }
+    mod_courses_ = std::move(found);
+}
+
+void SpecDb::extend_courses(const std::string& name, Table& t) const {
+    if (name == "COURSE" && !mod_course_rows_.empty()) t.add_rows(mod_course_rows_);
+}
+
+void SpecDb::extend_courses(const std::string& name, Labels& l) const {
+    if (name != "COURSE") return;
+    for (const ModCourse& c : mod_courses_)
+        if (c.id) l.entries.emplace_back(c.label, c.id);
+}
+
+const std::vector<SpecDb::ModCourse>& SpecDb::mod_courses() {
+    prepare_mods();
+    return mod_courses_;
+}
+
+gt3r::course::CourseWeather SpecDb::course_weather(const std::string& label) {
+    for (const ModCourse& c : mod_courses())
+        if (c.id && c.label == label) return c.weather;
+    return {};
+}
+
 std::vector<CourseEntry> SpecDb::courses() {
     std::vector<CourseEntry> out;
     const Labels* l = labels("COURSE");
@@ -490,10 +735,52 @@ std::vector<CourseEntry> SpecDb::courses() {
         CourseEntry c{id, label, {}};
         if (names && pool)
             if (const ByteSpan row = names->row(id); row.size() >= 4) c.name = pool->at(rd32(row, 0));
+        for (const ModCourse& m : mod_courses_)
+            if (m.id == id && m.label == label) c.name = m.name;
         out.push_back(std::move(c));
     }
     std::sort(out.begin(), out.end(), [](const CourseEntry& a, const CourseEntry& b) { return a.id < b.id; });
     return out;
 }
+
+std::string SpecDb::short_car_name(u32 car_id, const std::string& name, const std::string& wanted) {
+    const std::string language = names_of(wanted);
+    const auto blank = [](const std::string& s) { return s.find_first_not_of(' ') == std::string::npos; };
+    std::string short_name;
+    const size_t at = prologue() ? 12 : 8;
+    const Table* t = table("CAR_NAME_" + language);
+    const Strings* pool = strings(language + "_StrDB");
+    if (t && pool)
+        if (const ByteSpan row = t->row(car_id); row.size() >= at + 4) {
+            short_name = pool->at(rd32(row, at));
+            if (blank(short_name)) short_name = pool->at(rd32(row, 0));
+        }
+    if (!blank(short_name)) return short_name;
+    for (const char* lang : {"american", "british", "japanese", "french", "german", "italian", "spanish"}) {
+        const Table* other = table(std::string("CAR_NAME_") + lang);
+        const Strings* other_pool = strings(std::string(lang) + "_StrDB");
+        if (!other || !other_pool) continue;
+        const ByteSpan row = other->row(car_id);
+        if (row.size() < 12 || other_pool->at(rd32(row, 0)) != name) continue;
+        short_name = other_pool->at(rd32(row, 8));
+        return blank(short_name) ? std::string() : short_name;
+    }
+    return {};
+}
+
+std::string names_language(const std::string& code) {
+    if (code == "JP") return "japanese";
+    if (code == "GB" || code == "PT") return "british";
+    if (code == "FR") return "french";
+    if (code == "DE") return "german";
+    if (code == "IT") return "italian";
+    if (code == "ES") return "spanish";
+    if (code == "KR") return "korean";
+    if (code == "CN") return "chinese";
+    if (code == "TW") return "big5";
+    return "american";
+}
+
+std::string prologue_names_language(const std::string& region) { return region == "tw" ? "big5" : "japanese"; }
 
 } // namespace gt4r::db

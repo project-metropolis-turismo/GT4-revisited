@@ -126,8 +126,8 @@ TEST(menu_actors_of_faces) {
     CHECK(near(face->data.number("rotate"), 90));
 }
 
-// The cross transition: its out half takes no time; coming in, the pages from twice their size
-// and invisible to their own size in 31 pictures.
+// The cross transition: its out half takes no time unless the app holds it for the page; coming
+// in, the pages from twice their size and invisible to their own size in 31 pictures.
 TEST(menu_cross_transition) {
     menu::Runtime rt([](const std::string&) -> std::optional<Bytes> { return std::nullopt; });
     script::Vm& vm = rt.vm();
@@ -146,6 +146,35 @@ TEST(menu_cross_transition) {
     p = menu::transition_picture(vm.attribute(rt.context(), "transition"));
     CHECK(near(p.page_opacity, 1) && near(p.page_scale, 1));
 
+    // Going out and waiting the pages are frozen under the trail; it waits for the page as long as the app says
+    // it is not ready, then comes in.
+    bool ready = false;
+    rt.transition_ready = [&ready] { return ready; };
+    call(vm, t, "panOutIn", {rt.context()});
+    p = menu::transition_picture(vm.attribute(rt.context(), "transition"));
+    CHECK(p.frozen && p.trail && p.trail_black && near(p.trail_ratio, 0.5f));
+    for (int i = 0; i < 10; ++i) rt.update();
+    p = menu::transition_picture(vm.attribute(rt.context(), "transition"));
+    CHECK(p.frozen && near(p.page_opacity, 1));
+    ready = true;
+    rt.update();
+    p = menu::transition_picture(vm.attribute(rt.context(), "transition"));
+    CHECK(!p.frozen && p.trail && near(p.page_opacity, 0) && near(p.page_scale, 2));
+    rt.transition_ready = nullptr;
+    for (int i = 0; i < 40; ++i) rt.update();
+
+    // Several steps before the next picture (a slow one caught up with): it is not out, where the next page opens, until
+    // the page it leaves has been drawn.
+    bool shown = false;
+    rt.transition_shown = [&shown] { return shown; };
+    call(vm, t, "panOutIn", {rt.context()});
+    for (int i = 0; i < 4; ++i) rt.update();
+    CHECK(menu::transition_phase(vm.attribute(rt.context(), "transition")) == 0);
+    shown = true;
+    rt.update();
+    CHECK(menu::transition_phase(vm.attribute(rt.context(), "transition")) == 1);
+    rt.transition_shown = nullptr;
+
     // The block one holds the screen in 32 x 24 blocks, the left side going first.
     const script::Value b = call(vm, vm.lookup("menu"), "MBlockTransition");
     assign(vm, rt.context(), "transition", b);
@@ -153,6 +182,166 @@ TEST(menu_cross_transition) {
     p = menu::transition_picture(vm.attribute(rt.context(), "transition"));
     CHECK(p.blocks && p.blocks->size() == 32 * 24 && p.capture);
     if (p.blocks) CHECK((*p.blocks)[0] < (*p.blocks)[31] && (*p.blocks)[0] >= 1);
+}
+
+// A page taken directly from the stack keeps its identity when the stack changes.
+TEST(menu_page_taken_from_its_stack) {
+    menu::Runtime rt([](const std::string&) -> std::optional<Bytes> { return std::nullopt; });
+    const auto project = rt.start_layout(menu::parse_layout(std::string_view(R"(Project {
+    name string {"TestProject"}
+    children [2] {
+        RootWindow { name string {"Map"} }
+        RootWindow { name string {"Shop"} }
+    }
+})")));
+    const auto map = project->child("Map"), shop = project->child("Shop");
+    rt.open_page(map, true);
+    rt.open_page(shop, false);
+    CHECK(rt.open_pages().size() == 2);
+    if (rt.open_pages().size() != 2) return;
+    rt.close_page(rt.open_pages().front());
+    CHECK(!rt.log().empty() && rt.log().back() == "page Map closed");
+    CHECK(rt.open_pages().size() == 1 && rt.current_page() == shop.get());
+    rt.open_page(map, false);
+    CHECK(rt.open_pages().size() == 2);
+    if (rt.open_pages().size() != 2) return;
+    rt.open_page(rt.open_pages().front(), true);
+    CHECK(rt.open_pages().size() == 1 && rt.current_page() == shop.get());
+}
+
+// A page opened behind a transition: its music is asked for, and keys are taken, only as the transition comes in (issue #535).
+TEST(menu_transition_holds_keys_and_music) {
+    menu::Runtime rt([](const std::string&) -> std::optional<Bytes> { return std::nullopt; });
+    script::Vm& vm = rt.vm();
+    const std::shared_ptr<menu::LiveWidget> project = rt.start_layout(menu::parse_layout(std::string_view(R"(Project {
+    name string {"TestProject"}
+    children [3] {
+        RootWindow { name string {"Dialog"} bgm string {"keep"} }
+        RootWindow { name string {"Map"} bgm string {"MAP"} }
+        RootWindow { name string {"Shop"} bgm string {"SHOP"} }
+    }
+})")));
+    auto music = [&rt] { return rt.sound_calls().empty() ? std::string() : rt.sound_calls().back().args.at(0).as_string(); };
+    auto phase = [&] { return menu::transition_phase(vm.attribute(rt.context(), "transition")); };
+    rt.open_page(project->child("Map"), true);
+    CHECK(music() == "MAP" && rt.key(menu::Key::Right)); // (no transition: at once)
+    rt.update();
+    for (const char* kind : {"MCrossTransition", "MColorTransition", "MBlockTransition"}) {
+        rt.open_page(project->child("Map"), true);
+        for (int i = 0; i < 120; ++i) rt.update();
+        CHECK(music() == "MAP" && phase() == -1);
+        bool ready = false;
+        rt.transition_ready = [&ready] { return ready; };
+        const script::Value t = call(vm, vm.lookup("menu"), kind);
+        assign(vm, rt.context(), "transition", t);
+        call(vm, t, "panOutIn", {rt.context()});
+        CHECK(phase() == 0 && !rt.key(menu::Key::Accept));
+        for (int i = 0; i < 20; ++i) rt.update();
+        CHECK(phase() == 1);
+        rt.open_page(project->child("Shop"), true);
+        for (int i = 0; i < 10; ++i) rt.update();
+        CHECK(rt.current_page()->name == "Shop" && music() == "MAP" && !rt.key(menu::Key::Accept));
+        const size_t calls = rt.sound_calls().size();
+        rt.open_page(project->child("Dialog"), false); // (a dialog that keeps the music does not lose its page's)
+        ready = true;
+        rt.update();
+        CHECK(phase() == 2 && rt.sound_calls().size() == calls + 2 && rt.key(menu::Key::Accept));
+        if (rt.sound_calls().size() == calls + 2) CHECK(rt.sound_calls()[calls].args.at(0).as_string() == "SHOP" && music() == "keep");
+        for (int i = 0; i < 120; ++i) rt.update();
+        CHECK(phase() == -1 && rt.sound_calls().size() == calls + 2); // (asked for once)
+        rt.transition_ready = nullptr;
+    }
+}
+
+// Queued script events (e.g. a dialog a page's onInitialize queues) stay held while a fade transition covers the page
+// (phases 0 and 1), so the dialog and its sound do not come up mid-fade.
+TEST(menu_transition_holds_queued_events) {
+    menu::Runtime rt([](const std::string&) -> std::optional<Bytes> { return std::nullopt; });
+    script::Vm& vm = rt.vm();
+    const std::shared_ptr<menu::LiveWidget> project = rt.start_layout(menu::parse_layout(std::string_view(R"(Project {
+    name string {"TestProject"}
+    children [3] {
+        RootWindow { name string {"Dialog"} bgm string {"keep"} }
+        RootWindow { name string {"Map"} bgm string {"MAP"} }
+        RootWindow { name string {"Shop"} bgm string {"SHOP"} }
+    }
+})")));
+    auto phase = [&] { return menu::transition_phase(vm.attribute(rt.context(), "transition")); };
+    int fired = 0;
+    const std::shared_ptr<menu::LiveWidget> dialog = project->child("Dialog");
+    project->define(
+        "delay_open_cb",
+        script::Vm::native("delay_open_cb", [&](script::Vm&, const script::Value&, script::Args) {
+            ++fired;
+            rt.open_page(dialog, false);
+            return script::Value{};
+        }));
+    const script::Value proj_mod = vm.lookup("TestProject");
+    auto queue_popup = [&] {
+        const script::Value ev = call(vm, vm.lookup("menu"), "MScriptEvent", {rt.context(), proj_mod, script::Value::string("delay_open_cb")});
+        rt.push_event(ev);
+    };
+
+    for (const char* kind : {"MCrossTransition", "MColorTransition", "MBlockTransition"}) {
+        fired = 0;
+        rt.open_page(project->child("Map"), true);
+        for (int i = 0; i < 120; ++i) rt.update();
+        CHECK(phase() == -1);
+        bool ready = false;
+        rt.transition_ready = [&ready] { return ready; };
+        const script::Value t = call(vm, vm.lookup("menu"), kind);
+        assign(vm, rt.context(), "transition", t);
+        call(vm, t, "panOutIn", {rt.context()});
+        for (int i = 0; i < 20; ++i) rt.update();
+        CHECK(phase() == 1);
+        rt.open_page(project->child("Shop"), true);
+        queue_popup();
+        for (int i = 0; i < 15; ++i) rt.update();
+        CHECK(phase() == 1 && fired == 0 && rt.current_page()->name == "Shop");
+        CHECK(!rt.script_running()); // transition_ready does not stall on held events when no script is running
+        ready = true;
+        rt.update();
+        CHECK(phase() == 2 && fired == 1 && rt.current_page()->name == "Dialog");
+        for (int i = 0; i < 120; ++i) rt.update();
+        CHECK(phase() == -1);
+        rt.transition_ready = nullptr;
+    }
+}
+
+// A function that starts the fade and queues one that starts it again and opens the next page (Arcade's car page, back to
+// the makers): the queued one runs at once, so the page fades out once (#681).
+TEST(menu_transition_started_twice_fades_once) {
+    menu::Runtime rt([](const std::string&) -> std::optional<Bytes> { return std::nullopt; });
+    script::Vm& vm = rt.vm();
+    const std::shared_ptr<menu::LiveWidget> project = rt.start_layout(menu::parse_layout(std::string_view(R"(Project {
+    name string {"TestProject"}
+    children [2] {
+        RootWindow { name string {"Car"} bgm string {"keep"} }
+        RootWindow { name string {"Maker"} bgm string {"keep"} }
+    }
+})")));
+    rt.open_page(project->child("Car"), true);
+    const script::Value t = call(vm, vm.lookup("menu"), "MColorTransition");
+    assign(vm, rt.context(), "transition", t);
+    const script::Value maker = menu::widget_value(project->child("Maker"));
+    project->define("start", script::Vm::native("start", [&](script::Vm& v, const script::Value&, script::Args) {
+                        call(v, t, "panOutIn", {rt.context()});
+                        v.then_call(v.attribute(rt.context(), "startPage"), {maker}, [](script::Vm&, const script::Value&) { return script::Value{}; });
+                        return script::Value{};
+                    }));
+    call(vm, t, "panOutIn", {rt.context()});
+    rt.push_event(call(vm, vm.lookup("menu"), "MScriptEvent", {rt.context(), vm.lookup("TestProject"), script::Value::string("start")}));
+    int outs = 0;
+    bool rising = false;
+    float last = 0;
+    for (int i = 0; i < 120; ++i) {
+        rt.update();
+        const float cover = rt.fade_cover();
+        if (cover > last && !rising) ++outs, rising = true;
+        if (cover < last) rising = false;
+        last = cover;
+    }
+    CHECK(outs == 1 && last == 0 && rt.current_page()->name == "Maker");
 }
 
 // The text: a pair's spacing, the space, the first glyph of a word, each line aligned by itself;

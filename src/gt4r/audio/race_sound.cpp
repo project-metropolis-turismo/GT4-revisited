@@ -4,11 +4,13 @@
 #include "gt4r/audio/sim_sound_state.h"
 #include "gt4r/formats/course/runway.h"
 #include "gt4r/formats/sound/sound_index.h"
+#include "gt4r/race/race_flow.h"
 #include "gt4r/sim/ground.h"
 #include "gt4r/sim/session.h"
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace gt4r::audio {
 
@@ -205,12 +207,13 @@ bool RaceSound::play_effect(const char* name, float level) {
 }
 
 float RaceSound::stream_level(bool racing) const {
-    if (!(replay_ ? options_.replay_music_on : options_.music_on)) return 0;
+    if (!(replay_levels() ? options_.replay_music_on : options_.music_on)) return 0;
     // Prologue's options hold the racing music's level themselves, the constructor's (0x3FFA50) and nothing sets it: 0 in a
     // race (its races are run without music), 0.9 in a replay (RaceBGMPS2::vf5 0x37E168); its other pieces play at 1.
-    if (mix_->tables.prologue) return !racing ? 1.0f : replay_ ? 0.9f : 0.0f;
+    if (mix_->tables.prologue) return !racing ? 1.0f : replay_levels() ? 0.9f : 0.0f;
     const float table = library_ ? library_->levels().level(int(options_.mode), sound::VolumeTable::Stream) : 1.0f;
-    return racing ? table * float(replay_ ? options_.replay_music : options_.music) / 128.0f : table;
+    const float share = previewing_ ? preview_share_ : 1.0f; // (ours: preview_song)
+    return share * (racing ? table * float(replay_levels() ? options_.replay_music : options_.music) / 128.0f : table);
 }
 
 bool RaceSound::play_stream(const char* group, int number, bool racing) {
@@ -239,21 +242,24 @@ void RaceSound::count(int frames_left) {
 // The next racing piece: the play list's, or the group's next. Ours: the songs heard again after a song before; the run's
 // first the last run's ([music] next_race = same); the player's own songs by the source chosen (your_music.h); a song of the
 // player's that no longer plays (its file gone) passed over.
+RaceSong RaceSound::next_racing() {
+    if (at_ + 1 < heard_.size()) return heard_[++at_];
+    RaceSong s;
+    if (heard_.empty() && yours_ && yours_->same_song() && yours_->can_play(yours_->last_song(), playlist_.get())) s = yours_->last_song();
+    else if (yours_) s = yours_->next(playlist_.get(), song_.piece);
+    else s.piece = playlist_ ? playlist_->next() : song_.piece + 1;
+    if (!s.valid()) return s;
+    heard_.push_back(s);
+    constexpr size_t kKept = 200;
+    if (heard_.size() > kKept) heard_.erase(heard_.begin(), heard_.end() - std::ptrdiff_t(kKept));
+    at_ = heard_.size() - 1;
+    return s;
+}
+
 bool RaceSound::play_racing() {
     for (int guard = 0; guard < 8; ++guard) {
-        RaceSong s;
-        if (at_ + 1 < heard_.size()) {
-            s = heard_[++at_];
-        } else {
-            if (heard_.empty() && yours_ && yours_->same_song() && yours_->can_play(yours_->last_song(), playlist_.get())) s = yours_->last_song();
-            else if (yours_) s = yours_->next(playlist_.get(), song_.piece);
-            else s.piece = playlist_ ? playlist_->next() : song_.piece + 1;
-            if (!s.valid()) return false;
-            heard_.push_back(s);
-            constexpr size_t kKept = 200;
-            if (heard_.size() > kKept) heard_.erase(heard_.begin(), heard_.end() - std::ptrdiff_t(kKept));
-            at_ = heard_.size() - 1;
-        }
+        const RaceSong s = next_racing();
+        if (!s.valid()) return false;
         if (!first_song_.valid()) first_song_ = s;
         if (play_song(s)) return true;
         if (!s.yours() || stream_level(true) <= 0) return false;
@@ -275,10 +281,11 @@ bool RaceSound::play_song(const RaceSong& s) {
     }
     if (!ok) return false;
     // (a song changed on the pause waits there, silent)
-    if ((paused_ || music_held_) && music_.pause) music_.pause(true);
+    if ((paused_ || music_held_ || music_muted_) && music_.pause) music_.pause(true);
     if (yours_) {
         yours_->started(s);
         if (remember_song_) yours_->set_last_song(s);
+        if (remember_song_ && playlist_ && !s.yours()) yours_->set_list_position(playlist_->position());
     }
     return true;
 }
@@ -290,6 +297,40 @@ bool RaceSound::skip_song(int direction) {
     if (heard_.empty()) return false;
     if (at_ > 0) --at_;
     return play_song(heard_[at_]);
+}
+
+void RaceSound::preview_song(const RaceSong& s, float share) {
+    if (!previewing_) preview_back_ = racing_ ? song_ : RaceSong{}, preview_racing_ = racing_;
+    previewing_ = true, preview_share_ = share;
+    if (music_.stop) music_.stop();
+    racing_ = s.valid() && play_song(s);
+    if (music_.pause) music_.pause(false); // (heard though the race's sound is held)
+}
+
+void RaceSound::end_preview(bool resume) {
+    if (!previewing_) return;
+    previewing_ = false, preview_share_ = 1.0f;
+    if (music_.stop) music_.stop();
+    racing_ = resume && preview_racing_ && preview_back_.valid() && play_song(preview_back_);
+    if (music_.pause) music_.pause(paused_ || music_held_ || music_muted_);
+}
+
+RaceSong RaceSound::song_at(size_t i) {
+    constexpr size_t kMost = 150; // (heard_ keeps its last 200)
+    if (i >= kMost) return {};
+    const size_t keep = at_;
+    while (heard_.size() <= i) {
+        at_ = heard_.empty() ? 0 : heard_.size() - 1; // (next_racing: a new one, not one heard again)
+        if (!next_racing().valid()) break;
+    }
+    at_ = heard_.empty() ? 0 : std::min(keep, heard_.size() - 1);
+    return i < heard_.size() ? heard_[i] : RaceSong{};
+}
+
+size_t RaceSound::first_song_at() const {
+    for (size_t i = 0; i < heard_.size(); ++i)
+        if (heard_[i] == first_song_) return i;
+    return 0;
 }
 
 bool RaceSound::song_info(const RaceSong& s, std::string& title, std::string& artist) const {
@@ -312,20 +353,31 @@ bool RaceSound::song_info(const RaceSong& s, std::string& title, std::string& ar
 void RaceSound::start() {
     if (!replay_ && !started_) start_step_ = recorded_.size();
     start_signal();
+    if (replay_) return; // (a replay's racing piece: replay())
     if (racing_music(kind_)) rolling();
 }
 
-void RaceSound::begin_run(RaceMusic kind, int start) {
+void RaceSound::begin_run(RaceMusic kind, int start, bool as_replay) {
     kind_ = kind;
     started_ = racing_ = replay_ = false;
+    run_as_replay_ = as_replay, first_queued_ = false;
     first_song_ = {};
     start_step_ = replay_piece_step_ = SIZE_MAX;
     heard_.clear(), at_ = 0;
     if (music_.stop) music_.stop();
     fade_ = 0;
-    fade(1.0f, kFadeIn);
-    if (start == 1 || start == 2) intro();
+    fade(1.0f, as_replay ? 3.0f : kFadeIn);
+    // (with the music off nothing is chosen, as play_racing asks no next piece then)
+    if (as_replay && racing_music(kind) && stream_level(true) > 0) first_song_ = next_racing(), first_queued_ = first_song_.valid();
+    intro_ = start == 1 || start == 2;
+    if (intro_) intro();
     else if (start == -1) rolling();
+}
+
+void RaceSound::begin_saved_replay(RaceMusic kind, int start, std::optional<size_t> before_start) {
+    begin_run(kind, int(race::StartType::None), true); // (nothing played yet: replay() does)
+    intro_ = start == 1 || start == 2;
+    start_step_ = before_start.value_or(SIZE_MAX);
 }
 
 void RaceSound::license_result(int grade) {
@@ -343,6 +395,10 @@ void RaceSound::start_signal() {
 
 void RaceSound::rolling() {
     if (racing_) return;
+    if (std::exchange(first_queued_, false)) { // (a recorded race's first piece, chosen as it began)
+        racing_ = play_song(first_song_);
+        return;
+    }
     racing_ = play_racing(); // (with the music off nothing plays and no next piece is asked for)
 }
 
@@ -355,25 +411,31 @@ void RaceSound::set_free_run_duck(bool on) {
 }
 
 void RaceSound::replay() {
-    replay_ = true;
+    replay_ = true, first_queued_ = false;
     music_held_ = false;
     started_ = true;
     // A replay's master rises from 0 over 3 s (0x391D98 in the race's modes 2 and 3).
     fade_ = 0;
     fade(1.0f, 3.0f);
-    for (auto& c : cars_) c->stop();
+    for (auto& c : cars_) c->stop(), c->restart_flames();
     replay_step_ = 0;
     racing_ = false;
     if (music_.stop) music_.stop();
     replay_piece_step_ = SIZE_MAX;
-    // Prologue's (its recording of a replay after a standing start: str01j as the replay begins, the racing piece about
-    // 0.45 s after the replay's START, at 0.9): the start's jingle, the piece from the step the run started.
-    if (mix_->tables.prologue && start_step_ != SIZE_MAX && first_song_.valid()) {
-        intro();
-        replay_piece_step_ = start_step_;
+    // (ours: a video export's song chosen to start with, as set_replay_song gives it; the songs after it in the order heard)
+    replay_first_ = first_song_;
+    if (replay_song_at_ && *replay_song_at_ < heard_.size()) replay_first_ = heard_[*replay_song_at_], at_ = *replay_song_at_;
+    // A run that started from a hold (standing; a moving start too): its start again (Prologue's recording of a replay after
+    // a standing start: str01j as the replay begins, the racing piece about 0.45 s after the replay's START, at 0.9): the
+    // start's jingle, the count's beeps and the start's sound (count(), start()), the race's first piece from the step the run
+    // started. A rolling start's replay: that piece from its beginning.
+    if (start_step_ != SIZE_MAX) {
+        started_ = false;
+        if (intro_) intro();
+        if (replay_first_.valid()) replay_piece_step_ = start_step_;
         return;
     }
-    if (first_song_.valid()) racing_ = play_song(first_song_);
+    if (replay_first_.valid()) racing_ = play_song(replay_first_);
 }
 
 void RaceSound::finish() {
@@ -396,13 +458,18 @@ void RaceSound::contact(size_t car, int kind, float force) {
 
 void RaceSound::set_music_on(bool on) {
     music_held_ = !on;
-    if (music_.pause) music_.pause(paused_ || music_held_);
+    if (music_.pause) music_.pause(paused_ || music_held_ || music_muted_);
+}
+
+void RaceSound::set_music_muted(bool muted) {
+    music_muted_ = muted;
+    if (music_.pause) music_.pause(paused_ || music_held_ || music_muted_);
 }
 
 void RaceSound::pause(bool paused) {
     if (paused == paused_) return;
     paused_ = paused;
-    if (music_.pause) music_.pause(paused || music_held_);
+    if (music_.pause) music_.pause(paused || music_held_ || music_muted_);
     if (paused) {
         for (auto& c : cars_) c->stop();
         quiet_course();
@@ -433,8 +500,8 @@ void RaceSound::update(std::span<const CarSoundState> states, const SoundListene
     if (mix_->tables.prologue) fade_ = fade_target_ = 1.0f; // (Prologue's master has no fade and no duck: [0x50397C] is 1)
     fade_ = fade_ < fade_target_ ? std::min(fade_ + fade_step_, fade_target_) : std::max(fade_ - fade_step_, fade_target_);
     const float table = library_ ? library_->levels().level(int(options_.mode), sound::VolumeTable::Race) : 1.0f;
-    const bool on = replay_ ? options_.replay_effects_on : options_.effects_on;
-    const float option = !on ? 0.0f : mix_->tables.option_level ? float(replay_ ? options_.replay_effects : options_.effects) / 128.0f : 1.0f;
+    const bool on = replay_levels() ? options_.replay_effects_on : options_.effects_on;
+    const float option = !on ? 0.0f : mix_->tables.option_level ? float(replay_levels() ? options_.replay_effects : options_.effects) / 128.0f : 1.0f;
     mix_->master = option * fade_ * table;
     const float master = mix_->master;
 
@@ -449,7 +516,24 @@ void RaceSound::update(std::span<const CarSoundState> states, const SoundListene
         if (i > 0 && i <= more_cameras_.size()) cars_[i]->update(s, more_cameras_[i - 1], true);
         else cars_[i]->update(s, camera, int(i) == target);
         places.emplace_back(s.rank, s.course_distance);
+        if (sound_log_players()) {
+            const auto& e = cars_[i]->engine().input();
+            const auto& x = cars_[i]->exhaust().input();
+            const auto& w = cars_[i]->wind().input();
+            const float dx = s.position.x - camera.position.x, dy = s.position.y - camera.position.y, dz = s.position.z - camera.position.z;
+            const CarSound::Report& r = cars_[i]->report();
+            float wheel = 0;
+            int note = -1;
+            for (const auto& notes : r.wheel)
+                for (size_t n = 0; n < notes.size(); ++n)
+                    if (notes[n] > wheel) wheel = notes[n], note = int(n);
+            LOG_INFO("Sound players: %llu %zu %d %d %d %d %d %d %d %d %d %d %d %d %.2f turbine %.4f whine %.4f cabin %.4f wheel %.4f (%s) speed %.2f clutch %d ratio %.3f throttle %.3f", (unsigned long long)log_step_, i, e.rpm,
+                     e.left, e.right, e.doppler, x.rpm, x.left, x.right, x.doppler, w.rpm, w.left, w.right, w.doppler, double(std::sqrt(dx * dx + dy * dy + dz * dz)),
+                     double(r.turbine), double(r.whine), double(r.cabin), double(wheel), note < 0 ? "-" : CarSound::wheel_note_name(note), double(s.speed), s.clutch,
+                     double(s.gear_ratio), double(s.throttle));
+        }
     }
+    ++log_step_;
 
     // The course. The crowds' gates count the cars in the race's order (the program's list of the race's cars, sorted by
     // position: the first counts 1, each further 0.8 of the last); cars without a position stay in the grid's order.
@@ -484,7 +568,7 @@ void RaceSound::update(std::span<const CarSoundState> states, const SoundListene
     mixer_.set_reverb_depth(depth, depth);
 
     // The racing music: the playlist's next piece when one ends.
-    if (racing_ && !music_held_ && music_.playing && !music_.playing()) play_racing();
+    if (racing_ && !music_held_ && !music_muted_ && music_.playing && !music_.playing()) play_racing();
     // Ours: one of the player's songs eased to its measured gain once that lands (6 dB a second).
     if (racing_ && song_.yours() && yours_ && music_.set_trim) {
         if (const float target = yours_->gain(song_.id); target != trim_) {
@@ -496,7 +580,17 @@ void RaceSound::update(std::span<const CarSoundState> states, const SoundListene
     if (yours_) yours_->racing();
 }
 
+// A replay's step: the race's first piece from the step the run started (replay()).
+void RaceSound::replay_piece() {
+    if (!replay_ || replay_piece_step_ == SIZE_MAX || replay_step_ + 1 < replay_piece_step_) return;
+    replay_piece_step_ = SIZE_MAX;
+    if (music_.stop) music_.stop();
+    racing_ = play_song(replay_first_);
+}
+
 void RaceSound::update(const sim::Session& session, const SoundListener& camera, int target) {
+    // (A replay of the run just driven, the race run again: its steps counted as the recorded states' are.)
+    if (replay_) replay_piece(), ++replay_step_;
     std::vector<CarSoundState> s;
     s.reserve(session.cars().size());
     for (size_t i = 0; i < session.cars().size(); ++i) s.push_back(sound_state(session, i, &mix_->tables));
@@ -507,11 +601,7 @@ void RaceSound::update(const sim::Session& session, const SoundListener& camera,
 void RaceSound::update(std::span<const race::CarState> cars, const SoundListener& camera, int target) {
     // A replay of the run just recorded: each step's sound inputs as the session gave them (its contacts, landings,
     // wheels, the engine's torques), in step with the recording.
-    if (replay_ && replay_piece_step_ != SIZE_MAX && replay_step_ + 1 >= replay_piece_step_) {
-        replay_piece_step_ = SIZE_MAX;
-        if (music_.stop) music_.stop();
-        racing_ = play_song(first_song_);
-    }
+    replay_piece();
     if (replay_ && replay_step_ + 1 < recorded_.size() && recorded_[replay_step_ + 1].size() == cars.size()) {
         ++replay_step_;
         const std::vector<CarSoundState> s = recorded_[replay_step_];

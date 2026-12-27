@@ -1,10 +1,16 @@
 #include "gt4r/input/player_controls.h"
 
 #include "base/config.h"
+#include "input/touch_controls.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace gt4r::input {
 
@@ -28,7 +34,57 @@ void WheelSettings::save(gt3r::IniDocument& ini) const {
 std::string engine_word(std::string_view word) { return word == "original" ? "gt3" : std::string(word); }
 std::string our_word(std::string_view engine) { return engine == "gt3" ? "original" : std::string(engine); }
 
+namespace {
+
+// Binding sets kept from before Nitrous was a control of its own on pads and keyboards (no [input] nitrous_control): it was on
+// the race's Down, which keeps the driving line alone, and on R1 and a keyboard's F whatever was bound. What the player bound
+// to Down goes to Nitrous; a set that bound nothing there gets the default, unless that input does something else in it.
+void split_nitrous(gt3r::IniDocument& ini) {
+    if (ini.get("input", "nitrous_control")) return;
+    const std::string nitrous = gt3r::extra_control(kNitrousControl).to_string();
+    struct Set {
+        const char* name;
+        const char* line;  // the layout's own input on Down
+        const char* usual; // Nitrous' default
+    };
+    // (a joystick's set has no defaults, and may be taken for a wheel's later, whose Down looks back: its Down stays as well)
+    for (const Set& set : {Set{"player1.race", "pad.dpdown", "pad.rightshoulder"}, Set{"player2.race", "pad.dpdown", "pad.rightshoulder"},
+                           Set{"player1.keyboard.race", "", "key.F"}, Set{"player2.keyboard.race", "", ""}, Set{"player1.joystick.race", nullptr, ""},
+                           Set{"player2.joystick.race", nullptr, ""}}) {
+        const gt3r::IniDocument::Section* section = ini.find(set.name);
+        if (!section || section->entries.empty() || ini.get(set.name, nitrous)) continue;
+        std::vector<std::string> bound;
+        bool line = false;
+        std::string inputs; // every input of the set
+        for (const auto& [target, sources] : section->entries) {
+            inputs += sources + " | ";
+            if (target != "Down") continue;
+            for (size_t at = 0; at <= sources.size();) {
+                const size_t end = std::min(sources.find('|', at), sources.size());
+                std::string one = sources.substr(at, end - at);
+                one.erase(0, one.find_first_not_of(' '));
+                one.erase(one.find_last_not_of(' ') + 1);
+                if (set.line && *set.line && one == set.line) line = true;
+                else if (!one.empty()) bound.push_back(one);
+                at = end + 1;
+            }
+        }
+        const auto used = [&inputs](std::string_view input) { return !input.empty() && (inputs + " ").find(std::string(input) + " ") != std::string::npos; };
+        std::string to;
+        for (const std::string& one : bound) to += (to.empty() ? "" : " | ") + one;
+        if (to.empty() && *set.usual) to = !used(set.usual) ? set.usual : line ? set.line : "";
+        if (!bound.empty() && set.line) {
+            if (line || (*set.line && !used(set.line))) ini.set(set.name, "Down", set.line);
+            else ini.remove(set.name, "Down");
+        }
+        if (!to.empty()) ini.set(set.name, nitrous, to);
+    }
+}
+
+} // namespace
+
 void translate_config(gt3r::IniDocument& ini) {
+    split_nitrous(ini);
     constexpr std::pair<const char*, const char*> kWords[] = {{"player1", "race"}, {"player1", "rumble"}, {"player2", "race"}, {"player2", "rumble"}, {"ffb", "wheel_mode"}};
     for (const auto& [section, key] : kWords)
         if (const auto v = ini.get(section, key); v && *v == "original") ini.set(section, key, engine_word(*v));
@@ -36,6 +92,7 @@ void translate_config(gt3r::IniDocument& ini) {
 
 void save_config(const gt3r::InputManager& input, gt3r::IniDocument& ini) {
     input.save(ini);
+    ini.set("input", "nitrous_control", "on"); // (its binding sets have Nitrous as its own control: split_nitrous)
     constexpr std::pair<const char*, const char*> kWords[] = {{"player1", "race"}, {"player1", "rumble"}, {"player2", "race"}, {"player2", "rumble"}, {"ffb", "wheel_mode"}};
     for (const auto& [section, key] : kWords)
         if (const auto v = ini.get(section, key)) ini.set(section, key, our_word(*v));
@@ -45,6 +102,8 @@ void register_extra_controls() {
     gt3r::clear_extra_controls();
     gt3r::name_extra_control(kNitrousControl, "Nitrous");
     gt3r::add_extra_control_default(kNitrousControl, "wheel", true, "joy.button6");
+    for (const char* pad : {"pad", "quest"}) gt3r::add_extra_control_default(kNitrousControl, pad, true, "pad.rightshoulder");
+    gt3r::add_extra_control_default(kNitrousControl, "keyboard", true, "key.F");
 }
 
 bool nitrous_held(const gt3r::InputManager& input, int player) {
@@ -52,6 +111,74 @@ bool nitrous_held(const gt3r::InputManager& input, int player) {
 }
 
 namespace {
+
+// The race pad's control that does what an action does (modern_input); nullopt: none does.
+std::optional<gt3r::PadTarget> race_target(ButtonAction a) {
+    gt3r::PadTarget t;
+    t.kind = gt3r::PadTarget::Kind::Button;
+    switch (a) {
+    case ButtonAction::SteerLeft: t.button = PadButton::Left; break;
+    case ButtonAction::SteerRight: t.button = PadButton::Right; break;
+    case ButtonAction::ShiftDown: t.button = PadButton::L2; break;
+    case ButtonAction::ShiftUp: t.button = PadButton::R2; break;
+    case ButtonAction::Accel: t.button = PadButton::Cross; break;
+    case ButtonAction::Brake: t.button = PadButton::Square; break;
+    case ButtonAction::SideBrake: t.button = PadButton::Circle; break;
+    case ButtonAction::ReverseGear: t.button = PadButton::Triangle; break;
+    case ButtonAction::Special: return gt3r::extra_control(kNitrousControl);
+    case ButtonAction::LicenseBestLine: t.button = PadButton::Down; break;
+    case ButtonAction::PlayView: t.button = PadButton::R1; break;
+    case ButtonAction::BackView: t.button = PadButton::L1; break;
+    case ButtonAction::Ghost: t.button = PadButton::Up; break;
+    case ButtonAction::Pause: t.button = PadButton::Start; break;
+    default: return std::nullopt;
+    }
+    return t;
+}
+std::optional<gt3r::PadTarget> race_target(AxisAction a, gt3r::InputSource::Half half) {
+    switch (a) {
+    case AxisAction::Steer: {
+        gt3r::PadTarget t;
+        t.kind = gt3r::PadTarget::Kind::Axis, t.axis = PadAxis::LX, t.half = half;
+        return t;
+    }
+    case AxisAction::ShiftDown: return race_target(ButtonAction::ShiftDown);
+    case AxisAction::ShiftUp: return race_target(ButtonAction::ShiftUp);
+    case AxisAction::Accel: return race_target(ButtonAction::Accel);
+    case AxisAction::Brake: return race_target(ButtonAction::Brake);
+    case AxisAction::SideBrake: return race_target(ButtonAction::SideBrake);
+    case AxisAction::ReverseGear: return race_target(ButtonAction::ReverseGear);
+    default: return std::nullopt;
+    }
+}
+
+// The settings' names of the pad's buttons and sticks (button_names, axis_names).
+std::string_view settings_name(PadButton b) {
+    switch (b) {
+    case PadButton::Left: return "LEFT";
+    case PadButton::Right: return "RIGHT";
+    case PadButton::Up: return "UP";
+    case PadButton::Down: return "DOWN";
+    case PadButton::Triangle: return "TRIANGLE";
+    case PadButton::Circle: return "CIRCLE";
+    case PadButton::Cross: return "CROSS";
+    case PadButton::Square: return "SQUARE";
+    case PadButton::L1: return "L1";
+    case PadButton::R1: return "R1";
+    case PadButton::L2: return "L2";
+    case PadButton::R2: return "R2";
+    case PadButton::L3: return "L3";
+    case PadButton::R3: return "R3";
+    case PadButton::Start: return "START";
+    case PadButton::Select: return "SELECT";
+    default: return "";
+    }
+}
+std::string settings_name(PadAxis a, gt3r::InputSource::Half half) {
+    std::string n = a == PadAxis::LX ? "LX" : a == PadAxis::LY ? "LY" : a == PadAxis::RX ? "RX" : "RY";
+    if (half != gt3r::InputSource::Half::Full) n += half == gt3r::InputSource::Half::Negative ? "F" : "L"; // (F left or up)
+    return n;
+}
 
 // The keys the player's button configuration of a device gives an action, pressed on the port.
 void press_keys(GamePort& port, const PortConfig& config, Device d, ButtonAction action) {
@@ -64,9 +191,69 @@ void press_keys(GamePort& port, const PortConfig& config, Device d, ButtonAction
 
 } // namespace
 
-bool console_layout(const gt3r::InputManager& input, int player, const PortConfig& config) {
-    return input.race_uses_menu_pad(player) || keys_changed(config.of(Device::DualShock2), Device::DualShock2);
+std::vector<gt3r::Binding> original_race_copy(const gt3r::Binding& menu) {
+    using Half = gt3r::InputSource::Half;
+    static const DeviceConfig original = default_config(Device::DualShock2);
+    const gt3r::PadTarget& t = menu.target;
+    const auto as = [&menu](const gt3r::PadTarget& to) {
+        gt3r::Binding b = menu;
+        b.target = to;
+        return b;
+    };
+    if (t.kind == gt3r::PadTarget::Kind::Button) {
+        if (t.button == PadButton::Start) return {menu}; // (the pause is the port's menu button, whatever the configuration)
+        const auto to = race_target(ButtonAction(get_button(original, Device::DualShock2, settings_name(t.button))));
+        if (!to) return {};
+        return {as(*to)};
+    }
+    if (t.kind != gt3r::PadTarget::Kind::Axis) return {menu};
+    const auto axis = [&](Half half) { return AxisAction(get_axis(original, Device::DualShock2, settings_name(t.axis, half))); };
+    std::vector<gt3r::Binding> out;
+    if (t.half != Half::Full) {
+        // A key or a half of a stick on a half: what that half does, else the whole axis' action that way.
+        AxisAction a = axis(t.half);
+        if (a == AxisAction::None) a = axis(Half::Full);
+        if (const auto to = race_target(a, t.half)) out.push_back(as(*to));
+        return out;
+    }
+    // A whole stick: its own action, and each half's on that half of it.
+    if (const auto to = race_target(axis(Half::Full), Half::Full)) out.push_back(as(*to));
+    for (const Half half : {Half::Negative, Half::Positive})
+        if (const auto to = race_target(axis(half), half)) {
+            gt3r::Binding b = as(*to);
+            if (b.source.half == Half::Full) b.source.half = half;
+            out.push_back(b);
+        }
+    return out;
 }
+
+void register_original_race_copy() { gt3r::set_menu_race_copy(original_race_copy); }
+
+namespace {
+// A button of the on-screen driving controls held: its pad button taken off `pad`.
+bool take_touch_button(const gt3r::TouchControls& controls, gt3r::PadState& pad, std::string_view key, PadButton button) {
+    if (controls.layout() != gt3r::TouchLayout::Driving) return false;
+    const auto& w = controls.widgets();
+    if (std::none_of(w.begin(), w.end(), [key](const gt3r::TouchControls::Widget& c) { return c.active && std::string_view(c.key) == key; })) return false;
+    pad.buttons &= u16(~(1u << unsigned(button)));
+    pad.pressure[size_t(button)] = 0;
+    return true;
+}
+} // namespace
+
+bool take_touch_camera(const gt3r::TouchControls& controls, gt3r::PadState& pad) { return take_touch_button(controls, pad, "drive.camera", PadButton::R1); }
+bool take_touch_look_back(const gt3r::TouchControls& controls, gt3r::PadState& pad) { return take_touch_button(controls, pad, "drive.look", PadButton::L1); }
+
+std::optional<std::array<float, 2>> take_touch_look(const gt3r::TouchControls& controls, gt3r::PadState& pad) {
+    // (the driving layout points the right stick only while a finger looks around, and then a whole push of it)
+    if (controls.layout() != gt3r::TouchLayout::Driving) return std::nullopt;
+    const float x = pad.axis_fine(PadAxis::RX), y = pad.axis_fine(PadAxis::RY);
+    if (x == 0 && y == 0) return std::nullopt;
+    pad.set_axis(PadAxis::RX, 0), pad.set_axis(PadAxis::RY, 0);
+    return std::array<float, 2>{x, -y};
+}
+
+bool console_layout(const gt3r::InputManager& input, int player) { return input.race_uses_menu_pad(player); }
 
 GamePort pad_port(const PadState& menu, const PadState& race) {
     GamePort port;
@@ -109,6 +296,27 @@ GamePort wheel_port(const PadState& menu, const PadState& race, const WheelSetti
     return port;
 }
 
+void press_mouse_pedals(GamePort& port, const PadState& race, const PortConfig& config) {
+    const std::span<const std::string_view> names = button_names(Device::DualShock2);
+    for (const auto& [button, action] : {std::pair{PadButton::Cross, ButtonAction::Accel}, std::pair{PadButton::Square, ButtonAction::Brake}}) {
+        if (!race.down(button)) continue;
+        const u8 pressed = race.press(button);
+        for (const std::string& key : keys_with(config.of(Device::DualShock2), Device::DualShock2, action))
+            for (size_t i = 0; i < names.size(); ++i) {
+                if (names[i] != key) continue;
+                const int bit = button_bit(Device::DualShock2, i);
+                if (bit <= 0) continue;
+                // (the port's travel is by the settings' place, Left .. R2: the DualShock 2's first 12 names)
+                float* travel = i < port.travel.size() ? &port.travel[i] : nullptr;
+                const bool full = port.button(bit) && (!travel || std::isnan(*travel));
+                port.set(bit);
+                if (!travel || full) continue;
+                if (pressed == 255) *travel = NAN;
+                else *travel = std::isnan(*travel) ? float(pressed) / 255.0f : std::max(*travel, float(pressed) / 255.0f);
+            }
+    }
+}
+
 RaceInput modern_input(const PadState& menu, const PadState& race) {
     RaceInput in;
     const auto axis = [](u8 pressure) { return s32(pressure) * 32767 / 255; };
@@ -127,33 +335,45 @@ RaceInput modern_input(const PadState& menu, const PadState& race) {
     if (race.down(PadButton::R1)) press(in, ButtonAction::PlayView);
     if (race.down(PadButton::L1)) press(in, ButtonAction::BackView);
     if (race.down(PadButton::Up)) press(in, ButtonAction::Ghost);
-    // The nitrous: the console's R1 (a keyboard's key for it shifts up in races), the direction buttons' Down, the left stick pressed.
-    const bool r1 = menu.down(PadButton::R1) && !race.down(PadButton::R2) && !race.down(PadButton::R1);
-    if (r1 || race.down(PadButton::Down) || menu.down(PadButton::L3)) press(in, ButtonAction::Special);
+    if (race.down(PadButton::Down)) press(in, ButtonAction::LicenseBestLine); // (the console's R3 looks back here)
+    // (the nitrous is the Nitrous control's alone: read_player)
     if (menu.down(PadButton::Select)) press(in, ButtonAction::PlayView);
     if (race.down(PadButton::Start)) press(in, ButtonAction::Pause);
     in.stick = {race.axis_fine(PadAxis::LX), -race.axis_fine(PadAxis::LY), race.axis_fine(PadAxis::RX), -race.axis_fine(PadAxis::RY)};
+    in.gear_gates = race.gears;
+    in.has_clutch = race.has_clutch;
+    in.frame.clutch = race.clutch;
+    if (in.has_clutch) in.frame.flags |= sim::rules::kPadClutch;
     return in;
 }
 
-RaceInput read_player(const gt3r::InputManager& input, int player, const PortConfig& config, const WheelSettings& wheel, Mode mode) {
+RaceInput read_player(const gt3r::InputManager& input, int player, const WheelSettings& wheel, Mode mode) {
+    const PortConfig config; // (the game's own assignments; a saved game's are not read)
     const PadState &menu = input.pad(player), &race = input.race_pad(player);
     const bool nitrous = nitrous_held(input, player);
+    const auto finish = [&](RaceInput in) {
+        in.gear_gates = race.gears;
+        in.has_clutch = race.has_clutch;
+        in.frame.clutch = race.clutch;
+        if (in.has_clutch) in.frame.flags |= sim::rules::kPadClutch;
+        return in;
+    };
     if (input.wheel_steering(player)) {
         GamePort port = wheel_port(menu, race, wheel);
         if (nitrous) press_keys(port, config, wheel.wheel == 2 ? Device::Jaguar : Device::Cheetah, ButtonAction::Special);
-        return read_port(port, config, mode);
+        return finish(read_port(port, config, mode));
     }
-    if (console_layout(input, player, config)) {
+    if (console_layout(input, player)) {
         GamePort port = pad_port(menu, race);
+        if (input.mouse_steering(player) == gt3r::InputManager::MouseSteering::Pedals) press_mouse_pedals(port, race, config);
         if (nitrous) press_keys(port, config, Device::DualShock2, ButtonAction::Special);
-        return read_port(port, config, mode);
+        return finish(read_port(port, config, mode));
     }
-    if (mode == Mode::Watch) return {};
+    if (mode == Mode::Watch) return finish({});
     RaceInput in = modern_input(menu, race);
     if (nitrous) press(in, ButtonAction::Special);
     if (mode == Mode::DriveNoDirections && (in.frame.flags & 1) == 0) in.frame.steer = 0;
-    return in;
+    return finish(in);
 }
 
 } // namespace gt4r::input

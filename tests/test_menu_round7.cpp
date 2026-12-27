@@ -5,7 +5,7 @@
 
 #include "gt4r/menu/faces_frame.h"
 #include "gt4r/menu/game_internal.h"
-#include "gt4r/menu/program_sort.h"
+#include "gt4r/base/program_sort.h"
 #include "gt4r/menu/race_natives.h"
 #include "gt4r/menu/runtime_internal.h"
 #include "gt4r/menu/transform.h"
@@ -28,6 +28,46 @@ TEST(menu_frame_parts) {
     CHECK(std::string(p[8].picture) == "br_image_path" && p[8].at.x == 79 && p[8].at.y == 12 && p[8].at.w == 21 && p[8].at.h == 12);
     const auto d = menu::frame_parts(menu::parse_layout(std::string_view(R"(FrameImageFace { name string {"f"} })")), 137, 32);
     CHECK(d[5].at.w == 16 && d[5].at.h == 16 && d[1].at.w == 105 && d[3].at.h == 0);
+}
+
+// The online public test's frames (0x400970): a text field's left, middle and right pictures are as high as the field though its
+// frame_height is too; a side none of whose parts has a picture takes no room, and nothing is drawn for a part without one.
+TEST(menu_frame_parts_with_pictures) {
+    const auto field = menu::pictured_frame_parts(menu::parse_layout(std::string_view(R"(FrameImageFace {
+        image_path string {"c.png"} l_image_path string {"l.png"} r_image_path string {"r.png"} frame_width digit {21} frame_height digit {24} })")), 160, 24);
+    CHECK(field.size() == 3);
+    if (field.size() == 3) {
+        CHECK(std::string(field[0].picture) == "l_image_path" && field[0].at.x == 0 && field[0].at.y == 0 && field[0].at.w == 21 && field[0].at.h == 24);
+        CHECK(std::string(field[1].picture) == "image_path" && field[1].at.x == 21 && field[1].at.w == 118 && field[1].at.h == 24);
+        CHECK(std::string(field[2].picture) == "r_image_path" && field[2].at.x == 139 && field[2].at.w == 21 && field[2].at.h == 24);
+    }
+    const auto bar = menu::pictured_frame_parts(menu::parse_layout(std::string_view(R"(FrameImageFace {
+        image_path string {"c.png"} t_image_path string {"t.png"} frame_height digit {4} })")), 8, 100);
+    CHECK(bar.size() == 2 && bar[1].at.x == 0 && bar[1].at.y == 4 && bar[1].at.w == 8 && bar[1].at.h == 96);
+    CHECK(menu::pictured_frame_parts(menu::parse_layout(std::string_view(R"(FrameImageFace { name string {"f"} })")), 8, 8).empty());
+}
+
+// The online public test's shared panels (docs/formats/menu.md): a page's 'Panel::Part' is a part of `project_component` with the
+// properties the page gives over the part's own, and the children the page lists.
+TEST(menu_layout_copies_of_shared_parts) {
+    const menu::Widget w = menu::parse_layout(std::string_view(R"(Project { name string {"P"}
+        children [1] { RootWindow { name string {"Page"} children [2] {
+            'Setup::Row' { name string {"First"} geometry rectangle {0 32 320 32} children [1] { 'Setup::Row::label' { name string {"label"} key string {"one"} } } }
+            'Setup::None' { name string {"Lost"} } } } }
+        project_component MComponent { name string {"MComponent"} children [1] { RootWindow { name string {"Setup"} children [1] {
+            Composite { name string {"Row"} can_focus digit {1} geometry rectangle {0 0 320 32} children [2] {
+                ColorFace { name string {"bg"} }
+                TextFace { name string {"label"} font string {"hm_16"} key string {"none"} } } } } } } } })"));
+    const menu::Widget* row = w.child("Page/First");
+    CHECK(row && row->type == "Composite" && row->prototype == "Setup::Row" && row->number("can_focus") == 1);
+    if (row) {
+        CHECK(row->rect("geometry") && row->rect("geometry")->y == 32 && row->children().size() == 1);
+        const menu::Widget* label = row->child("label");
+        CHECK(label && label->type == "TextFace" && label->prototype == "Setup::Row::label" && label->text("font") == "hm_16" && label->text("key") == "one");
+    }
+    // (a part that is not there leaves the widget as it is written)
+    const menu::Widget* lost = w.child("Page/Lost");
+    CHECK(lost && lost->prototype.empty());
 }
 
 // Four colors: a part's corners lie between the face's (0x2979A8), and a picture's corner color counts twice (0x49A150: the
@@ -121,9 +161,16 @@ TEST(disc_menu_event_asks_for_license) {
         std::snprintf(label, sizeof label, "l0b%04d", i);
         const int unit = d.race_unit(label);
         CHECK(unit >= 0);
-        if (unit >= 0) g.race_units[size_t(unit)] = 1 | 11 << 4 | 11 << 8; // a bronze
+        if (unit >= 0) g.race_units[size_t(unit)] = 1 | 12 << 4 | 12 << 8; // "red": passed, as a transferred license gives
     }
     CHECK(aspec(event) == 1);
+    const int first = d.race_unit("l0b0001");
+    if (first >= 0) {
+        g.race_units[size_t(first)] = 1 | 13 << 4 | 13 << 8; // one test failed
+        CHECK(aspec(event) == 0);
+        g.race_units[size_t(first)] = 1 | 11 << 4 | 11 << 8; // a bronze
+        CHECK(aspec(event) == 1);
+    }
     if (!free.empty()) CHECK(aspec(free) == 1);
 }
 
@@ -235,7 +282,7 @@ TEST(menu_program_sort) {
     for (int i = 0; i < 10; ++i) few.emplace_back(i % 2, i);
     for (int i = 0; i < 40; ++i) many.emplace_back((i * 7) % 3, i);
     auto less = [](const auto& a, const auto& b) { return a.first < b.first; };
-    menu::program_sort(few, less), menu::program_sort(many, less);
+    program_sort(few, less), program_sort(many, less);
     bool stable = true;
     for (size_t i = 1; i < few.size(); ++i) CHECK(few[i - 1].first < few[i].first || few[i - 1].second < few[i].second); // (an insertion sort)
     for (size_t i = 1; i < many.size(); ++i) {
@@ -268,15 +315,14 @@ TEST(menu_replay_file_sections) {
     race::ReplayFile f;
     f.course = "somewhere", f.sequence = "license", f.laps = 1;
     f.cars.push_back({"a_car", 2});
-    f.steps.assign(3, std::vector<race::CarState>(1));
     const race::ReplayFile bare = race::ReplayFile::decode(f.encode());
-    CHECK(bare.title.empty() && bare.submode == -1 && bare.picture.empty() && bare.other.empty() && bare.steps.size() == 3);
+    CHECK(bare.title.empty() && bare.submode == -1 && bare.picture.empty() && bare.other.empty() && bare.cars.size() == 1);
     f.title = "A run", f.mode = "GTMODE_LICENSE_B", f.submode = 1, f.time_ms = 11166, f.bspec = true;
     f.picture.assign(64 * 64, 0xFF336699u);
     f.other.emplace_back(0x444C5052u, Bytes{1, 2, 3});
     const race::ReplayFile g = race::ReplayFile::decode(f.encode());
     CHECK(g.title == f.title && g.mode == f.mode && g.submode == 1 && g.time_ms == 11166 && g.bspec && g.picture == f.picture && g.other == f.other);
-    CHECK(g.steps.size() == 3 && g.course == "somewhere");
+    CHECK(g.cars.size() == 1 && g.course == "somewhere");
 }
 
 // The keyboard page's text: letters go where the caret is, the arrow keys move it, backspace takes the letter before it.
@@ -323,7 +369,8 @@ TEST(menu_prologue_face_alpha) {
     CHECK(out == (Bytes{255, 255, 255, 255, 255, 255, 255, 255, 1, 2, 3, 125, 4, 5, 6, 63, 7, 8, 9, 255}));
 }
 
-// A car face's setColorIndex is the paint it shows; a colored face's own alpha is its color's until a script sets it.
+// A car face's setColorIndex is the paint it shows, and assigning car_code resets paint to 0;
+// a colored face's own alpha is its color's until a script sets it.
 TEST(menu_face_paint_and_alpha) {
     menu::Runtime rt([](const std::string&) -> std::optional<Bytes> { return std::nullopt; });
     const std::shared_ptr<menu::LiveWidget> top = rt.start_layout(menu::parse_layout(std::string_view(R"(Project {
@@ -340,9 +387,18 @@ TEST(menu_face_paint_and_alpha) {
 })")))->child("Top");
     rt.open_page(top, true);
     script::Vm& vm = rt.vm();
+    const Value car = menu::widget_value(top->child("car"));
     const Value two[1] = {Value::integer(2)}, some[1] = {Value::number(0.5f)};
-    vm.call(vm.attribute(menu::widget_value(top->child("car")), "setColorIndex"), two);
+    vm.member(car, "car_code")->set(vm, Value::string("car_a"));
+    vm.call(vm.attribute(car, "setColorIndex"), two);
     CHECK(int(top->child("car")->data.number("car_color", -1)) == 2);
+    // Switching to another car (or re-assigning the same car) resets paint to 0 so the previous choice never leaks.
+    vm.member(car, "car_code")->set(vm, Value::string("car_b"));
+    CHECK(int(top->child("car")->data.number("car_color", -1)) == 0);
+    vm.call(vm.attribute(car, "setColorIndex"), two);
+    CHECK(int(top->child("car")->data.number("car_color", -1)) == 2);
+    vm.member(car, "car_code")->set(vm, Value::string("car_b"));
+    CHECK(int(top->child("car")->data.number("car_color", -1)) == 0);
     const Value veil = menu::widget_value(top->child("veil"));
     CHECK(std::fabs(vm.call(vm.attribute(veil, "getAlpha"), {}).as_float() - 0.2f) < 1e-6f);
     vm.call(vm.attribute(veil, "setAlpha"), some);

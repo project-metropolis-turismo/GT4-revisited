@@ -1,10 +1,12 @@
 // gt4r_diff: the script interpreter's operators on values of two kinds (docs/formats/script.md "Values of two kinds"): the
 // program's own value classes' operator slots run in the interpreter on values made here (an int, a float, a text), against
 // our Vm::binary; and each class's integer and float (the tests JUMP_ZERO, && and || make) against value_int / value_float.
-// Routines are named by address (US v1.01); nothing of the program is kept.
+// The US and Japanese programs share operator slots. The online public test (also used by Spec II) orders them
+// differently. Each program supplies its own value classes. Only addresses are kept here.
 
 #include "orig.h"
 
+#include "gt4r/script/float_text.h"
 #include "gt4r/script/vm.h"
 #include "gt4r/sim/program.h"
 #include "base/ee_float.h"
@@ -22,17 +24,27 @@ namespace {
 using script::Kind;
 using script::Value;
 
-// The value classes' vtables (each slot 8 bytes: delta, index, function) and the operators' slots (the table 0x619CA8
-// the loader reads an operator's name into).
-constexpr u32 kIntVt = 0x674188, kFloatVt = 0x673D60, kStringVt = 0x675268;
-constexpr u32 kAlloc = 0x326750, kFree = 0x326798; // the program's heap (size, ...) and its release
+// The value classes' vtables (each slot 8 bytes: delta, index, function) and the operators' slots (v1.01: the table
+// 0x619CA8 the loader reads an operator's name into; the online public test's: 0x67A628, each operator's index there
+// one past its slot, mBinaryOperator 0x4FE560).
+constexpr u32 kAlloc = 0x326750, kFree = 0x326798; // the program's heap (size, ...) and its release (v1.01's addresses)
 constexpr u32 kSprintf = 0x57DA20, kToDouble = 0x57FB50; // sprintf (buffer, format, ...); a float made a double
+constexpr u32 kPowers = 0x6CCBD8; // sprintf's 633 powers of ten, 10^-324 to 10^308
 struct OpSlot {
     const char* op;
     int slot;
 };
-constexpr OpSlot kOps[] = {{"+", 22},  {"-", 23},  {"*", 24}, {"/", 25}, {"%", 26}, {"==", 28}, {"!=", 29}, {">", 30}, {">=", 31},
-                           {"<", 32},  {"<=", 33}, {"&", 43}, {"|", 44}, {"^", 45}, {"<<", 46}, {">>", 47}};
+struct ValueClasses {
+    int integer, number; // the slots of a value's integer and float
+    std::vector<OpSlot> ops;
+};
+const ValueClasses kRetail = {11, 12,
+                          {{"+", 22}, {"-", 23}, {"*", 24}, {"/", 25}, {"%", 26}, {"==", 28}, {"!=", 29}, {">", 30}, {">=", 31},
+                           {"<", 32}, {"<=", 33}, {"&", 43}, {"|", 44}, {"^", 45}, {"<<", 46}, {">>", 47}}};
+const ValueClasses kOnlineTest = {13, 14,
+                                  {{"+", 25}, {"-", 50}, {"*", 39}, {"/", 29}, {"%", 38}, {"==", 31}, {"!=", 40}, {">", 33}, {">=", 32},
+                                   {"<", 37}, {"<=", 35}, {"&", 26}, {"|", 42}, {"^", 53}, {"<<", 36}, {">>", 49}}};
+u32 kIntVt = 0, kFloatVt = 0, kStringVt = 0; // the running program's
 
 u32 slot_fn(Ee& ee, u32 vt, int slot) { return ee.r32(vt + 8 * u32(slot) + 4); }
 
@@ -73,15 +85,14 @@ bool same(const Value& a, const Value& b) {
 } // namespace
 
 bool run_script_ops(Disc& disc) {
-    if (!sim::Program::load(disc).known() || sim::Program::load(disc).release() != sim::Release::Us) {
-        std::printf("script: needs SCUS-97328 v1.01's program\n");
-        return false;
-    }
     db::SpecDb sdb = open_db(disc);
     Ee ee;
     boot(ee, disc, sdb);
-    ee.hle(kAlloc, [](Ee& e) { e.set_v0(e.alloc(u32(e.a(0)) + 16, 16)); }, "heap");
-    ee.hle(kFree, [](Ee&) {}, "heap release");
+    const sim::Release release = running_release();
+    const ValueClasses& classes = release == sim::Release::OnlineTest ? kOnlineTest : kRetail;
+    kIntVt = pa(0x674188), kFloatVt = pa(0x673D60), kStringVt = pa(0x675268);
+    ee.hle(pa(kAlloc), [](Ee& e) { e.set_v0(e.alloc(u32(e.a(0)) + 16, 16)); }, "heap");
+    ee.hle(pa(kFree), [](Ee&) {}, "heap release");
 
     const std::vector<Value> ints = {Value::integer(0), Value::integer(1), Value::integer(-1), Value::integer(7), Value::integer(-7), Value::integer(3400),
                                      Value::integer(33), Value::integer(INT32_MIN), Value::integer(INT32_MAX)};
@@ -93,34 +104,40 @@ bool run_script_ops(Disc& disc) {
                                       Value::string("99999999999"), Value::string("0.1"), Value::string("3.14159265"), Value::string("1e-40"),
                                       Value::string("123456789.123"), Value::string("inf"), Value::string("nan"), Value::string("  +.5"),
                                       Value::string("5."), Value::string("."), Value::string("-"), Value::string("1e"), Value::string("1e+"),
-                                      Value::string("4e38"), Value::string("2.5e-3x"), Value::string("0X1p3"), Value::string("\t-0012")};
+                                      Value::string("4e38"), Value::string("2.5e-3x"), Value::string("0X1p3"), Value::string("\t-0012"),
+                                      Value::string("0x"), Value::string("0xg1"), Value::string("0xFFFFFFFF"), Value::string("0x1234567890"),
+                                      Value::string("0x7fffffff1"), Value::string("-0x10"), Value::string("0x1Fz"), Value::string("-0"),
+                                      Value::string("-0.0"), Value::string("-0e5"), Value::string("-.0"), Value::string("-0abc"), Value::string("-1e-50")};
     std::vector<Value> all = ints;
     all.insert(all.end(), floats.begin(), floats.end());
     all.insert(all.end(), texts.begin(), texts.end());
 
     script::Vm vm;
+    vm.hex_texts = release == sim::Release::OnlineTest;
     int runs = 0, equal = 0, shown = 0, unrun = 0;
     // The integer and the float of every value (vtable slots 11 and 12).
     for (const Value& v : all) {
         const u32 o = make(ee, v), vt = ee.r32(o + 4);
-        const s32 pi = ee.call(slot_fn(ee, vt, 11), {Arg::ptr(o)}).v0_s32();
-        const u32 pf = ee.call(slot_fn(ee, vt, 12), {Arg::ptr(o)}).f0;
-        const bool ok = pi == script::value_int(v) && pf == std::bit_cast<u32>(script::value_float(v));
+        const s32 pi = ee.call(slot_fn(ee, vt, classes.integer), {Arg::ptr(o)}).v0_s32();
+        const u32 pf = ee.call(slot_fn(ee, vt, classes.number), {Arg::ptr(o)}).f0;
+        const bool ok = pi == vm.integer(v) && pf == std::bit_cast<u32>(script::value_float(v));
         ++runs, equal += ok;
         if (!ok && shown++ < 4000)
-            std::printf("  of %s: program %d / %08X, ours %d / %08X\n", show(v).c_str(), pi, pf, script::value_int(v), std::bit_cast<u32>(script::value_float(v)));
+            std::printf("  of %s: program %d / %08X, ours %d / %08X\n", show(v).c_str(), pi, pf, vm.integer(v), std::bit_cast<u32>(script::value_float(v)));
     }
     // Each operator of an int's and a float's on every value.
     for (const std::vector<Value>* lefts : {&ints, &floats, &texts})
         for (const Value& a : *lefts)
             for (const Value& b : all)
-                for (const OpSlot& op : kOps) {
+                for (const OpSlot& op : classes.ops) {
                     const u32 vt = a.kind == Kind::Int ? kIntVt : a.kind == Kind::Float ? kFloatVt : kStringVt;
                     const u32 fn = slot_fn(ee, vt, op.slot);
-                    if (a.kind == Kind::Float && op.slot >= 43) continue; // a float has none of its own: none here either
-                    if (a.kind == Kind::String && (op.slot >= 24 && op.slot <= 27 || op.slot >= 34)) continue; // nor a text
+                    const std::string o = op.op;
+                    const bool bits = o == "&" || o == "|" || o == "^" || o == "<<" || o == ">>";
+                    if (a.kind == Kind::Float && bits) continue; // a float has none of its own: none here either
+                    if (a.kind == Kind::String && (bits || o == "*" || o == "/" || o == "%")) continue; // nor a text
                     if (a.kind == Kind::String && b.kind == Kind::Float) continue; // a float as text: the float texts below
-                    const bool divide = op.slot == 25 || op.slot == 26;
+                    const bool divide = o == "/" || o == "%";
                     Value ours;
                     bool ours_threw = false;
                     try {
@@ -158,22 +175,57 @@ bool run_script_ops(Disc& disc) {
                 }
     std::printf("script operators: %d of %d equal (%d the interpreter could not run)\n", equal, runs, unrun);
     // The program's sprintf (0x57DA20) of a float made a double (0x57FB50), as hFloat's toString and the scripts' formats
-    // print it, against the host's.
-    int printed_equal = 0, printed = 0;
-    for (const char* format : {"%f", "%.2f", "%.1f", "%g"})
-        for (float x : {0.5f, 1.0f, 0.75f, 1.25f, 0.1f, 0.95f, 1.05f, 2.9f, -0.5f, 100.0f, 0.005f, 1234.5678f, 1.0e-7f, 1.4f, 3.2f, 22.0f, 2.8f, 5.6f, 0.3f, 0.7f, 0.35f, 0.25f, 0.125f, 1.5f, 2.5f}) {
-            const u32 buf = ee.alloc(128), fmt = ee.alloc_cstr(format);
-            const u64 d = ee.call(kToDouble, {Arg::flt(x)}).v0.lo;
-            if (std::getenv("SCRIPT_OPS_DOUBLES")) std::printf("  double of %.9g: program %016llX, host %016llX\n", double(x), (unsigned long long)d, (unsigned long long)std::bit_cast<u64>(double(x)));
-            ee.call(kSprintf, {Arg::ptr(buf), Arg::ptr(fmt), Arg::integer(s64(d))});
-            const std::string program = ee.read_cstr(buf, 128);
-            char host[128];
-            std::snprintf(host, sizeof host, format, double(x));
-            ++printed, printed_equal += program == host;
-            if (program != host) std::printf("  \"%s\" of %.9g: program \"%s\", host \"%s\"\n", format, double(x), program.c_str(), host);
+    // print it, against ours (script::print_double); and the program's powers of ten (0x6CCBD8) against ours.
+    const auto& powers = script::program_powers_of_ten();
+    int powers_equal = 0;
+    for (size_t i = 0; i < powers.size(); ++i) {
+        const u64 program = u64(ee.r32(pa(kPowers) + 8 * u32(i))) | u64(ee.r32(pa(kPowers) + 8 * u32(i) + 4)) << 32;
+        const bool same_power = program == std::bit_cast<u64>(powers[i]);
+        powers_equal += same_power;
+        if (!same_power) std::printf("  10^%d: program %016llX, ours %016llX\n", int(i) - 324, (unsigned long long)program, (unsigned long long)std::bit_cast<u64>(powers[i]));
+    }
+    std::printf("powers of ten: %d of %zu equal\n", powers_equal, powers.size());
+    int printed_equal = 0, printed = 0, doubles_equal = 0, doubles = 0;
+    std::vector<u32> float_bits;
+    for (float x : {0.5f, 1.0f, 0.75f, 1.25f, 0.1f, 0.95f, 1.05f, 2.9f, -0.5f, 100.0f, 0.005f, 1234.5678f, 1.0e-7f, 1.4f, 3.2f, 22.0f, 2.8f, 5.6f,
+                    0.3f, 0.7f, 0.35f, 0.25f, 0.125f, 1.5f, 2.5f, 0.0f, -0.0f, 9.5f, 99.99f, 999999.9f, 123456789.0f, 1.0e10f, 3.0e38f,
+                    1.0e-30f, 1.2e-38f, 0.0001f, 0.00001f, -3.75f, 7.0f, 65536.0f, 0.999999f, 1.0e-5f, 12.5f, 1.0e15f})
+        float_bits.push_back(std::bit_cast<u32>(x));
+    for (u32 b : {0x7F800000u, 0x7FFFFFFFu, 0xFF7FFFFFu, 0x00000001u, 0x00800000u}) float_bits.push_back(b); // exponent 255, the smallest
+    u32 seed = 12345;
+    for (int n = 0; n < 400; ++n) {
+        seed = seed * 1103515245u + 12345u;
+        const u32 exponent = 100 + (seed >> 16) % 60; // about 1e-8 to 1e10
+        seed = seed * 1103515245u + 12345u;
+        float_bits.push_back((seed & 0x80000000u) | exponent << 23 | (seed >> 4 & 0x7FFFFF));
+    }
+    static constexpr const char* kFormats[] = {"%f", "%.2f", "%.1f", "%.0f", "%.3f", "%g", "%.3g", "%.6g", "%G", "%e", "%.2e", "%E", "%.0e",
+                                               "%#g", "%+f", "% .2f", "%10.2f", "%-10.2f|", "%010.2f", "%+08.1f", "%12e", "%-12.3g|",
+                                               "%.10f", "%.f"};
+    const u32 text_buffer = ee.alloc(1024);
+    std::vector<u32> format_texts;
+    for (const char* format : kFormats) format_texts.push_back(ee.alloc_cstr(format));
+    for (u32 b : float_bits) {
+        const double program_double = std::bit_cast<double>(ee.call(pa(kToDouble), {Arg::fbits(b)}).v0.lo);
+        const double ours_double = gt3r::ee::F::raw(b).value();
+        ++doubles, doubles_equal += std::bit_cast<u64>(program_double) == std::bit_cast<u64>(ours_double);
+        if (std::bit_cast<u64>(program_double) != std::bit_cast<u64>(ours_double))
+            std::printf("  double of %08X: program %.17g, ours %.17g\n", b, program_double, ours_double);
+        for (size_t k = 0; k < std::size(kFormats); ++k) {
+            const char* format = kFormats[k];
+            const u32 buf = text_buffer, fmt = format_texts[k];
+            ee.call(pa(kSprintf), {Arg::ptr(buf), Arg::ptr(fmt), Arg::integer(s64(std::bit_cast<u64>(program_double)))});
+            const std::string program = ee.read_cstr(buf, 1024);
+            const std::string_view f(format);
+            const size_t letter = f.find_first_of("fFeEgG");
+            const std::string ours = script::print_double(f.substr(0, letter), f[letter], ours_double) + std::string(f.substr(letter + 1));
+            ++printed, printed_equal += program == ours;
+            if (program != ours) std::printf("  \"%s\" of %08X (%.9g): program \"%s\", ours \"%s\"\n", format, b, ours_double, program.c_str(), ours.c_str());
         }
-    std::printf("float texts: %d of %d as the host prints them\n", printed_equal, printed);
-    return equal == runs;
+    }
+    std::printf("float as double: %d of %d equal\n", doubles_equal, doubles);
+    std::printf("float texts: %d of %d equal\n", printed_equal, printed);
+    return !unrun && equal == runs && powers_equal == int(powers.size()) && doubles_equal == doubles && printed_equal == printed;
 }
 
 } // namespace gt4r::diff

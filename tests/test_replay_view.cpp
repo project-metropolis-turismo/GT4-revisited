@@ -9,6 +9,7 @@
 #include "gt4r/race/replay_effects.h"
 #include "gt4r/race/replay_script.h"
 #include "gt4r/race/replay_view.h"
+#include "gt4r/sim/step_rate.h"
 #include "race/sun_glare.h"
 #include "test_framework.h"
 
@@ -42,6 +43,41 @@ TEST(replay_view_styles) {
     pad = {};
     pad.cross = true;
     CHECK(v.step(pad).director && !v.ride_on());
+}
+
+// Display -> Normal Replay keeps the car's cameras; through Dive the next modes start on the course's.
+TEST(replay_view_dive_leaves_the_car) {
+    ReplayView v;
+    v.begin(ReplayStyle::Display);
+    ReplayPad square, cross;
+    square.square = cross.cross = true;
+    v.step(cross);
+    CHECK(v.ride_on());
+    v.step(square);
+    CHECK(v.style() == ReplayStyle::Plain && v.ride_on());
+    v.step(square);
+    CHECK(v.style() == ReplayStyle::Dive && !v.ride_on());
+    v.step(square);
+    CHECK(v.style() == ReplayStyle::Display && !v.ride_on());
+    v.step(square);
+    CHECK(v.style() == ReplayStyle::Plain && !v.ride_on());
+}
+
+// Prologue's Square: the display off, on, on with the pedals; never Dive, and the view goes on uncut.
+TEST(replay_view_prologue_display) {
+    ReplayView v;
+    v.begin_prologue();
+    ReplayPad square, cross;
+    square.square = cross.cross = true;
+    CHECK(!v.display() && !v.pedals());
+    v.step(cross);
+    for (int round = 0; round < 2; ++round) {
+        for (const auto& [display, pedals] : {std::pair{true, false}, std::pair{true, true}, std::pair{false, false}}) {
+            const ReplayView::Events e = v.step(square);
+            CHECK(!e.style && !e.view && !e.director);
+            CHECK(v.display() == display && v.pedals() == pedals && v.ride_on());
+        }
+    }
 }
 
 TEST(replay_view_ride_on) {
@@ -129,9 +165,46 @@ TEST(replay_effect_settings) {
     gt3r::IniDocument d;
     const race::ReplayEffectSettings s = race::ReplayEffectSettings::load(d);
     CHECK(!s.haze && s.vignette && s.trail && s.depth_of_field == race::ReplayEffectSettings::DepthOfField::High);
+    CHECK_EQ(race::describe(s), std::string("heat_haze off, replay_vignette on, replay_trail on, depth_of_field high"));
     d.set("video", "heat_haze", "on"), d.set("video", "replay_vignette", "off"), d.set("video", "depth_of_field", "standard");
     const race::ReplayEffectSettings t = race::ReplayEffectSettings::load(d);
     CHECK(t.haze && !t.vignette && t.depth_of_field == race::ReplayEffectSettings::DepthOfField::Standard);
+    CHECK(t.lighting_shading == race::ReplayEffectSettings::LightingShading::Original);
+    CHECK(t.tire_spray == race::ReplayEffectSettings::TireSpray::Original);
+    CHECK(t.use_ps2_trail() && !t.use_shutter_blur());
+
+    // Lighting & shading and Tire spray & dust, and the motion blur under each.
+    d.set("video", "lighting_shading", "hdr"), d.set("video", "tire_spray", "volumetric");
+    const race::ReplayEffectSettings hdr = race::ReplayEffectSettings::load(d);
+    CHECK(hdr.use_hdr() && !hdr.use_full_lighting() && hdr.use_volumetric_spray());
+    CHECK(hdr.use_ps2_trail() && !hdr.use_shutter_blur());
+
+    d.set("video", "lighting_shading", "full"), d.set("video", "replay_trail", "on");
+    const race::ReplayEffectSettings full = race::ReplayEffectSettings::load(d);
+    CHECK(full.use_hdr() && full.use_full_lighting() && full.use_shutter_blur() && !full.use_ps2_trail());
+    CHECK(full.ray_tracing == race::ReplayEffectSettings::RayTracing::Off && full.rt_mode() == 0);
+
+    // Ray tracing tiers: off / shadows / standard / full, gated on Full lighting.
+    d.set("video", "ray_tracing", "shadows");
+    CHECK(race::ReplayEffectSettings::load(d).rt_mode() == 1);
+    d.set("video", "ray_tracing", "standard");
+    CHECK(race::ReplayEffectSettings::load(d).rt_mode() == 2);
+    d.set("video", "ray_tracing", "full");
+    const race::ReplayEffectSettings rt_full = race::ReplayEffectSettings::load(d);
+    CHECK(rt_full.ray_tracing == race::ReplayEffectSettings::RayTracing::Full && rt_full.rt_mode() == 3);
+    CHECK(race::describe(rt_full).find("ray_tracing full") != std::string::npos);
+    d.set("video", "lighting_shading", "hdr");
+    CHECK(race::ReplayEffectSettings::load(d).rt_mode() == 0);
+    d.set("video", "lighting_shading", "full");
+    d.set("video", "ray_tracing", "off");
+
+    d.set("video", "replay_trail", "trail");
+    const race::ReplayEffectSettings classic_trail = race::ReplayEffectSettings::load(d);
+    CHECK(classic_trail.trail && classic_trail.use_ps2_trail() && !classic_trail.use_shutter_blur());
+
+    d.set("video", "replay_trail", "off");
+    const race::ReplayEffectSettings no_mb = race::ReplayEffectSettings::load(d);
+    CHECK(!no_mb.trail && !no_mb.use_ps2_trail() && !no_mb.use_shutter_blur());
 }
 
 // A frame's passes: what the camera asks for, in the views the player does not drive in.
@@ -145,17 +218,37 @@ TEST(replay_effects_gates) {
     gt3r::render::Mat4 proj;
     gt3r::render::DrawOptions live, replay, plain;
     fx.apply(live, pose, proj, {}, {}, 5000);
-    CHECK(!live.dof.on && !live.vignette);
+    CHECK(!live.dof.on && !live.vignette && !live.cinema.any());
     race::EffectView v;
     v.replay = true;
     fx.apply(replay, pose, proj, v, {}, 5000);
-    CHECK(replay.dof.on && replay.vignette);
+    CHECK(replay.dof.on && replay.vignette && !replay.cinema.any());
     CHECK_NEAR(replay.dof.focus, 4, 1e-6);
     CHECK_NEAR(replay.dof.focal_mm, 24, 1e-6);
     CHECK_NEAR(replay.dof.f_number, 2.8, 1e-6);
     pose.depth_of_field = false;
     fx.apply(plain, pose, proj, v, {}, 5000);
     CHECK(!plain.dof.on && plain.vignette);
+
+    // Full lighting in races and replays alike, and the depth of field and motion blur under it.
+    race::ReplayEffectSettings full;
+    full.lighting_shading = race::ReplayEffectSettings::LightingShading::Full;
+    full.tire_spray = race::ReplayEffectSettings::TireSpray::Volumetric;
+    pose.on_board = false, pose.focus = 18.0f, pose.depth_of_field = false;
+    gt3r::render::DrawOptions live_full, replay_full, replay_nodof, replay_stddof;
+    fx.apply(live_full, pose, proj, {}, full, 5000);
+    CHECK(live_full.cinema.tier1 && live_full.cinema.tier2 && live_full.cinema.tier3 && live_full.cinema.tier4);
+    CHECK(!live_full.cinema.motion_blur && !live_full.cinema.bokeh_dof);
+    fx.apply(replay_full, pose, proj, v, full, 5000);
+    CHECK(replay_full.cinema.motion_blur);
+    CHECK(replay_full.cinema.bokeh_dof && replay_full.cinema.auto_dof_focus > 0);
+    full.depth_of_field = race::ReplayEffectSettings::DepthOfField::Standard;
+    fx.apply(replay_stddof, pose, proj, v, full, 5000);
+    CHECK(replay_stddof.cinema.bokeh_dof && replay_stddof.cinema.auto_dof_focus == 0);
+    full.depth_of_field = race::ReplayEffectSettings::DepthOfField::Off;
+    full.motion_blur = race::ReplayEffectSettings::MotionBlur::Off;
+    fx.apply(replay_nodof, pose, proj, v, full, 5000);
+    CHECK(!replay_nodof.cinema.bokeh_dof && !replay_nodof.cinema.motion_blur && !replay_nodof.dof.on);
 }
 
 // Looking aside and the in-car view's shake.
@@ -219,11 +312,70 @@ TEST(dive_clock_and_markers) {
     cuts = 0;
     for (int i = 0; i < 1000; ++i) cuts += alone.step(std::nullopt, false);
     CHECK_EQ(cuts, 2);
+    {
+        const sim::StepRate::Scope pal({50});
+        CHECK_NEAR(*m.next(0), 1 - 1.0 / 25, 1e-5);
+        CHECK(m.passed(0.95f, 0.965f) && !m.passed(0.965f, 1));
+        alone.reset();
+        cuts = 0;
+        for (int i = 0; i < 810; ++i) cuts += alone.step(std::nullopt, false);
+        CHECK_EQ(cuts, 2);
+    }
     const race::EaseCurve line, slow(0.1f, 0, 1, 0);
     CHECK_NEAR(line.at(0.3f), 0.3, 1e-6);
     CHECK_NEAR(slow.at(0), 0, 1e-6);
     CHECK_NEAR(slow.at(1), 1, 1e-6);
     CHECK_NEAR(slow.at(0.5f), 0.5, 1e-6);
+}
+
+// Dive follows the pit stop between music markers. A marker can change cars, but it cannot replace the pit
+// camera of the car it picks. The exit view stays on until the first cut beyond the lane.
+TEST(dive_pit_views) {
+    using Director = race::DiveDirector;
+    using Pit = Director::PitView;
+    Director d;
+    Director::World w;
+    race::CarState car;
+    w.cars = 2;
+    w.car = [&](size_t) {
+        return Director::Car{&car, gt3r::render::Mat4::identity(), {-0.9f, 0, -2}, {0.9f, 1.3f, 2}, {}};
+    };
+    Pit views[] = {Pit::None, Pit::Stop};
+    w.pit_view = [&](size_t i) { return views[i]; };
+    race::ViewPose p;
+    d.reset(1234, 0);
+    CHECK(d.step(w, true, 8, p) && d.is_cut() && d.pit_view() == Pit::None);
+    views[0] = Pit::Stop;
+    CHECK(!d.step(w, false, 7, p) && d.is_cut() && d.pit_view() == Pit::Stop);
+    CHECK(!d.step(w, true, 2, p) && !d.is_cut() && d.car() == 0);
+    views[0] = Pit::Exit;
+    CHECK(!d.step(w, false, 1, p) && d.is_cut() && d.pit_view() == Pit::Exit);
+    CHECK(!d.step(w, true, 8, p) && !d.is_cut());
+    const auto leaving = d;
+    views[0] = Pit::None;
+    CHECK(!d.step(w, false, 7, p) && !d.is_cut() && d.pit_view() == Pit::Exit);
+    CHECK(d.step(w, true, 3, p) && d.is_cut() && d.pit_view() == Pit::None);
+    // Seeking back to the exit restores the held shot.
+    d = leaving;
+    CHECK(!d.step(w, false, 7, p) && d.pit_view() == Pit::Exit);
+
+    // Enter Dive during the stop, then follow cuts between a car in the box and one on the track.
+    for (int hz : {60, 50}) {
+        const sim::StepRate::Scope rate({hz});
+        d.reset(1234, 1);
+        CHECK(!d.step(w, true, 8, p) && d.is_cut() && d.pit_view() == Pit::Stop);
+        for (int i = 1; i < 4 * hz; ++i) CHECK(!d.step(w, true, 4, p) && !d.is_cut());
+        int changes = 0;
+        for (int i = 0; i < 24; ++i) {
+            const size_t before = d.car();
+            const bool own_shot = d.step(w, true, 3, p);
+            CHECK(own_shot == (d.car() == 0));
+            CHECK(d.pit_view() == views[d.car()]);
+            CHECK(d.is_cut() == (own_shot || d.car() != before));
+            changes += d.car() != before;
+        }
+        CHECK(changes >= 2);
+    }
 }
 
 // The director over the courses: every step a view of a car, cut by its clock.

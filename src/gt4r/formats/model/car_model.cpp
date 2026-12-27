@@ -21,20 +21,54 @@ CarFile CarFile::parse(ByteSpan d) {
     return c;
 }
 
+std::vector<SuspensionLink> suspension_links(ByteSpan d, const CarFile& c) {
+    std::vector<SuspensionLink> out;
+    if (!c.info || u64(c.info) + 0x50 > d.size()) return out;
+    const u32 n = std::min<u32>(rd32(d, c.info + 0x48), u32(kMaxSuspensionLinks)), at = rd32(d, c.info + 0x4C);
+    for (u32 k = 0; k < n && u64(at) + 0x38 * (u64(k) + 1) <= d.size(); ++k) {
+        SuspensionLink l;
+        for (size_t i = 0; i < 3; ++i) {
+            const size_t o = at + 0x38 * size_t(k) + 0x10 * i;
+            std::memcpy(l.points[i].pos, d.data() + o, 12);
+            l.points[i].kind = s16(rd16(d, o + 0xC)), l.points[i].index = s16(rd16(d, o + 0xE));
+        }
+        out.push_back(l);
+    }
+    return out;
+}
+
+TireTops tire_tops(ByteSpan d, const CarFile& c) {
+    TireTops t;
+    if (!c.info || u64(c.info) + 0x60 > d.size()) return t;
+    std::memcpy(t.top, d.data() + c.info + 0x58, 8);
+    for (float& v : t.top)
+        if (!std::isfinite(v) || v < 0) v = 0;
+    return t;
+}
+
 u32 paint_count(ByteSpan pat) { return pat.size() >= 0x20 && gt3r::has_magic(pat, "Pat0") ? rd16(pat, 0x10) : 0; }
 
-Bytes apply_paint(ByteSpan set, ByteSpan pat, u32 paint) {
-    const u32 size = mdls::read_header(set).size;
-    Bytes out(set.begin(), set.begin() + size);
-    const u32 paints = paint_count(pat);
-    if (paint >= paints) return out;
-    const u32 patches = rd16(pat, 0x12);
-    for (u32 k = 0; k < patches; ++k) {
-        const u32 at = rd32(pat, 0x20 + 4 * (size_t(paint) * patches + k));
-        const u32 target = rd32(pat, at), bytes = rd32(pat, at + 4);
-        if (at + 8 + u64(bytes) > pat.size() || u64(target) + bytes > out.size()) throw FormatError("Pat0: patch out of range");
-        std::memcpy(out.data() + target, pat.data() + at + 8, bytes);
-    }
+Bytes painted_file(ByteSpan file, ByteSpan pat, u32 paint) {
+    const CarFile c = CarFile::parse(file);
+    return c.painted(file, c.body_table(file, pat), paint);
+}
+
+Bytes CarFile::painted(ByteSpan file, ByteSpan body_table, u32 paint) const {
+    Bytes out(file.begin(), file.end());
+    const auto put = [&](u32 set, ByteSpan table) {
+        const u32 paints = paint_count(table);
+        if (!set || paint >= paints) return;
+        const u32 patches = rd16(table, 0x12);
+        for (u32 k = 0; k < patches; ++k) {
+            const u32 at = rd32(table, 0x20 + 4 * (size_t(paint) * patches + k));
+            if (!at) continue; // (0x2F99E0: no patch)
+            const u32 target = rd32(table, at), bytes = rd32(table, at + 4);
+            if (at + 8 + u64(bytes) > table.size() || u64(set) + target + bytes > out.size()) throw FormatError("Pat0: patch out of range");
+            std::memcpy(out.data() + set + target, table.data() + at + 8, bytes);
+        }
+    };
+    put(body, body_table);
+    if (wheel_paint && wheel_paint < file.size()) put(wheel, file.subspan(wheel_paint));
     return out;
 }
 
@@ -73,17 +107,16 @@ void place(gt3r::scene::Model& m, float sx, float sr, bool right, float x, float
 
 } // namespace
 
-gt3r::scene::Model build_car(ByteSpan file, ByteSpan pat, const Wheels* wheels, const Options& opt, const std::string& name) {
-    const CarFile c = CarFile::parse(file);
+gt3r::scene::Model build_car(ByteSpan stored, ByteSpan pat, const Wheels* wheels, const Options& opt, const std::string& name) {
+    const CarFile c = CarFile::parse(stored);
+    const Bytes painted = painted_file(stored, pat, opt.paint);
+    const ByteSpan file = painted;
     mdls::Options mo;
     mo.textures = opt.textures;
     mo.lod = opt.lod;
     // The body's models: 0 the body, 1 its light shadow, 2 its contact shadow, 3 the exhaust flame.
     mo.model = 0;
-    if (c.body_paint && c.body_paint < file.size()) pat = file.subspan(c.body_paint);
-    gt3r::scene::Model model;
-    if (paint_count(pat)) model = mdls::build_model(apply_paint(file.subspan(c.body), pat, opt.paint), mo, name);
-    else model = mdls::build_model(file.subspan(c.body), mo, name);
+    gt3r::scene::Model model = mdls::build_model(file.subspan(c.body), mo, name);
     model.name = name;
     if (!opt.wheels || !wheels || !wheels->valid() || !c.wheel) {
         model.compute_bounds();
@@ -113,6 +146,7 @@ gt3r::scene::Model build_car(ByteSpan file, ByteSpan pat, const Wheels* wheels, 
             mdls::Options wo = mo;
             wo.model = axle * 2 + side;
             wo.scene.outside_sets[mdls::kWheelFaceSlot] = mdls::kWheelFaceSet;
+            wo.scene.wheel_face = 0; // each wheel's still face: the set its program asks for
             gt3r::scene::Model w = mdls::build_model(file.subspan(c.wheel), wo, "wheel");
             place(w, sx, sr, side == 1, x, radius, z);
             for (gt3r::scene::Mesh& mesh : w.meshes) mesh.name = "wheel";

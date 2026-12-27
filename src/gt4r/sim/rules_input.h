@@ -28,7 +28,8 @@ struct PadFrame {
     u8 flags = 0;              // +0x00: bit 0 the steering analog, 1 the throttle, 2 the brake, 3 the back axis, 4 the third axis
     u8 kind = 0;               // +0x01 the controller: 0 digital, 2, 3 a DualShock's stick, 4 and 6 steering wheels
     s8 shift = 0;              // +0x02 +1 up, -1 down
-    u8 count = 0;              // +0x03 the button bytes at +0x10 the request carried
+    u8 count = 0;              // +0x03 the button bytes at +0x10 the request carried (to_bytes: 16 with kPadClutch, so a
+                               // recording, which keeps only the counted bytes, keeps the clutch pedal's +0x1F)
     s16 steer = 0;             // +0x04 + left, +-4096 (digital: the sign)
     u8 b6 = 0;                 // +0x06 ❓
     u8 nitrous = 0;            // +0x07 not 0: the nitrous button
@@ -36,10 +37,14 @@ struct PadFrame {
     u16 brake = 0;             // +0x0A
     u16 back = 0;              // +0x0C the back axis (reverse)
     u16 third = 0;             // +0x0E the third axis (the handbrake)
-    std::array<u8, 16> buttons{}; // +0x10: +0x10 .. +0x13 a pit stop's answer (0x35BFE8), +0x14 / +0x15 a B-spec command (0x3F19E0)
+    // +0x10: +0x10 .. +0x13 a pit stop's answer (0x35BFE8), +0x14 / +0x15 a B-spec command (0x3F19E0). Ours: the last,
+    // +0x1F, is the clutch pedal's byte (`clutch`, which to_bytes writes over buttons[15]).
+    std::array<u8, 16> buttons{};
+    u8 clutch = 0; // ours, +0x1F: a bound clutch pedal, 0 let out .. 255 pressed home (with kPadClutch in `flags`)
     static PadFrame from_bytes(const u8* b); // the 32 bytes, little-endian
     void to_bytes(u8* b) const;
 };
+constexpr u8 kPadClutch = 0x20; // ours, `flags`: the frame carries a bound clutch pedal (`clutch`)
 
 // The conductor's mailbox of a car (cond + 0xF910 + 4 i: a pit stop's answer, 4 bytes; cond + 0xF8F8 + 4 i: a B-spec
 // command, 2 bytes). The phase moves them into the request it gives the controller (0x3557E8 clears it first; +0x03
@@ -67,6 +72,8 @@ PedalCurve pedal_curve_of(u32 kind, s32 pct);
 // The tables the input reads: what 0x347A00 builds at the race's start (the conductor's virtual 26) from the controller
 // settings' bytes at 0x622110 (K below; static), and the static words beside them it reads as they are.
 struct PadTables {
+    bool online_test = false;         // SCUS-97436's line ground (0x2138A0): from 2 m above the line's last height; its
+                                      // follower (0x209718) on InputExtra::follow_value
     // 0x620248 .. 0x620284
     F wheel_slew;                     // 0x620248: K +0x5C degrees: a steering wheel's lock bounds' slew (a second)
     std::array<F, 2> least_lock_a;    // 0x62024C / 0x620250: K +0x5D / +0x5E degrees: wheel types 1 and 3's least lock (paved, loose)
@@ -175,9 +182,12 @@ struct InputExtra {
     s16 steer_seen = 0, steer_seen_last = 0; // F + 0x458 / + 0x45A: the same, as the pad's controls saw them
     F steer_view;                 // F + 0x45C: the steering as the view and the collision step's stuck nudge take it (+-1)
     u8 throttle_state = 0;        // F + 0x464: a digital or released throttle: 0 none, 1 rising, 2 rising from the back axis
+                                  // (the online public test's: 2 rising, 3 from the back axis, 1 reverse held after it)
     u8 steer_kind = 0;            // F + 0x465: how the command follows: 0 a wheel's (kind 4), 1 the stick's or digital, 2 a kind
                                   // 2 stick, 3 a kind 6 wheel
     F steer_rate;                 // F + 0x484: the follower's rate
+    F follow_value;               // (the online public test's F + 0x690: the value its follower follows from, set with the
+                                  // command by the wheels' kinds and copied into it; a later aid's change is not followed on)
     F active_last;                // F + 0x4A0: the active steering's last heading error
     u8 pit_request = 0;           // F + 0x5C1
     std::array<F, 2> line_point;  // F + 0x61C / + 0x620: a point (x, y) of the driving line by the car (the driver object's)
@@ -275,8 +285,9 @@ void steer_command(ex::Car& c, sim::Extra& x, const WheelLayout& l, const PadTab
                    const PadFrame& f);
 // The two-wheeler's steering by the lean (0x349418's own path, wheel layout kind 1).
 void lean_steer(ex::Car& c, sim::Extra& x, const PadTables& t, const SteerTables& g, const PadFrame& f);
-// 0x3481D8: the clutch request F + 0x514 for an ordinary box (style: the pedal style the controls took).
-void pad_clutch(ex::Car& c, const PadFrame& f, u8 style);
+// 0x3481D8: the clutch request F + 0x514 for an ordinary box (style: the pedal style the controls took; `pedal`: a bound
+// clutch pedal works the car's clutch, clutch_pedal_works).
+void pad_clutch(ex::Car& c, const PadFrame& f, u8 style, bool pedal);
 // 0x348368: the one-speed box's clutch request (a brake over 0.1 at a standstill opens it).
 void one_speed_clutch(ex::Car& c);
 // 0x348428: the one-speed box's creep (0x368548: the throttle at least 0.3 (1 - v / 4.17 m/s)) and its reverse request.
@@ -295,7 +306,7 @@ void pit_answer(ex::Car& c, sim::Extra& x, const PadFrame& f);
 // 0x3F19E0: a B-spec command (frame +0x14: 4 pace, 5 overtaking, 6 pit, 10 who drives; +0x15 its value).
 void bspec_command(ex::Car& c, sim::Extra& x, const PadTables& t, const InputHooks& h, u8 kind, u8 value);
 // 0x350C20: the road's height under the line's point (F + 0x624 / + 0x628).
-void line_ground(ex::Car& c, InputExtra& x, const InputHooks& h);
+void line_ground(ex::Car& c, InputExtra& x, const InputHooks& h, bool online_test = false);
 // 0x348800: the steering command x 12 / pi within +-1.
 F steer_unit(F steer);
 

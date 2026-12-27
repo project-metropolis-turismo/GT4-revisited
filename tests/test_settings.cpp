@@ -2,12 +2,18 @@
 // replaces, with the disc's own files.
 
 #include "test_framework.h"
+#include "vfs/vfs.h"
 
 #include "base/config.h"
 #include "base/file.h"
 #include "formats/png_reader.h"
 #include "formats/png_writer.h"
 #include "formats/texture_pack.h"
+#include "gt4r/app/game_area.h"
+#include "gt4r/app/menu_face3d.h"
+#include "gt4r/app/menu_image_key.h"
+#include "gt4r/app/picture_shape.h"
+#include "gt4r/menu/picture_place.h"
 #include "gt4r/app/loading_timing.h"
 #include "gt4r/disc/disc.h"
 #include "gt4r/formats/model/car_model.h"
@@ -36,24 +42,270 @@ using namespace gt4r::settings;
         if (!(cond)) return; \
     } while (0)
 
+// The tire smoke's picture: Automatic unless the config says full or smaller; Automatic takes the smaller picture on phones and
+// tablets alone.
+TEST(settings_smoke_picture) {
+    CHECK(Video{}.smoke_picture == SmokePicture::Automatic);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nsmoke_picture = full\n")).smoke_picture == SmokePicture::Full);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nsmoke_picture = Smaller\n")).smoke_picture == SmokePicture::Smaller);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nsmoke_picture = half\n")).smoke_picture == SmokePicture::Automatic);
+    CHECK(smaller_smoke(SmokePicture::Automatic, true) && !smaller_smoke(SmokePicture::Automatic, false));
+    CHECK(!smaller_smoke(SmokePicture::Full, true) && !smaller_smoke(SmokePicture::Full, false));
+    CHECK(smaller_smoke(SmokePicture::Smaller, true) && smaller_smoke(SmokePicture::Smaller, false));
+    gt3r::IniDocument ini;
+    Video v;
+    v.smoke_picture = SmokePicture::Full;
+    v.save(ini);
+    CHECK(ini.get("video", "smoke_picture") == std::optional<std::string>("full"));
+    CHECK(Video::load(ini).smoke_picture == SmokePicture::Full);
+    Video{}.save(ini);
+    CHECK(ini.get("video", "smoke_picture") == std::optional<std::string>("auto"));
+    CHECK(Video::load(ini) == Video{});
+}
+
+// The cars' reflections: Automatic unless the config says pixel or triangle (the shared engine's words, render/car_reflections.h).
+TEST(settings_car_reflections) {
+    CHECK(Video{}.car_reflections == CarReflections::Automatic);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\ncar_reflection_method = pixel\n")).car_reflections == CarReflections::PerPixel);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\ncar_reflection_method = Triangle\n")).car_reflections == CarReflections::PerTriangle);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\ncar_reflection_method = mirror\n")).car_reflections == CarReflections::Automatic);
+    gt3r::IniDocument ini;
+    Video v;
+    v.car_reflections = CarReflections::PerPixel;
+    v.save(ini);
+    CHECK(ini.get("video", "car_reflection_method") == std::optional<std::string>("pixel"));
+    CHECK(Video::load(ini).car_reflections == CarReflections::PerPixel);
+    Video{}.save(ini);
+    CHECK(ini.get("video", "car_reflection_method") == std::optional<std::string>("auto"));
+}
+
+// At the console resolution a car covers the whole page. A smaller model and its cached
+// picture use the same pixels per page unit, even when the page is drawn into a fade texture.
+TEST(settings_menu_models_console_resolution) {
+    gt3r::render::DrawOptions o;
+    menu_face3d::set_console_size(o, {0, 0, 640, 480});
+    CHECK(o.fixed_width == 640 && o.fixed_height == 448);
+    menu_face3d::set_console_size(o, {80, 100, 320, 120});
+    CHECK(o.fixed_width == 320 && o.fixed_height == 112);
+    menu_face3d::set_console_size(o, {0, 0, 37.6f, 20});
+    CHECK(o.fixed_width == 38 && o.fixed_height == 19);
+    menu_face3d::set_console_size(o, {0, 0, 0.2f, 0.2f});
+    CHECK(o.fixed_width == 1 && o.fixed_height == 1);
+}
+
+// The car pages' stage pictures: Automatic unless the config says full or smaller; Automatic takes the smaller pictures (at most
+// 640 x 480, one sample) on phones and tablets alone.
+TEST(settings_menu_car_stage) {
+    CHECK(Video{}.menu_car_stage == MenuCarStage::Automatic);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nmenu_car_stage = full\n")).menu_car_stage == MenuCarStage::Full);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nmenu_car_stage = Smaller\n")).menu_car_stage == MenuCarStage::Smaller);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nmenu_car_stage = tiny\n")).menu_car_stage == MenuCarStage::Automatic);
+    CHECK(smaller_menu_car_stage(MenuCarStage::Automatic, true) && !smaller_menu_car_stage(MenuCarStage::Automatic, false));
+    CHECK(!smaller_menu_car_stage(MenuCarStage::Full, true) && !smaller_menu_car_stage(MenuCarStage::Full, false));
+    CHECK(smaller_menu_car_stage(MenuCarStage::Smaller, true) && smaller_menu_car_stage(MenuCarStage::Smaller, false));
+    gt3r::IniDocument ini;
+    Video v;
+    v.menu_car_stage = MenuCarStage::Smaller;
+    v.save(ini);
+    CHECK(ini.get("video", "menu_car_stage") == std::optional<std::string>("smaller"));
+    CHECK(Video::load(ini).menu_car_stage == MenuCarStage::Smaller);
+    CHECK(Video::load(gt3r::IniDocument::parse(ini.serialize())).menu_car_stage == MenuCarStage::Smaller);
+    Video{}.save(ini);
+    CHECK(ini.get("video", "menu_car_stage") == std::optional<std::string>("auto"));
+    CHECK(Video::load(ini) == Video{});
+}
+
+// Weather effects (a mod course's rain, lightning and darkness): Automatic, Full, Reduced or Off, written back as its word.
+TEST(settings_weather_effects) {
+    CHECK(Video{}.weather_effects == WeatherEffects::Automatic);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nweather_effects = reduced\n")).weather_effects == WeatherEffects::Reduced);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nweather_effects = Off\n")).weather_effects == WeatherEffects::Off);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nweather_effects = storm\n")).weather_effects == WeatherEffects::Automatic);
+    CHECK(gt3r::render::weather_effects_level(WeatherEffects::Automatic, false) == WeatherEffects::Full);
+    CHECK(gt3r::render::weather_effects_level(WeatherEffects::Automatic, true) == WeatherEffects::Reduced);
+    gt3r::IniDocument ini;
+    Video v;
+    v.weather_effects = WeatherEffects::Off;
+    v.save(ini);
+    CHECK(ini.get("video", "weather_effects") == std::optional<std::string>("off"));
+    CHECK(Video::load(gt3r::IniDocument::parse(ini.serialize())).weather_effects == WeatherEffects::Off);
+    CHECK(describe(v).find("weather_effects off") != std::string::npos);
+    Video{}.save(ini);
+    CHECK(ini.get("video", "weather_effects") == std::optional<std::string>("auto"));
+}
+
+// Stretch images to 16:9: Automatic unless the config says on or off.
+TEST(settings_stretch_images_to_16_9) {
+    CHECK(Video{}.stretch_16_9 == Stretch::Automatic);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nstretch_images_to_16_9 = on\n")).stretch_16_9 == Stretch::On);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nstretch_images_to_16_9 = off\n")).stretch_16_9 == Stretch::Off);
+}
+
+// A mod's pictures squeezed for a 16:9 TV: 4/3 wider in shape than the disc's textures their names give. Twenty or more and a
+// tenth of those sized turn Stretch images to 16:9's automatic on; pictures only made larger do not.
+TEST(settings_mod_squeezed_for_16_9) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r-test-squeezed";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto pictures = [&](const char* tag, u32 w, u32 h, int n) {
+        std::vector<std::pair<std::string, std::string>> out;
+        for (int i = 0; i < n; ++i) {
+            const std::string path = (dir / (std::string(tag) + std::to_string(i) + ".png")).string();
+            CHECK(gt3r::write_host_file(path, gt3r::encode_png(w, h, std::vector<u32>(size_t(w) * h, 0xFF808080u))));
+            out.push_back({"00000000000000" + std::to_string(10 + i) + "-r64x32-00001594", path});
+        }
+        return out;
+    };
+    const auto squeezed = pictures("s", 256, 96, 20), larger = pictures("l", 256, 128, 30);
+    CHECK(settings::squeezed_for_16_9(squeezed));
+    CHECK(!settings::squeezed_for_16_9(larger));
+    CHECK(!settings::squeezed_for_16_9({squeezed.begin(), squeezed.begin() + 19})); // (too few)
+    auto mixed = larger;
+    for (int k = 0; k < 6; ++k) mixed.insert(mixed.end(), larger.begin(), larger.end());
+    mixed.insert(mixed.end(), squeezed.begin(), squeezed.end());
+    CHECK(!settings::squeezed_for_16_9(mixed)); // (20 of 230: under a tenth)
+    // A large pack is judged from 400 of its pictures spread over the list.
+    std::vector<std::pair<std::string, std::string>> big, big_mixed;
+    for (int k = 0; k < 60; ++k) big.insert(big.end(), squeezed.begin(), squeezed.end());
+    CHECK(settings::squeezed_for_16_9(big)); // (1200)
+    for (int k = 0; k < 40; ++k) big_mixed.insert(big_mixed.end(), larger.begin(), larger.end());
+    big_mixed.insert(big_mixed.end(), squeezed.begin(), squeezed.end());
+    CHECK(!settings::squeezed_for_16_9(big_mixed)); // (20 of 1220)
+    // A registered pack's answer is kept in its mod's folder with its list: the pictures are read again only for another list.
+    gt3r::ModInfo mod;
+    mod.root = (dir / "mod").string();
+    std::filesystem::create_directories(dir / "mod");
+    mod.pcsx2_folder = (dir / "pack").string();
+    mod.pcsx2_pictures = squeezed;
+    CHECK(settings::mod_squeezed_for_16_9(mod));
+    CHECK(gt3r::host_path_exists(mod.root + "/" + settings::kSqueezedFile));
+    for (const auto& [name, path] : squeezed) std::filesystem::remove(path);
+    CHECK(settings::mod_squeezed_for_16_9(mod)); // (kept)
+    mod.pcsx2_pictures = larger;
+    CHECK(!settings::mod_squeezed_for_16_9(mod));
+    std::filesystem::remove_all(dir);
+
+    // Widening, a squeezed picture is drawn 4/3 wider about its middle (a text line's glyphs about the line's anchor); one a
+    // third of the page wide or more, and every picture not squeezed, as it is.
+    gt3r::Tex1::Image img;
+    img.width = 256, img.height = 96, img.original_width = 64, img.original_height = 32;
+    CHECK(std::fabs(shape::squeeze_of(img) - 4.0f / 3.0f) < 1e-6f);
+    img.height = 128;
+    CHECK_EQ(shape::squeeze_of(img), 1.0f);
+    const float k = 4.0f / 3.0f;
+    CHECK_EQ(shape::factor(nullptr, 40), 1.0f); // (not squeezed)
+    CHECK_EQ(shape::factor_of(k, 40), k);
+    CHECK_EQ(shape::factor_of(k, 200), 1.0f); // (a third of the page or more)
+    CHECK_EQ(shape::factor_of(1.0f, 40), 1.0f);
+    // An icon drawn into a high-DPI offscreen target (width >= kPageWidth/3 in target pixels) still widens when its
+    // un-animated page width is small, and a wide panel shrunk during a transition stays un-widened.
+    CHECK_EQ(shape::factor_for(k, 202.5f, 67.5f), k);
+    CHECK_EQ(shape::factor_for(k, 100.0f, 207.75f), 1.0f);
+    // Two pictures with identical pixels/size but different original disc aspect ratios must not share a texture cache entry.
+    gt3r::Tex1::Image img_a, img_b;
+    img_a.width = img_b.width = 256, img_a.height = img_b.height = 96;
+    img_a.rgba.assign(256 * 96, 0xFF808080u), img_b.rgba = img_a.rgba;
+    img_a.original_width = 64, img_a.original_height = 32;
+    img_b.original_width = 128, img_b.original_height = 48;
+    CHECK(image_key(img_a) != image_key(img_b));
+    SDL_FRect r{100, 0, 30, 10};
+    shape::widen(shape::factor_of(k, r.w), r);
+    CHECK(std::fabs(r.x - 95) < 1e-4f && std::fabs(r.w - 40) < 1e-4f);
+    {
+        const shape::Anchor line(100);
+        CHECK_EQ(shape::factor_of(k, 200), k); // (a text line widens whole)
+        SDL_FRect g{130, 0, 15, 10};
+        shape::widen(shape::factor_of(k, g.w), g);
+        CHECK(std::fabs(g.x - 140) < 1e-4f && std::fabs(g.w - 20) < 1e-4f);
+    }
+}
+
+// A pack's icon drawn narrow off its middle (the credits icon: its right edge kept beside the digits), drawn wider, lies on the
+// disc's; art already in the disc's place, and art of another shape, stay.
+TEST(settings_pack_icon_place) {
+    const auto picture = [](u32 w, u32 h, u32 x0, u32 y0, u32 x1, u32 y1) {
+        gt3r::Tex1::Image img;
+        img.width = w, img.height = h, img.original_width = img.original_height = 22;
+        img.rgba.assign(size_t(w) * h, 0); // (clear around the art)
+        for (u32 y = y0; y < y1; ++y)
+            for (u32 x = x0; x < x1; ++x) img.rgba[size_t(y) * w + x] = 0xFF00C0F0u;
+        return img;
+    };
+    const float f = 4.0f / 3.0f;
+    const gt3r::Tex1::Image disc = picture(22, 22, 0, 0, 20, 20), pack = picture(176, 132, 56, 12, 176, 132);
+    CHECK_EQ(shape::squeeze_of(pack), f);
+    const auto place = menu::PicturePlace::of(pack, disc);
+    CHECK(place.has_value());
+    const auto move = place->move(f);
+    SDL_FRect r{100 + move * 22, 50, 22, 22};
+    shape::widen(f, r);
+    CHECK(std::fabs(r.x + r.w * (56 + 176) / 352.0f - 110) < 1e-3f); // (the art's middle on the disc's)
+    const auto same = menu::PicturePlace::of(picture(176, 132, 44, 36, 132, 96), picture(22, 22, 4, 6, 18, 16))->move(f);
+    CHECK_EQ(same, 0.0f);
+    // Only narrow art is drawn wider: a plate that fills its box as the disc's does is not (the short event ticket, 46 x 96).
+    CHECK(place->narrow);
+    CHECK(!menu::PicturePlace::of(picture(176, 132, 0, 0, 160, 132), disc)->narrow);
+    CHECK(!menu::PicturePlace::of(picture(176, 132, 0, 0, 176, 132), picture(22, 22, 0, 0, 22, 22))->narrow);
+    // Narrow art in a picture with something faint across all of it (Arcade's Time Trial) is still told from a plate.
+    const auto faint = [&](gt3r::Tex1::Image img) {
+        for (u32& c : img.rgba)
+            if (!c) c = 0x30FFFFFFu;
+        return img;
+    };
+    const auto mixed = menu::PicturePlace::of(faint(picture(176, 132, 52, 0, 124, 132)), faint(picture(22, 22, 5, 0, 17, 22)));
+    CHECK(mixed->pack.spread > mixed->disc.spread * 0.875f && mixed->narrow);
+    const auto other = menu::PicturePlace::of(picture(176, 132, 150, 12, 176, 132), disc)->move(f);
+    CHECK_EQ(other, 0.0f);
+    CHECK(!menu::PicturePlace::of(gt3r::Tex1::Image{}, disc));
+}
+
 TEST(settings_video_round_trip) {
     // Nothing written: the defaults, and saving them writes nothing.
     gt3r::IniDocument ini;
     Video v = Video::load(ini);
     CHECK(v == Video{});
-    CHECK_EQ(v.msaa, 4);
+    CHECK(!v.msaa); // (automatic)
+    CHECK(!v.car_detail);
+    // The game's own draw distance unless the player asks for more.
+    CHECK(v.draw_distance == DrawDistance::Original);
     v.save(ini);
     CHECK(ini.serialize().find("video") == std::string::npos);
     // Every field changed comes back, and only the changed ones are written.
-    v.fullscreen = true, v.vsync = false, v.limit_60fps = true, v.show_fps = true, v.dynamic_resolution = true, v.sharp_menu_models = false, v.texture_packs = false, v.quick_loading = false;
+    v.fullscreen = true, v.vsync = false, v.frame_rate_target = gt3r::render::FrameRateTarget::Fps60, v.show_fps = true, v.dynamic_resolution = true, v.sharp_menu_models = false, v.texture_packs = false, v.texture_compression = true, v.quick_loading = false;
+    v.showroom_wheels = !v.showroom_wheels, v.stretch_16_9 = Stretch::Off;
+    v.car_detail = CarDetail::High;
+    v.generate_mod_lods = true;
+    v.draw_distance = DrawDistance::Unlimited;
     v.msaa = 8, v.anisotropy = 16, v.render_scale = 1.25f, v.gamma = 1.15f, v.aspect = gt3r::platform::Aspect::Classic, v.gpu = Gpu::Gles;
+    v.split_side_by_side = true;
+    v.thermal = false;
+    v.smoke_picture = SmokePicture::Smaller;
+    v.car_reflections = CarReflections::PerTriangle;
+    v.scenery_sort = ScenerySort::Off;
+    v.menu_car_stage = MenuCarStage::Full;
     v.save(ini);
     CHECK(Video::load(ini) == v);
     CHECK(Video::load(gt3r::IniDocument::parse(ini.serialize())) == v);
+    // The log's words for it: config.ini's.
+    CHECK_EQ(describe(v), std::string("fullscreen on, vsync off, frame_rate_target 60, thermal off, msaa 8, anisotropy 16, texture_compression on, render_scale 1.25, smoke_picture smaller, car_reflection_method triangle, scenery_sort off, menu_car_stage full, weather_effects auto, dynamic_resolution on, "
+                                      "menu_models console, texture_packs off, car_detail high, generate_mod_lods on, draw_distance unlimited, showroom_wheels " + std::string(v.showroom_wheels ? "on" : "off") +
+                                      ", aspect 4:3, stretch_images_to_16_9 off, split_screen side_by_side, gamma 1.15, gpu gles"));
     // Back to the defaults: the same again (gamma's line goes).
     Video{}.save(ini);
     CHECK(Video::load(ini) == Video{});
     CHECK(!ini.get("video", "gamma"));
+    // Automatic and the same value chosen by hand are told apart, both ways: the performance benchmark's counts for the first alone.
+    {
+        gt3r::IniDocument c;
+        Video d;
+        d.msaa = 4, d.car_detail = CarDetail::Original;
+        d.save(c);
+        CHECK(c.get("video", "msaa").value_or("") == "4" && c.get("video", "car_detail").value_or("") == "original");
+        CHECK(Video::load(c) == d);
+        Video{}.save(c);
+        CHECK(c.get("video", "msaa").value_or("") == "auto" && c.get("video", "car_detail").value_or("") == "auto");
+        CHECK(Video::load(c) == Video{});
+    }
     // A hand-written file: other words, values out of range.
     const Video odd = Video::load(gt3r::IniDocument::parse("[video]\nmsaa = 6\nanisotropy = 100\nvsync = 0\nfullscreen = yes\nrender_scale = wide\naspect = 5:4\ngpu = 0\ngamma = 9\n"));
     CHECK_EQ(odd.msaa, 4);
@@ -78,20 +330,44 @@ TEST(settings_video_round_trip) {
         d.save(c);
         CHECK(c.get("video", "aspect").value_or("") == "16:9");
     }
+    // The two-player split: top and bottom unless side_by_side is written.
+    CHECK(!Video{}.split_side_by_side);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nsplit_screen = side_by_side\n")).split_side_by_side);
+    CHECK(!Video::load(gt3r::IniDocument::parse("[video]\nsplit_screen = wide\n")).split_side_by_side);
     CHECK(odd.gpu == Gpu::Off);
+    // The thermal governor: on (auto) unless off is written.
+    CHECK(Video{}.thermal && odd.thermal);
+    CHECK(!Video::load(gt3r::IniDocument::parse("[video]\nthermal = off\n")).thermal);
+    CHECK(Video::load(gt3r::IniDocument::parse("[video]\nthermal = auto\n")).thermal);
+    {
+        gt3r::IniDocument c;
+        Video v;
+        v.frame_rate_target = gt3r::render::FrameRateTarget::Fps60;
+        v.save(c);
+        CHECK(!c.get("video", "thermal"));
+        v.thermal = false;
+        v.save(c);
+        CHECK(!Video::load(c).thermal && Video::load(c).frame_rate_target == gt3r::render::FrameRateTarget::Fps60);
+        v.thermal = true;
+        v.save(c);
+        CHECK(Video::load(c).thermal && Video::load(c).frame_rate_target == gt3r::render::FrameRateTarget::Fps60);
+    }
     CHECK(std::fabs(odd.gamma - 2.0f) < 1e-6f);
 }
 
-TEST(settings_frame_limit) {
-    CHECK_EQ(limited_rate(120, false), 0.0);
-    CHECK_EQ(limited_rate(60, true), 0.0);
-    CHECK_EQ(limited_rate(59.94, true), 0.0);
-    CHECK_EQ(limited_rate(90, true), 0.0);
-    CHECK_EQ(limited_rate(120, true), 60.0);
-    CHECK_EQ(limited_rate(144, true), 72.0);
-    CHECK_EQ(limited_rate(240, true), 60.0);
-    CHECK(std::fabs(limited_rate(119.88, true) - 59.94) < 1e-9);
-    CHECK_EQ(limited_rate(0, true), 0.0);
+TEST(settings_frame_rate_target) {
+    using enum gt3r::render::FrameRateTarget;
+    gt3r::IniDocument c;
+    CHECK(Video::load(c).frame_rate_target == Unlimited);
+    c.set("video", "limit_60fps", "yes");
+    CHECK(Video::load(c).frame_rate_target == Fps60);
+    for (const auto target : {Fps30, Fps60, Fps90, Fps120, Unlimited}) {
+        Video v = Video::load(c);
+        v.frame_rate_target = target;
+        v.save(c);
+        CHECK(!c.get("video", "limit_60fps"));
+        CHECK(Video::load(gt3r::IniDocument::parse(c.serialize())).frame_rate_target == target);
+    }
 }
 
 TEST(settings_resolutions) {
@@ -106,6 +382,21 @@ TEST(settings_resolutions) {
     r = resolutions(0.62f, 1.0f, 1.0f);
     CHECK_EQ(r.back().name, std::string("100%"));
     CHECK_EQ(r[resolution_index(r, std::nullopt)].name, std::string("Automatic (up to 100%)"));
+    // Its pixels beside a size: 300% of a 3840x2160 window is 11520x6480; Automatic and an unknown window: the name alone.
+    CHECK_EQ(resolution_name({3.0f, "300%"}, 3840, 2160), std::string("300% (11520x6480)"));
+    CHECK_EQ(resolution_name({0.75f, "75%"}, 2400, 1080), std::string("75% (1800x810)"));
+    CHECK_EQ(resolution_name({std::nullopt, "Automatic (100%)"}, 3840, 2160), std::string("Automatic (100%)"));
+    CHECK_EQ(resolution_name({1.0f, "100%"}, 0, 0), std::string("100%"));
+    // The race picture the percent applies to: the window's with fill, letterboxed with 16:9 or 4:3.
+    using gt3r::platform::Aspect;
+    CHECK(race_picture_pixels(Aspect::Fill, 2400, 1080) == std::make_pair(2400, 1080));
+    CHECK(race_picture_pixels(Aspect::Wide, 2400, 1080) == std::make_pair(1920, 1080));
+    CHECK(race_picture_pixels(Aspect::Classic, 3840, 2160) == std::make_pair(2880, 2160));
+    CHECK(race_picture_pixels(Aspect::Fill, 0, 0) == std::make_pair(0, 0));
+    const auto [wide_w, wide_h] = race_picture_pixels(Aspect::Wide, 2400, 1080);
+    CHECK_EQ(resolution_name({0.75f, "75%"}, wide_w, wide_h), std::string("75% (1440x810)"));
+    const auto [classic_w, classic_h] = race_picture_pixels(Aspect::Classic, 3840, 2160);
+    CHECK_EQ(resolution_name({3.0f, "300%"}, classic_w, classic_h), std::string("300% (8640x6480)"));
 }
 
 TEST(settings_game_area) {
@@ -120,9 +411,24 @@ TEST(settings_game_area) {
     DisplayPlace right;
     right.x = 600, right.anchor_x = 1 | 4 | 8;
     CHECK_EQ(place_x(right, true), 696.0f);
+    // The opening card's logo keeps its bottom right on the picture, even when touch pedals move the meters.
+    const DisplayRect logo = place_rect(kCourseLogo, 128, 64, false);
+    CHECK_EQ(logo.x + logo.w, 604.0f);
+    CHECK_EQ(logo.y + logo.h, 441.0f);
+    CHECK_EQ(place_rect(kCourseLogo, 128, 64, true).x, logo.x + 96);
     set_wide_push(anchor_push(wide));
     CHECK(std::fabs(place_x(right, true) - (600 + anchor_push(wide))) < 1e-3f);
     CHECK_EQ(place_x(right, false), 600.0f);
+    take_lower_box(true);
+    set_touch_shift(180, 0);
+    const DisplayRect phone = place_rect(kCourseLogo, 128, 64, true);
+    CHECK(std::fabs(phone.x - logo.x - anchor_push(wide)) < 1e-3f);
+    CHECK_EQ(phone.y, logo.y);
+    CHECK_EQ(take_lower_box(true).w, 0.0f);
+    right.y = 420;
+    CHECK(std::fabs(place_x(right, true) - (600 + anchor_push(wide) - 180)) < 1e-3f);
+    take_lower_box(true);
+    set_touch_shift(0, 0);
     set_wide_push(96.0f);
     // A picture narrower than 4:3 (fill on a screen squarer than 4:3): the canvas fits its width, in the middle, with room above
     // and below; at 4:3 and wider it is 360 tall with none.
@@ -379,6 +685,43 @@ TEST(disc_pcsx2_pack_car) {
     size_t named = 0;
     textures_named(name, read, [&](const gt3r::texture_pack::FileTexture& t) { named += t.key == key; });
     CHECK_EQ(named, size_t(1));
+    std::filesystem::remove_all(dir);
+}
+
+// A PCSX2 pack with replacements/ only: pictures named as PCSX2 2.8 named its dumps of a Daihatsu's textures in a race (a texture
+// that fills its blocks, one whose region cuts its height, one whose region cuts its width) are recognized by name.
+TEST(disc_pcsx2_pack_names) {
+    Disc* full = nullptr;
+    for (Disc* d : test::reference_discs())
+        if (d->info().game == Game::GT4 && d->info().key == "SCUS-97328") full = d;
+    if (!full) SKIP("no Gran Turismo 4 (SCUS-97328) disc");
+    Disc& disc = *full;
+    const FileReader read = [&disc](const std::string& path) -> std::optional<Bytes> {
+        if (const auto* e = disc.volume().find(path)) return disc.volume().read(*e);
+        return std::nullopt;
+    };
+    const std::string path = "car/lod/daih0005";
+    REQUIRE(read(path).has_value());
+    const std::vector<std::string> names = {"10ae13583a7d109f-e28555b673f4182-00001554", "15726edb44386c64-a5ec404214701af6-r0x48-000019d4",
+                                            "24cb212751442f2f-40bd1faa9755982b-r96x0-000019d4"};
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt4r-test-pcsx2-names";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "pack" / "replacements" / "car");
+    for (const std::string& n : names)
+        REQUIRE(gt3r::write_host_file((dir / "pack" / "replacements" / "car" / (n + ".png")).string(), gt3r::encode_png(8, 8, std::vector<u32>(64, 0x80336699u))));
+    REQUIRE(gt3r::write_host_file((dir / "pack" / "replacements" / "0123456789abcdef-00001554.png").string(), gt3r::encode_png(2, 2, std::vector<u32>(4, 0x80FFFFFFu))));
+    const Pcsx2Conversion r = convert_pcsx2_pack({path}, read, (dir / "pack").string(), (dir / "mod").string(), "Test pack");
+    CHECK(r.ok);
+    CHECK(r.message.find("Converted 3 of 4") == 0);
+    // Saved under the texture's key: "<name>-<key>.png".
+    std::set<std::string> saved;
+    for (const auto& e : std::filesystem::directory_iterator(dir / "mod" / "textures")) {
+        const std::string f = e.path().filename().string();
+        if (f.size() > 21 && gt3r::texture_pack::key_in_file_name(f)) saved.insert(f.substr(0, f.size() - 21));
+    }
+    for (const std::string& n : names) CHECK(saved.count(n) == 1);
+    const std::optional<Bytes> report = gt3r::read_host_file((dir / "mod" / "pcsx2-import.txt").string());
+    CHECK(report && std::string(report->begin(), report->end()).find("0123456789abcdef-00001554.png") != std::string::npos);
     std::filesystem::remove_all(dir);
 }
 

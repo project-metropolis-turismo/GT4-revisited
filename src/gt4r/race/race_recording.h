@@ -23,6 +23,7 @@ struct RecordingSetup {
     std::array<u8, 0x40> driver{};       // the B-spec driver's record for the race
     Bytes playlist;                      // the races' music as the options keep it (0x810 bytes), or none
     s64 time_ms = 0, best_ms = -1;       // the player's race time, else his last lap's; his best lap's
+    u16 layout = 4;                      // ReplayData's version (replay::replay_version: the disc's program's)
 };
 
 replay::Demonstration make_recording(const RecordingSetup& setup, const std::vector<sim::Entry>& entries, const std::vector<replay::PadRecord>& records);
@@ -36,11 +37,5 @@ struct RecordMail {
     u8 command = 0, argument = 0;              // +0x14 4 the pace (0 ..), 5 the overtake, 6 the pit
 };
 replay::PadRecord mail_record(const RecordMail& m);
-
-// What a saved replay's states leave out (race/replay_file.h), in a section of its own: each step's and car's brakes' heat and
-// clutch. apply_details does nothing with another size.
-constexpr u32 kReplayDetails = 0x4C544544; // "DETL"
-Bytes replay_details(const std::vector<std::vector<CarState>>& steps);
-void apply_details(std::vector<std::vector<CarState>>& steps, ByteSpan details);
 
 } // namespace gt4r::race

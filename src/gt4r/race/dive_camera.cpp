@@ -3,6 +3,7 @@
 #include "gt4r/race/picture_settings.h"
 
 #include "gt4r/sim/program_tables.h"
+#include "gt4r/sim/step_rate.h"
 
 #include <algorithm>
 #include <cmath>
@@ -48,7 +49,7 @@ void set_view(ViewPose& out, const RVec& eye, float yaw, float pitch, float roll
 float width_of(float r) { return (((3.0f / 7.0f) * r - 3.0f / 7.0f) * r + 1) * r * 10 + 1.5f; }
 float lens_at(float width, float distance) { return 2 * std::atan(width / (2 * std::max(distance, 0.1f))) * kDegrees; }
 
-// Which camera (0x376638's tables 0x6210B8, 0x6210E0, 0x621108, 0x621130 by the shot's length and the car): nine shares, the last
+// Which camera (0x376638's tables 0x6210B8, 0x6210E0, 0x621108 by the shot's length): nine shares, the last
 // the rest: 0 on board, 1 .. 3 round the car, 4 .. 6 a fixed camera beside the road, 7 from above, 8 a roadside point. The disc's program
 // holds them; these are the ways through them.
 enum Way { kOnBoard = 0, kRound0 = 1, kRound2 = 3, kFix0 = 4, kFix2 = 6, kHeli = 7, kPoint = 8 };
@@ -77,7 +78,7 @@ bool DiveClock::step(std::optional<float> next, bool passed) {
     bool cut = next && passed;
     const float t = next ? *next : 100.0f;
     if (t > 8) {
-        timer_ -= kStep;
+        timer_ -= sim::StepRate::current().length();
         if (timer_ < 0) timer_ = 8, cut = true;
     } else {
         timer_ = t;
@@ -87,14 +88,15 @@ bool DiveClock::step(std::optional<float> next, bool passed) {
 
 std::optional<float> MusicMarkers::next(float now) const {
     if (at.empty()) return std::nullopt;
-    const float t = now + 1.0f / 30;
+    const float t = now + 2 * sim::StepRate::current().length();
     const auto it = std::upper_bound(at.begin(), at.end(), t);
     return (it == at.end() ? at.front() + length : *it) - t;
 }
 
 bool MusicMarkers::passed(float before, float now) const {
     if (now < before) return true; // (the piece begun again)
-    const float a = before + 1.0f / 30, b = now + 1.0f / 30;
+    const float lead = 2 * sim::StepRate::current().length();
+    const float a = before + lead, b = now + lead;
     const auto it = std::upper_bound(at.begin(), at.end(), a);
     return it != at.end() && *it <= b;
 }
@@ -103,10 +105,15 @@ float DiveDirector::Roll::at(float t) const { return to + (from - to) * std::cla
 
 bool DiveDirector::load(ByteSpan program, u32 load_address) {
     // Japan's program (SCPS-17001) has these tables 0x8AA0 (the shares) and 0x8AA8 (the tints and hues) bytes earlier
-    // (0x618608, 0x619C58, 0x619E50, where its routines address them); Europe's are at v1.01's places.
-    const bool japan = sim::release_of(program, load_address) == sim::Release::Japan;
+    // (0x618608, 0x619C58, 0x619E50, where its routines address them), the Simplified Chinese release's (SCCS-60002) 0x2D40 and 0x2C58 bytes later
+    // (0x623DE8, 0x625358, 0x625550), the Traditional Chinese release's (SCAJ-30007) 0x80 bytes before Japan's; Europe's are at v1.01's places.
+    // The online public test's (SCUS-97436) are 0x41948 (the shares) and 0x41480 (the tints and hues) bytes later (0x6629F0, 0x663B80, 0x663D78).
+    const std::optional<sim::Release> release = sim::release_of(program, load_address);
+    const u32 before_japan = sim::traditional_chinese_build(program, load_address) ? 0x80 : 0;
     auto f = [&](u32 at) {
-        if (japan) at -= at >= 0x622700 ? 0x8AA8 : 0x8AA0;
+        if (release == sim::Release::Japan) at -= (at >= 0x622700 ? 0x8AA8 : 0x8AA0) + before_japan;
+        else if (release == sim::Release::SimplifiedChinese) at += at >= 0x622700 ? 0x2C58 : 0x2D40;
+        else if (release == sim::Release::OnlineTest) at += at >= 0x622700 ? 0x41480 : 0x41948;
         float v = 0;
         if (at >= load_address && at - load_address + 4 <= program.size()) std::memcpy(&v, program.data() + (at - load_address), 4);
         else v = NAN;
@@ -148,17 +155,27 @@ bool DiveDirector::step(const World& w, bool cut, float length, ViewPose& out) {
     ++since_car_, ++frames_;
     cut_ = false;
     if (w.cars == 0) return false;
+    const size_t previous = car_;
     car_ = std::min(car_, w.cars - 1);
-    if (cut || kind_ == Kind::None) {
-        // Another car, at random, from four seconds on (0x400BA8).
-        if (since_car_ > 240 && kind_ != Kind::None) car_ = size_t(r_.below(int(w.cars)));
-        if (begin_shot(w, length)) {
-            cut_ = true, frames_ = 0, first_ = true;
-            // One cut of ten lets the picture trail (0x376C98).
-            trail_ = r_.next() < 0.1f ? r_.next() * 0.5f + 0.5f : 0.0f;
-        }
+    // Only a marker or Cross can change cars. Check the chosen car's pit camera even between markers (0x376C40).
+    if (cut && since_car_ > 4 * sim::StepRate::current().hz) car_ = size_t(r_.below(int(w.cars)));
+    const PitView pit = w.pit_view ? w.pit_view(car_) : PitView::None;
+    if (pit != PitView::None) {
+        cut_ = pit_view_ != pit || previous != car_;
+        pit_view_ = pit;
+        kind_ = Kind::None;
+    } else if (cut || (kind_ == Kind::None && pit_view_ != PitView::Exit)) {
+        // The forward view out of the pits runs to the next cut, even past the end of the lane.
+        pit_view_ = PitView::None;
+        cut_ = begin_shot(w, length);
+    }
+    if (cut_) {
+        frames_ = 0, first_ = true;
+        // One cut of ten lets the picture trail (0x376C98).
+        trail_ = r_.next() < 0.1f ? r_.next() * 0.5f + 0.5f : 0.0f;
     }
     color(cut);
+    if (pit_view_ != PitView::None) return false;
     bool ok = false;
     out.haze = false, out.depth_of_field = false, out.f_number = 8, out.focus = 100, out.body_hidden = false;
     if (kind_ == Kind::Point) ok = point_pose(w, out);
@@ -358,7 +375,7 @@ void DiveDirector::begin_round(const World& w, float length, int way) {
     eye_to_ = {0, r_.next() * 2 - 1, narrow * r_.next() * 4 + reach + diagonal + 0.2f};
     eye_from_ = {0, r_.next() * 3 - 1.5f, r_.next() * 4 + reach + diagonal + 0.2f};
     for (auto& n : noise_) n[0] = n[1] = n[2] = 0;
-    wall_ = 0;
+    wall_ = 0, wall_reach_ = 1;
 }
 
 bool DiveDirector::round_pose(const World& w, ViewPose& out) {
@@ -390,8 +407,10 @@ bool DiveDirector::round_pose(const World& w, ViewPose& out) {
     auto world = [&](const RVec& p) { return origin + right * p.x + RVec{0, p.y, 0} - ahead * p.z; };
     const RVec target = world(look);
     RVec eye = world(look + RVec{std::sin(a) * off.z, off.y, std::cos(a) * off.z});
-    eye = clear_eye(w, target, eye);
+    // (ours: the eye raised over the ground before the wall's test, so the ground under a low eye is no wall)
     float ground = 0;
+    if (w.ground && w.ground(eye, origin.y + 3, ground)) eye.y = std::max(eye.y, ground + 0.2f);
+    eye = clear_eye(w, target, eye);
     if (w.ground && w.ground(eye, origin.y + 3, ground)) eye.y = std::max(eye.y, ground + 0.2f);
     const RVec to = target - eye;
     const float distance = std::max(render::length(to), 0.1f);
@@ -412,18 +431,25 @@ bool DiveDirector::round_pose(const World& w, ViewPose& out) {
     return true;
 }
 
-// A wall between the place looked at and the eye (0x3FE7B0): as near as it lets, and the picture trails.
+// A wall between the place looked at and the eye (0x3FE7B0): as near as it lets, and the picture trails. Ours: in at once, back
+// out over about half a second (wall_reach_), so a wall the line only grazes from one step to the next does not pump the shot in and
+// out (the program's eye comes in and goes out with the test, step by step).
 RVec DiveDirector::clear_eye(const World& w, const RVec& target, const RVec& eye) {
-    wall_ = 0;
-    if (!w.blocked || !w.blocked(target, eye)) return eye;
-    float clear = 0, hidden = 1;
-    for (int i = 0; i < 6; ++i) {
-        const float mid = (clear + hidden) / 2;
-        (w.blocked(target, target + (eye - target) * mid) ? hidden : clear) = mid;
+    float want = 1;
+    if (w.blocked && w.blocked(target, eye)) {
+        float clear = 0, hidden = 1;
+        for (int i = 0; i < 6; ++i) {
+            const float mid = (clear + hidden) / 2;
+            (w.blocked(target, target + (eye - target) * mid) ? hidden : clear) = mid;
+        }
+        const float whole = std::max(render::length(eye - target), 0.1f);
+        want = std::clamp(clear * 0.95f, std::min(1.0f, 2.0f / whole), 1.0f);
     }
-    wall_ = 1.4f;
-    const float whole = std::max(render::length(eye - target), 0.1f);
-    return target + (eye - target) * std::clamp(clear * 0.95f, std::min(1.0f, 2.0f / whole), 1.0f);
+    constexpr float kOut = 0.0645f; // a step's share of the way back out (1 - e^(-1/(60 x 0.25)): about 0.6 s to most of it)
+    wall_reach_ = want < wall_reach_ ? want : wall_reach_ + (want - wall_reach_) * kOut;
+    if (wall_reach_ > 0.999f) wall_reach_ = 1;
+    wall_ = wall_reach_ < 1 ? 1.4f : 0;
+    return target + (eye - target) * wall_reach_;
 }
 
 // --- fixed cameras (CameraAutoFix 0x381D88, 0x3821F0, 0x382708) ---------------------------------
@@ -508,7 +534,7 @@ void DiveDirector::begin_above() {
     round_lens_ = r_.next() * 30 + 40;
     round_ease_ = EaseCurve(0.1f, 0.3f, 1, 0.01f);
     for (auto& n : noise_) n[0] = n[1] = n[2] = 0;
-    wall_ = 0;
+    wall_ = 0, wall_reach_ = 1;
 }
 
 bool DiveDirector::above_pose(const World& w, ViewPose& out) {
