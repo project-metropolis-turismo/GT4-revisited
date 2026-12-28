@@ -346,11 +346,11 @@ TEST(engine_synth_turbo) {
     s.intake_on = true, s.intake = Intake::PortStreet, s.turbo_on = true, s.lift = Lift::Flutter, s.turbine = 0.7;
     const Take flutter = take(four(), b, s);
     CHECK(flutter.bursts == 4 && near(flutter.boost, 0.56816, 1e-4));
-    CHECK(near(rms(flutter.direct), 0.032665, 2e-5) && near(rms(flutter.direct, 76800, 96000), 0.031706, 2e-5));
-    const double direct[] = {-0.041780, -0.022101, -0.012807, 0.025768, 0.067209, -0.066671, -0.046424, -0.034756};
+    CHECK(near(rms(flutter.direct), 0.032627, 2e-5) && near(rms(flutter.direct, 76800, 96000), 0.031612, 2e-5));
+    const double direct[] = {-0.041780, -0.022261, -0.038183, 0.027970, 0.066358, -0.066455, -0.028544, -0.041393};
     CHECK(matches(flutter.direct, direct, 3e-5));
     CHECK(near(rms(flutter.out), 0.072197, 2e-4));
-    const double out[] = {-0.03369, 0.00638, -0.00305, -0.00628, 0.05773, 0.00220, -0.06554, -0.09535};
+    const double out[] = {-0.03369, 0.00622, -0.02843, -0.00408, 0.05688, 0.00242, -0.04766, -0.10199};
     CHECK(matches(flutter.out, out, 8e-4));
 
     // A valve that lets the charge out: one breath, no bursts, and the shaft coasts freely.
@@ -358,9 +358,18 @@ TEST(engine_synth_turbo) {
     v.turbo_on = true, v.lift = Lift::Valve;
     const Take valve = take(four(), b, v);
     CHECK(valve.bursts == 0 && near(valve.boost, 0.63563, 1e-4));
-    CHECK(near(rms(valve.direct), 0.007263, 1e-5) && near(rms(valve.direct, 76800, 96000), 0.007864, 1e-5));
-    const double breath[] = {0, 0.000258, 0.007858, -0.003189, -0.018438, 0.002713, -0.005427, 0.004911};
+    CHECK(near(rms(valve.direct), 0.007455, 1e-5) && near(rms(valve.direct, 76800, 96000), 0.007823, 1e-5));
+    const double breath[] = {0, 0.000371, 0.002103, -0.000980, -0.018293, 0.000140, 0.005344, -0.009138};
     CHECK(matches(valve.direct, breath, 1e-5));
+    // The whistle is the wheel's: a 60 mm one turns some 118,000 times a minute at one bar, half the size across twice
+    // as fast; fewer blades are another sound, and what is not given is six.
+    CHECK(near(shaft_speed(1, 1) * 60, 118000, 1500) && near(shaft_speed(1, 0.25), 2 * shaft_speed(1, 1), 1e-9) && shaft_speed(0.5, 1) < shaft_speed(1, 1));
+    CHECK(complete(b).turbo_blades == 6);
+    Build four_blades = b;
+    four_blades.turbo_blades = 4;
+    CHECK(take(four(), four_blades, v).direct != valve.direct);
+    four_blades.turbo_blades = 99;
+    CHECK(complete(four_blades).turbo_blades == 14);
     // One that feeds it back to the intake is hardly heard.
     v.lift = Lift::Recirculating;
     const Take fed = take(four(), b, v);

@@ -43,7 +43,8 @@ enum class Blower { None, Roots, Roots2, Screw };
 // The engine as built: displacement (liters), ratio (bore / stroke), valves (2..5 a cylinder), cam (0 mild .. 1
 // wild), compression, boost (bar over the air's at full throttle; 0 without a charger), turbo (the exhaust goes
 // through a turbine), turbos (how many share the engine), turbo_size (the air one turbo moves, against a two-liter
-// engine's at one bar; 0: from the displacement and the boost), blower (a supercharger, turned by the crank).
+// engine's at one bar; 0: from the displacement and the boost), turbo_blades (its compressor wheel's long
+// blades), blower (a supercharger, turned by the crank).
 struct Build {
     double displacement = 3;
     double ratio = 1;
@@ -54,11 +55,17 @@ struct Build {
     bool turbo = false;
     int turbos = 1;
     double turbo_size = 0;
+    int turbo_blades = 6;
     Blower blower = Blower::None;
 };
 
 // The build with what is not given filled in and everything held to what the simulation takes.
 Build complete(Build given);
+
+// The turbo's shaft at full boost, turns a second: the compressor wheel's edge has to do a certain speed for a boost,
+// so the smaller the wheel, the faster it turns. A turbo of size 1 has a wheel 60 mm across; it grows with the square
+// root of the size.
+double shaft_speed(double boost, double size);
 
 // The turbo's shaft, as shares of its speed at full boost: where it coasts with the throttle shut at speed, where it
 // idles, and the seconds it takes to spin up, to coast down against the charge, and to coast down freely.
