@@ -17,11 +17,11 @@ double pole(double hz, double rate) { return 1 - std::exp((-2 * kPi * std::min(h
 // A valve that feeds the air back to the intake: its breath against one let out to the open air, and how long it
 // lasts (s).
 constexpr double kRecircLevel = 0.15, kRecircLasts = 0.05;
-// The turbo's whistle: kTone, its pitch at full boost for a two-liter engine's turbo at one bar (Hz); kBand, the
-// width of its ring of noise (Hz); kPure, the share that is a pure note; its level; kShut, what is left of it with
+// The turbo's whistle: the compressor's long blades going by, so many times a turn of the shaft; kMost, where its
+// pitch is held (Hz: over it few people hear it); kBand, the width of its ring of noise (Hz); kPure, the share that is a pure note; its level; kShut, what is left of it with
 // the throttle shut, when little air goes through the turbo; kTwice, the note an octave up against the note; kRush,
 // the air's rush through the turbo.
-constexpr double kWhistleTone = 7000, kWhistleBand = 45, kWhistlePure = 0.35, kWhistleLevel = 0.2, kWhistleShut = 0.2;
+constexpr double kWhistleMost = 16000, kWhistleBand = 45, kWhistlePure = 0.35, kWhistleLevel = 0.2, kWhistleShut = 0.2;
 constexpr double kWhistleTwice = 1.1, kWhistleRush = 0.2;
 
 // A supercharger's whine, by its kind. Its note is the rotors' own: per, the gulps of air they give in one turn of
@@ -60,7 +60,9 @@ constexpr double kBeat = 10.8, kGrows = 0.75, kStiff = 0.8, kLow = 0.45, kWide =
 constexpr double kFrom = 0.47, kOver = 0.18, kDepth = 0.3, kLevel = 0.755, kMore = 1.2, kCap = 1.6;
 } // namespace charge_pipe
 // The flutter as heard. kBand: a line's width (Hz); kWide: the band of the noise around the tone (Hz); kBed: the
-// share of the air's noise that stays between the bursts; kPuffLow, kPuffTop: the low body's band (Hz); its level.
+// share of the air's noise that stays between the bursts; kPuffLow, kPuffTop: the low body's band (Hz); its level;
+// kTone: the bursts' own tone at full shaft speed for a turbo of size 1 (Hz), lower for a bigger one.
+constexpr double kFlutterTone = 7000;
 constexpr double kFlutterBand = 50, kFlutterWide = 1500, kFlutterBed = 0.35, kFlutterPuffLow = 250, kFlutterPuffTop = 1000, kFlutterLevel = 0.48;
 
 // The air's rush: at the throttle, its band (Hz), how much of a gulp fills it, its level; in the runners, its level
@@ -228,12 +230,12 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
         const bool piped = b.turbo && s.lift == Lift::Flutter, fed = s.lift == Lift::Recirculating;
         if (b.turbo && !piped && charge < 0.12 && was_charge_ >= 0.12 && held_charge_ > 0.45 && spool > 0.2) blow_ = spool, blow_age_ = 0;
         was_charge_ = charge;
-        // (the whistle is the shaft's: its pitch goes with the shaft's speed, higher for a smaller turbo, and it is
+        // (the whistle is the shaft's: its pitch goes with the shaft's speed, higher for a smaller wheel, and it is
         // heard as soon as the shaft spins over its floor. Part of it is a pure note, part noise through a narrow
         // ring)
         const double shaft = gas_.shaft();
         const double over = clamp((shaft - Shaft::kFloor) / (1 - Shaft::kFloor), 0, 1);
-        const double tone = std::min(12000.0, (kWhistleTone * shaft) / std::pow(b.turbo_size, 0.7)) / rate;
+        const double tone = std::min(kWhistleMost, b.turbo_blades * shaft_speed(most, b.turbo_size) * shaft) / rate;
         const double loud = kWhistleLevel * s.spool_volume * over * (kWhistleShut + (1 - kWhistleShut) * std::sqrt(std::max(0.0, charge)));
         const double rush = (b.turbo ? kWhistleRush : 0.08) * s.spool_volume * spool * spool, a_wh = pole(2500, rate);
         const double wr = std::exp((-kPi * kWhistleBand) / rate), wa = 2 * wr * std::cos(2 * kPi * tone);
@@ -246,7 +248,7 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
         const double k_flow = w_pipe * C::kStiff, k_head = w_pipe / C::kStiff, rise = (1 - C::kLow) / 2, reach = C::kWide * turning;
         const double most3 = std::min(3.0, most), shut = std::min(1.0, std::max(0.0, charge) / C::kShut);
         const double passes = (C::kLeak + (C::kOpen - C::kLeak) * shut) / (1 + most3), heard = clamp((shaft - C::kFrom) / C::kOver, 0, 1);
-        const double tone_hz = (s.lift_tone != 0 ? s.lift_tone : 1) * tone * rate;
+        const double tone_hz = ((s.lift_tone != 0 ? s.lift_tone : 1) * kFlutterTone * shaft) / std::pow(b.turbo_size, 0.7);
         if (piped) {
             const double r = std::exp((-kPi * kFlutterWide) / rate);
             res_[0] = 2 * r * std::cos(std::min(3.0, (2 * kPi * tone_hz) / rate));

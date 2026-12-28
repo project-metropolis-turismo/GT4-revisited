@@ -81,7 +81,16 @@ Build complete(Build b) {
     b.turbos = b.turbos >= 2 ? 2 : 1;
     if (!(b.boost > 0)) b.blower = Blower::None;
     b.turbo_size = clamp(b.turbo_size != 0 ? b.turbo_size : (b.displacement * (1 + std::max(0.0, b.boost))) / (4 * b.turbos), 0.25, 4);
+    b.turbo_blades = std::clamp(b.turbo_blades > 0 ? b.turbo_blades : 6, 3, 14);
     return b;
+}
+
+double shaft_speed(double boost, double size) {
+    // (the work put in the air is the square of the edge's speed times kWork, kEfficiency of which comes out as
+    // pressure; kHeat: the air's own, J/kg)
+    constexpr double kWork = 0.65, kEfficiency = 0.72, kHeat = 1005 * 293, kWheel = 0.06;
+    const double edge = std::sqrt((kHeat * (std::pow(1 + std::max(0.0, boost), 0.286) - 1)) / (kWork * kEfficiency));
+    return edge / (kPi * kWheel * std::sqrt(size));
 }
 
 GasSource::GasSource(double rate, const Layout& layout, const Build& build, Rng& rng) : rate_(rate), rng_(&rng) {
