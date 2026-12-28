@@ -134,7 +134,7 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
     int blower = 0;
     real("displacement", b.displacement), real("ratio", b.ratio), whole("valves", b.valves), real("cam", b.cam);
     real("compression", b.compression), real("boost", b.boost), flag("turbo", b.turbo), whole("turbos", b.turbos);
-    real("turbo_size", b.turbo_size), whole("turbo_blades", b.turbo_blades), choice("blower", {"none", "roots", "roots2", "screw"}, blower);
+    real("turbo_size", b.turbo_size), whole("turbo_blades", b.turbo_blades), real("turbo_second", b.second), real("turbo_dip", b.dip), choice("blower", {"none", "roots", "roots2", "screw"}, blower);
     b.blower = Blower(blower);
     b = complete(b);
 

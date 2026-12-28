@@ -44,7 +44,8 @@ enum class Blower { None, Roots, Roots2, Screw };
 // wild), compression, boost (bar over the air's at full throttle; 0 without a charger), turbo (the exhaust goes
 // through a turbine), turbos (how many share the engine), turbo_size (the air one turbo moves, against a two-liter
 // engine's at one bar; 0: from the displacement and the boost), turbo_blades (its compressor wheel's long
-// blades), blower (a supercharger, turned by the crank).
+// blades), second (two turbos in turn: the revs where the second joins; 0: both at once), dip
+// (0..1: how much of the boost is lost for a moment as it does), blower (a supercharger, turned by the crank).
 struct Build {
     double displacement = 3;
     double ratio = 1;
@@ -56,6 +57,8 @@ struct Build {
     int turbos = 1;
     double turbo_size = 0;
     int turbo_blades = 6;
+    double second = 0;
+    double dip = 0.6;
     Blower blower = Blower::None;
 };
 
@@ -71,6 +74,18 @@ double shaft_speed(double boost, double size);
 // idles, and the seconds it takes to spin up, to coast down against the charge, and to coast down freely.
 struct Shaft {
     static constexpr double kFloor = 0.34, kRest = 0.12, kUp = 0.8, kDown = 0.7, kFree = 1.4;
+};
+
+// Two turbos in turn. Under some revs the first has all the gas: it holds its boost from lower revs (kEarly times lower)
+// and spins up faster (kQuick). From kBefore revs under those where the second joins, some gas goes to that one, whose
+// air is let round. Then the valves open: each has half the gas, the first slows, and the boost falls until the second
+// has caught up. Build::dip says how deep that goes: with it the second is made less ready (kReady, at 0 and at 1, of
+// what it needs), the first slows further (kYields) and the second takes longer (kLong). kHalved: how fast the first
+// slows as it loses its gas, s; kFaint: how much of the engine's loudness goes with the boost lost. The second leaves
+// again kSlack revs lower; it joins only with the throttle open past kOpen; kValves: how long they take, s.
+struct Second {
+    static constexpr double kEarly = 1.5, kQuick = 1.6, kBefore = 500, kHalved = 0.12, kFaint = 0.8, kSlack = 500, kOpen = 0.3, kValves = 0.08;
+    static constexpr double kReady[2] = {0.75, 0.1}, kYields[2] = {0.9, 0.2}, kLong[2] = {0.45, 1.05};
 };
 
 class GasSource {
@@ -108,6 +123,11 @@ public:
     const Build& build() const { return build_; }
     double boost() const { return boost_; }
     double shaft() const { return shaft_; }
+    // Two turbos in turn: the second's shaft, how far its valves are open (0..1), and how much of the boost is missing
+    // until it has caught up (0..1; 0 at any other time).
+    double second_shaft() const { return shaft2_; }
+    double joining() const { return joining_; }
+    double sag() const { return sag_; }
     double phase() const { return ph_; }
     int cylinders() const { return n_; }
     int sides() const { return sides_; }
@@ -137,6 +157,9 @@ private:
     int n_ = 0, sides_ = 0;
     double ph_ = 0, last_ = 0, boost_ = 0, shaft_ = Shaft::kRest, blown_ = 0, peak_ = 0;
     bool vented_ = true;
+    double shaft2_ = Shaft::kRest, joining_ = 0, sag_ = 0;
+    bool joined_ = false, handing_ = false;
+    void in_turn(int n, double rpm, double charge);
     double vd_ = 0, bore_ = 0, vc_ = 0, in_curtain_ = 0, in_seat_ = 0, ex_curtain_ = 0, ex_seat_ = 0;
     double evo_ = 0, evc_ = 0, ivo_ = 0, ivc_ = 0, runner_ = 0;
     std::uint64_t step_ = 0;

@@ -240,6 +240,14 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
         const double rush = (b.turbo ? kWhistleRush : 0.08) * s.spool_volume * spool * spool, a_wh = pole(2500, rate);
         const double wr = std::exp((-kPi * kWhistleBand) / rate), wa = 2 * wr * std::cos(2 * kPi * tone);
         const double wg = std::sin(2 * kPi * tone) * std::sqrt((4 * kPi * kWhistleBand) / rate) / 0.577;
+        // (two turbos in turn: the second has a whistle of its own, heard from when it is made ready; the two never turn
+        // quite alike)
+        const bool two = b.second > 0;
+        const double over2 = two ? clamp((gas_.second_shaft() - Shaft::kFloor) / (1 - Shaft::kFloor), 0, 1) : 0;
+        const double tone2 = two ? std::min(kWhistleMost, 1.03 * b.turbo_blades * shaft_speed(most, b.turbo_size) * gas_.second_shaft()) / rate : 0;
+        const double loud2 = two && over > 0 ? 0.75 * kWhistleLevel * s.spool_volume * over2 * (kWhistleShut + (1 - kWhistleShut) * std::sqrt(std::max(0.0, charge))) : 0;
+        const double wa2 = 2 * wr * std::cos(2 * kPi * tone2), wg2 = std::sin(2 * kPi * tone2) * std::sqrt((4 * kPi * kWhistleBand) / rate) / 0.577;
+        const double own = two ? loud * (1 - 0.25 * gas_.joining()) : loud;
         const double fall = std::exp(-1 / (0.22 * rate)), fall_fed = std::exp(-1 / (kRecircLasts * rate));
         const double a_duck = pole(15, rate), a_bed = pole(8, rate), a_puff_top = pole(kFlutterPuffTop, rate), a_puff_low = pole(kFlutterPuffLow, rate);
         const double ring = std::exp((-kPi * kFlutterBand) / rate);
@@ -275,10 +283,19 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
             const double ringing = w + wa * wz_[0] - wr * wr * wz_[1];
             wz_[1] = wz_[0];
             wz_[0] = ringing;
-            double v = loud * (1 - 0.85 * duck_) *
+            double v = own * (1 - 0.85 * duck_) *
                            (kWhistlePure * (std::sin(2 * kPi * spin_) + (tone < 0.22 ? kWhistleTwice * std::sin(4 * kPi * spin_) : 0)) +
                             (1 - kWhistlePure) * 1.41 * wg * ringing) +
                        rush * z[9];
+            if (two) {
+                spin2_ += tone2 * (1 + 0.004 * z[8]);
+                if (spin2_ >= 1) spin2_ -= 1;
+                const double rings = w + wa2 * wz2_[0] - wr * wr * wz2_[1];
+                wz2_[1] = wz2_[0];
+                wz2_[0] = rings;
+                v += loud2 * (1 - 0.85 * duck_) *
+                     (kWhistlePure * (std::sin(2 * kPi * spin2_) + (tone2 < 0.22 ? kWhistleTwice * std::sin(4 * kPi * spin2_) : 0)) + (1 - kWhistlePure) * 1.41 * wg2 * rings);
+            }
             if (whiner) {
                 whine_ += whine_turn * (1 + 0.003 * z[8]);
                 if (whine_ >= 1) whine_ -= 1;
@@ -416,9 +433,11 @@ void EngineSound::render(float* exhaust, float* direct, int n, const Running& r)
     const bool others = s.intake_on || s.turbo_on;
     voice_.process(raw_.data(), n, r.rpm0, r.rpm1, r.load, r.idle, r.charge, r.fuel, others ? direct : nullptr, r.limit);
     pipe_.run(raw_.data(), raw_.data(), n);
-    const float want = float(exhaust_level(s, voice_.gas().build()) * loudness(s, r.rpm1, r.limit, r.load));
+    // (a second turbo catching up: the whole engine is fainter by the boost it is missing)
+    const double held = 1 - Second::kFaint * voice_.gas().sag();
+    const float want = float(exhaust_level(s, voice_.gas().build()) * loudness(s, r.rpm1, r.limit, r.load) * held);
     leveler_.process(raw_.data(), want, float(level_pace(rate_, r.rpm1)), exhaust, n);
-    const double full = loudness(s, r.rpm1, r.limit, 1);
+    const double full = held * loudness(s, r.rpm1, r.limit, 1);
     for (int k = 0; k < n; k++) direct[k] = others ? float(full * direct[k]) : 0.0f;
     edits_.run(exhaust, direct, n, r.rpm0, r.rpm1);
 }
