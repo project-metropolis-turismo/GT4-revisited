@@ -298,7 +298,7 @@ Take take(const Layout& layout, const Build& build, const Sound& sound) {
         r.fuel = !lift;
         float* direct = made.direct.data() + block * 128;
         voice.process(signal, 128, r.rpm0, r.rpm1, r.load, r.idle, r.charge, r.fuel, direct, r.limit);
-        const double full = loudness(sound, r.rpm1, r.limit, 1);
+        const double full = (1 - Second::kFaint * voice.gas().sag()) * loudness(sound, r.rpm1, r.limit, 1);
         for (int k = 0; k < 128; k++) direct[k] = float(full * direct[k]);
         whole.render(made.out.data() + block * 128, 128, r);
     }
@@ -374,6 +374,48 @@ TEST(engine_synth_turbo) {
     v.lift = Lift::Recirculating;
     const Take fed = take(four(), b, v);
     CHECK(rms(fed.direct, 76800, 96000) < 0.5 * rms(valve.direct, 76800, 96000));
+}
+
+TEST(engine_synth_turbos_in_turn) {
+    // Two turbos, the second joining at 3,500 rpm: the sound of both, the dip and all.
+    Build b;
+    b.displacement = 3, b.compression = 8.5, b.boost = 0.8, b.turbo = true, b.turbos = 2, b.turbo_size = 1.07, b.second = 3500;
+    Sound s;
+    s.turbo_on = true, s.lift = Lift::Recirculating;
+    const Take t = take(four(), b, s);
+    CHECK(near(t.boost, 0.48989, 1e-4) && near(rms(t.direct), 0.006587, 1e-5) && near(rms(t.direct, 52000, 76800), 0.006000, 1e-5));
+    const double direct[] = {0, -0.007442, -0.001476, 0.004285, -0.002168, 0.001063, 0.017290, -0.003826};
+    CHECK(matches(t.direct, direct, 1e-5));
+
+    // The boost: early, down as the second joins, and back; two at once build it later and have no dip. The deeper
+    // the dip is set, the deeper it is.
+    const auto pull_boost = [&](double second, double dip) {
+        Build c = b;
+        c.second = second, c.dip = dip;
+        Rng g(7);
+        GasSource gas(48000, four(), c, g);
+        std::vector<double> at; // (every 100 rpm from 1,500 to 6,000)
+        std::vector<float> out(128);
+        double rpm = 1500;
+        GasSource::Step o;
+        o.charge = 1;
+        for (int i = 0; i < 5 * 375; i++) {
+            const double to = rpm + 900.0 / 375;
+            gas.run(out.data(), 128, rpm, to, o);
+            rpm = to;
+            if (rpm >= 1500 + 100 * double(at.size())) at.push_back(gas.boost() / c.boost);
+        }
+        return at;
+    };
+    const auto lowest = [](const std::vector<double>& v) { return *std::min_element(v.begin() + 26, v.begin() + 41); }; // (4,100 to 5,500)
+    const auto turn = pull_boost(4000, 0.6), pair = pull_boost(0, 0.6);
+    CHECK(turn[11] > 0.5 && pair[11] < 0.25);
+    CHECK(turn[24] > 0.85 && lowest(turn) < 0.4 && turn.back() > 0.9);
+    CHECK(std::is_sorted(pair.begin(), pair.end()));
+    CHECK(lowest(pull_boost(4000, 0)) > 0.65 && lowest(pull_boost(4000, 1)) < 0.2);
+    // One turbo has no second, whatever is asked.
+    b.turbos = 1;
+    CHECK(complete(b).second == 0);
 }
 
 TEST(engine_synth_blower) {

@@ -81,6 +81,8 @@ Build complete(Build b) {
     b.turbos = b.turbos >= 2 ? 2 : 1;
     if (!(b.boost > 0)) b.blower = Blower::None;
     b.turbo_size = clamp(b.turbo_size != 0 ? b.turbo_size : (b.displacement * (1 + std::max(0.0, b.boost))) / (4 * b.turbos), 0.25, 4);
+    b.second = b.turbo && b.turbos == 2 && b.second > 0 ? clamp(b.second, 2000, 9000) : 0;
+    b.dip = clamp(b.dip, 0, 1);
     b.turbo_blades = std::clamp(b.turbo_blades > 0 ? b.turbo_blades : 6, 3, 14);
     return b;
 }
@@ -159,6 +161,36 @@ void GasSource::set(const Layout& layout, const Build& given) {
 
 double GasSource::reference(double rpm) const { return ((kAtm / (kR * kTIn)) * build_.displacement * 1e-3 * rpm) / 120; }
 
+// The two shafts' speeds and the boost they give together, over n samples.
+void GasSource::in_turn(int n, double rpm, double charge) {
+    using Q = Second;
+    const Build& b = build_;
+    const auto by = [&](const double (&way)[2]) { return way[0] + (way[1] - way[0]) * b.dip; };
+    const auto share = [&](double tau) { return std::min(1.0, n / rate_ / tau); };
+    const auto still = [](double r) { return Shaft::kRest + (Shaft::kFloor - Shaft::kRest) * clamp(r / 4000, 0, 1); };
+    const auto over = [](double shaft) { return clamp((shaft - Shaft::kFloor) / (1 - Shaft::kFloor), 0, 1); };
+    if (!joined_ && rpm >= b.second && charge > Q::kOpen) joined_ = handing_ = true;
+    else if (joined_ && rpm < b.second - Q::kSlack) joined_ = false;
+    joining_ += ((joined_ ? 1 : 0) - joining_) * share(Q::kValves);
+    // (the first: what the engine can hold here, more of it while it has all the gas)
+    const double early = Q::kEarly + (1 - Q::kEarly) * joining_, held = charge * clamp((rpm * early / 3000 - 0.5) / 0.7, 0, 1);
+    const double behind = handing_ ? joining_ * (1 - over(shaft2_)) : 0;
+    const double first = std::max(still(rpm), Shaft::kFloor + (1 - Shaft::kFloor) * std::sqrt(held) * (1 - (1 - by(Q::kYields)) * std::min(1.0, 2 * behind)));
+    // (the second: at rest, made ready, or working)
+    const double near = clamp((rpm - (b.second - Q::kBefore)) / Q::kBefore, 0, 1);
+    const double some = joined_ ? 1 : near > 0 ? by(Q::kReady) * (0.5 + 0.5 * near) : 0;
+    const double second = std::max(still(joined_ ? rpm : 0.5 * rpm), some > 0 ? Shaft::kFloor + (1 - Shaft::kFloor) * std::sqrt(held) * some : 0);
+    const double slows = vented_ ? Shaft::kFree : Shaft::kDown, size = std::sqrt(b.turbo_size);
+    const double rises = Shaft::kUp / (1 + (Q::kQuick - 1) * std::max(1 - joining_, handing_ ? 1.0 : 0.0));
+    shaft_ += (first - shaft_) * share((first > shaft_ ? rises : handing_ && charge > Q::kOpen ? Q::kHalved : slows) * size);
+    shaft2_ += (second - shaft2_) * share((second > shaft2_ ? Shaft::kUp / Q::kQuick * (joined_ ? by(Q::kLong) : 1) : slows) * size);
+    const double p1 = over(shaft_) * over(shaft_), p2 = over(shaft2_) * over(shaft2_);
+    boost_ = std::max(b.boost * (p1 + 0.5 * joining_ * (p2 - p1)), blown_);
+    const double missing = held > 0.05 ? clamp(1 - boost_ / (b.boost * held), 0, 1) : 0;
+    if (!joined_ || charge < Q::kOpen || (joining_ > 0.9 && missing < 0.1)) handing_ = false;
+    sag_ += ((handing_ ? missing : 0) - sag_) * share(0.05);
+}
+
 void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) {
     const int late = int(std::min(1000.0, std::round((std::max(0.0, o.apart) / 343) * (rate_ / 2))));
     const Layout& L = layout_;
@@ -173,7 +205,9 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
     // a turbo beside it, it gives its share until the turbo gives more)
     const double blown = b.blower != Blower::None ? b.boost * charge * clamp(rpm / kBlowerFull, kBlowerLow, 1) * (b.turbo ? kBlowerShare : 1) : 0;
     blown_ += (blown - blown_) * std::min(1.0, n / rate_ / kBlowerLag);
-    if (b.turbo && b.boost > 0) {
+    if (b.second > 0 && b.boost > 0) {
+        in_turn(n, rpm, charge);
+    } else if (b.turbo && b.boost > 0) {
         // (the shaft is driven toward the speed that gives the boost the engine can hold here, and the boost follows)
         const double still = Shaft::kRest + (Shaft::kFloor - Shaft::kRest) * clamp(rpm / 4000, 0, 1);
         const double aim = std::max(still, Shaft::kFloor + (1 - Shaft::kFloor) * std::sqrt(want / b.boost));
