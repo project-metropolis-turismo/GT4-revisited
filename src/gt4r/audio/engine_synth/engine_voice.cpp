@@ -386,6 +386,7 @@ void EngineVoice::process(float* out, int n, double rpm0, double rpm1, double lo
     step.fuel = fuel;
     step.rough = clamp((2.2 * idle - rpm) / (1.2 * idle), 0, 1);
     step.uneven = s.uneven;
+    step.chop = s.chop;
     step.speed = 420 + 130 * load;
     step.steepen = s.steepen;
     step.fainter = s.sides;

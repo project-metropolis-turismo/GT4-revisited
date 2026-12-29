@@ -145,6 +145,7 @@ public:
         bool fuel = true;
         double rough = 0;
         double uneven = 0;
+        double chop = 0; // how much stronger the burns of the cycle's first half are than its second's at low revs, 0..1
         double speed = 520;
         double steepen = 1;
         double fainter = -1;

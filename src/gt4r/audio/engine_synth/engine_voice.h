@@ -43,6 +43,7 @@ const IntakeKind& intake_kind(Intake intake);
 // How the engine is heard.
 struct Sound {
     double jitter = 0.1;    // each sample a little off its moment: a fuzz, and most of the sound above 4 kHz
+    double chop = 0;        // how unlike the cylinders bang at low revs, 0..1: the cycle's first half strong, its second weak
     double uneven = 0.3;    // each cylinder's good and bad spells
     double top = 1200;      // Hz: the gas's flow has nothing above it
     double edge = 0.01;     // the share of the flow's rate of change

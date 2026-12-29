@@ -29,6 +29,9 @@ constexpr double kManifold = 0.8, kLeast = 0.15;
 // A rotary's ports are open long enough to answer the collector's pressure, and what they answer reaches it a header later:
 // felt at once, the two would chase each other into a hiss. It is felt over this long, s.
 constexpr double kFelt = 0.0003;
+// An engine off its cams at low revs does not fill its cylinders alike: whole up to the first of these revs, none of
+// it from the second.
+constexpr double kChop[2] = {2200, 4200};
 // Piston engines' valves do the same at idle, with little gas moving to cover it: each answers the collector a header
 // later and the headers ring like a tube between two firings. Near idle and with the throttle nearly shut (all of it
 // under kCalmCharge[0], none over kCalmCharge[1]) they feel the collector's pressure over kCalmOver s; faster or
@@ -289,6 +292,7 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
     const double pin = kAtm * (0.25 + 0.75 * std::pow(tuned ? std::max(charge, stop) : charge, 0.7)) + 1e5 * boost_;
     // (a rotary's manifold: the throttle feeds it what the engine takes at `pin`, more the emptier it is)
     const double feed = 0.9 * ref * (pin / kAtm), most = std::max(kAtm + 1e5 * boost_, pin + 2000), room = kManifold * b.displacement * 1e-3;
+    const double chopped = rotary ? 0 : o.chop * clamp((kChop[1] - rpm) / (kChop[1] - kChop[0]), 0, 1);
     const double felt = 1 - std::exp(-dt / (rotary ? kFelt : kCalmOver)), calmed = 1 - std::exp(-dt / kCalmLag);
     const double calm = rotary ? 1 : o.rough * clamp((kCalmCharge[1] - charge) / (kCalmCharge[1] - kCalmCharge[0]), 0, 1);
     const double loping = tuned ? clamp(1 - charge / Lope::kCharge, 0, 1) * clamp((Lope::kClear[1] - rpm) / (Lope::kClear[1] - Lope::kClear[0]), 0, 1) : 0;
@@ -328,7 +332,7 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
                 const double stale = rotary ? stale_[i] : clamp(left_[i] / std::max(m, 1e-9), 0, 1);
                 sp[2] = sp[1], sp[1] = sp[0], sp[0] = float(g.normal());
                 double q = o.fuel ? 1 : g.next() < 0.1 * L.burble ? 0.3 : 0;
-                q *= L.strength[i] * std::max(0.0, 1 + 0.03 * g.normal()) *
+                q *= (1 + (at_[i] < 0.499 ? chopped : -chopped)) * L.strength[i] * std::max(0.0, 1 + 0.03 * g.normal()) *
                      std::exp((o.uneven * (0.1 + 0.3 * o.rough) * (0.25 * sp[0] + 0.5 * sp[1] + 0.25 * sp[2])) / 0.612);
                 if (rotary) {
                     returned_ = o.fuel ? std::min(1.0, returned_ + (3.0 / N) / kReturn[1]) : 0;
