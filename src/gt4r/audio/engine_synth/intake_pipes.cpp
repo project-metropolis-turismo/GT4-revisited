@@ -11,6 +11,8 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr double kRho = 1.2, kC = 343, kGamma = 1.4, kAtm = 101325, kRad = kPi / 180;
 constexpr double kThrottle = 1.1e-3; // m2 of throttle for each liter of engine
 constexpr double kDull = 0.5;        // how much of a wave's top the runner's walls take on one pass (of what their filter would)
+constexpr double kKeep[2] = {0.95, 0.9}; // what a wave keeps on one pass of a metal runner, of a plastic one
+constexpr double kEnd = 0.4;         // the note over which a runner's end lets a wave out rather than send it back, against a plain pipe's
 constexpr double kWalls = 120;       // Hz: under it a plenum's or an air box's walls let nothing through
 constexpr double kLeak = 0.012;      // what a shut throttle still lets through, of its full opening
 
@@ -52,13 +54,13 @@ void IntakePipes::run(float* heard, float* ref, float* air, float* opened, float
     // it; and what slows that air.
     const double pull = (kind.neck_bore * full) / (kRho * kind.neck_length * std::cbrt(std::max(0.3, liters) / 2)), drag = 60;
     // The runners: their delays, and what a wave loses on the way. An open end counts as 0.6 of its radius more
-    // pipe: on the open air that is the lag of the mouth's own filter (high notes leave as sound and come back the
-    // less); into a volume it is added to the length. The lag of the walls' filter is taken off, so the runner
-    // sounds the note its length gives.
-    const double loss_hz = o.plastic ? 2500 : 7000, keep = o.plastic ? 0.9 : 0.97, a_loss = 1 - std::exp((-2 * kPi * loss_hz) / rate);
-    const double a_mouth = 1 - std::exp((-2 * kPi * std::min(0.4 * rate, kC / (4 * kPi * 0.6 * radius))) / rate);
-    const double more = fill1 > 0 ? 0.6 * radius : 0, less = (0.5 * rate) / (2 * kPi * loss_hz);
-    for (int i = 0; i < count; i++) delay_[i] = std::max(2.0, std::min(double(kLine - 3), ((o.lengths[i] + more) / kC) * rate - less));
+    // pipe, on the open air or into a volume. High notes leave through it and hardly come back (the mouth's filter,
+    // over kEnd of a plain pipe's corner), so a runner booms on its low note and does not ring like a tube. The
+    // filters' lags are taken off the length, so the runner sounds the note its length gives.
+    const double loss_hz = o.plastic ? 2500 : 7000, keep = kKeep[o.plastic ? 1 : 0], a_loss = 1 - std::exp((-2 * kPi * loss_hz) / rate);
+    const double a_mouth = 1 - std::exp((-2 * kPi * std::min(0.4 * rate, (kEnd * kC) / (4 * kPi * 0.6 * radius))) / rate);
+    const double less = (0.5 * rate) / (2 * kPi * loss_hz) + ((1 / kEnd - 1) * 0.6 * radius * rate) / kC;
+    for (int i = 0; i < count; i++) delay_[i] = std::max(2.0, std::min(double(kLine - 3), (o.lengths[i] / kC) * rate - less));
     const double breathing = gas.reference(std::max(0.5 * (o.rpm0 + o.rpm1), 300.0)) / kRho; // m3/s
     const double ivo = gas.ivo(), ivc = gas.ivc(), span = ivc - ivo, vc = gas.clearance(), vd = gas.swept();
     const int far = std::max(1, n / count);
@@ -136,7 +138,8 @@ void IntakePipes::run(float* heard, float* ref, float* air, float* opened, float
             across *= across;
             p1 = (p1 + dt * fill1 * (qin + (2 * all) / z)) / (1 + (dt * fill1 * count) / z);
             for (int i = 0; i < count; i++) {
-                down_[i][w] = float(p1 - arrive_[i]);
+                mouth_[i] += a_mouth * (-arrive_[i] - mouth_[i]);
+                down_[i][w] = float(p1 + mouth_[i]);
                 const double u = (2 * arrive_[i] - p1) / z;
                 paths_[i][w] = float((led_[i] - u) * rate); // (the rate of change of the flow into this mouth)
                 led_[i] = u;
@@ -151,13 +154,10 @@ void IntakePipes::run(float* heard, float* ref, float* air, float* opened, float
             const double beyond = shared ? p1 : 0;
             for (int i = 0; i < count; i++) {
                 const double u = through(2 * arrive_[i] - beyond, z, k_each); // (out of the runner)
-                // (an open mouth sends back less of the high notes: they leave as sound)
+                // (a mouth sends back less of the high notes: they leave as sound)
                 const double back = arrive_[i] - z * u;
-                if (shared) down_[i][w] = float(back);
-                else {
-                    mouth_[i] += a_mouth * (back - mouth_[i]);
-                    down_[i][w] = float(mouth_[i]);
-                }
+                mouth_[i] += a_mouth * (back - mouth_[i]);
+                down_[i][w] = float(mouth_[i]);
                 sum += u;
                 paths_[i][w] = float((led_[i] - u) * rate);
                 led_[i] = u;
