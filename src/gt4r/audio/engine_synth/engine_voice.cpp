@@ -94,6 +94,13 @@ double loudness(const Sound& sound, double rpm, double redline, double load) {
     return sound.loudness * (0.35 + 0.65 * std::pow(std::min(1.0, rpm / redline), 0.8)) * (sound.off + (1 - sound.off) * load);
 }
 
+Sound sharpened(const Sound& sound, double rpm, double charge) {
+    const double x = sound.bursts == Chop::Angry ? chopped_at(sound.chop, rpm, charge) : 0;
+    Sound keen = sound;
+    keen.top += x * (std::max(sound.top, 8000.0) - sound.top), keen.steepen += x * (std::max(sound.steepen, 2.5) - sound.steepen), keen.turbine -= x * sound.turbine;
+    return keen;
+}
+
 double exhaust_level(const Sound& sound, const Build& build) {
     const double taken = build.turbo && build.boost > 0 ? 0.6 * clamp(sound.turbine, 0, 1) : 0;
     return (sound.exhaust_on ? sound.exhaust_volume : 0) * (1 - taken);
@@ -378,7 +385,8 @@ void EngineVoice::process(float* out, int n, double rpm0, double rpm1, double lo
                           float* direct, double limit) {
     const Sound& s = sound_;
     const double rpm = 0.5 * (rpm0 + rpm1);
-    const double a_top = pole(s.top, rate_), a_air = pole(2000, rate_), a_steady = pole(20, rate_);
+    const Sound keen = gas_.rotors() > 0 ? s : sharpened(s, rpm, charge);
+    const double a_top = pole(keen.top, rate_), a_air = pole(2000, rate_), a_steady = pole(20, rate_);
     // (rad/s: the flow weighs as much as its rate of change at 400 Hz x the setting)
     const double low = 2 * kPi * 400 * s.low;
 
@@ -387,12 +395,12 @@ void EngineVoice::process(float* out, int n, double rpm0, double rpm1, double lo
     step.fuel = fuel;
     step.rough = clamp((2.2 * idle - rpm) / (1.2 * idle), 0, 1);
     step.uneven = s.uneven;
-    step.chop = s.chop;
+    step.chop = s.chop, step.bursts = s.bursts;
     step.speed = 420 + 130 * load;
-    step.steepen = s.steepen;
+    step.steepen = keen.steepen;
     step.fainter = s.sides;
     step.apart = s.apart;
-    step.rounded = s.turbine;
+    step.rounded = keen.turbine;
     step.crossed = s.crossed == Crossed::X ? 2 : s.crossed == Crossed::Balance ? 1 : 0;
     phase_ = gas_.phase();
     gas_.set_vented(s.lift != Lift::Flutter);
@@ -457,7 +465,7 @@ void EngineSound::render(float* exhaust, float* direct, int n, const Running& gi
     pipe_.run(raw_.data(), raw_.data(), n);
     // (a second turbo catching up: the whole engine is fainter by the boost it is missing)
     const double held = 1 - Second::kFaint * voice_.gas().sag();
-    const float want = float(exhaust_level(s, voice_.gas().build()) * loudness(s, r.rpm1, r.limit, r.load) * held);
+    const float want = float(exhaust_level(voice_.gas().rotors() > 0 ? s : sharpened(s, r.rpm1, r.charge), voice_.gas().build()) * loudness(s, r.rpm1, r.limit, r.load) * held);
     leveler_.process(raw_.data(), want, float(level_pace(rate_, r.rpm1)), exhaust, n);
     const double full = held * loudness(s, r.rpm1, r.limit, 1);
     for (int k = 0; k < n; k++) direct[k] = others ? float(full * direct[k]) : 0.0f;

@@ -43,7 +43,8 @@ const IntakeKind& intake_kind(Intake intake);
 // How the engine is heard.
 struct Sound {
     double jitter = 0.1;    // each sample a little off its moment: a fuzz, and most of the sound above 4 kHz
-    double chop = 0;        // how unlike the cylinders bang at low revs, 0..1: the cycle's first half strong, its second weak
+    double chop = 0;        // the chop at low revs: how deep the holes between the bursts are, 0..1
+    Chop bursts = Chop::Short; // which bursts
     double idles = 0;       // rpm the sound idles at where the car's own idle is lower (0: as the car does)
     double uneven = 0.3;    // each cylinder's good and bad spells
     double top = 1200;      // Hz: the gas's flow has nothing above it
@@ -79,6 +80,8 @@ struct Sound {
 double loudness(const Sound& sound, double rpm, double redline, double load);
 // The exhaust's level as set, less what a turbine takes of it: up to 8 dB with all of its sound through the turbine.
 double exhaust_level(const Sound& sound, const Build& build);
+// With a sharp chop the pulses leave the engine sharp where it chops: the settings as they are there.
+Sound sharpened(const Sound& sound, double rpm, double charge);
 // Rounds what would go over full scale: nothing is changed up to 0.6, and from there the sound bends toward 1
 // without reaching it.
 double soft_clip(double v);
