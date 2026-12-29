@@ -29,9 +29,19 @@ constexpr double kManifold = 0.8, kLeast = 0.15;
 // A rotary's ports are open long enough to answer the collector's pressure, and what they answer reaches it a header later:
 // felt at once, the two would chase each other into a hiss. It is felt over this long, s.
 constexpr double kFelt = 0.0003;
-// An engine off its cams at low revs does not fill its cylinders alike: whole up to the first of these revs, none of
-// it from the second.
-constexpr double kChop[2] = {2200, 4200};
+// The chop of an engine off its cams at low revs: some bangs burn, what they leave behind smothers the next, then it
+// catches again: bursts, and holes between them. on, off: how many bangs a burst and a hole last (from, to; drawn anew
+// each time); strong: how much over the usual a burst's burns are; swing: how much faster the engine turns in a burst
+// and slower in a hole.
+struct Bursts {
+    int on[2], off[2];
+    double strong, swing;
+};
+constexpr Bursts kBursts[4] = {{{2, 3}, {2, 3}, 0.4, 0.03}, {{2, 5}, {1, 4}, 0.4, 0.06}, {{3, 4}, {3, 5}, 0.4, 0.05}, {{2, 4}, {1, 4}, 0.5, 0.06}};
+// Whole up to the first of kChopRevs, none of it from the second; and none with the throttle over kChopClears[1].
+// kChopDeep: how little burns in a hole; kChopHush: how much of the sound of a bang that did not burn is held back (it
+// still pushes its air out).
+constexpr double kChopRevs[2] = {2200, 4200}, kChopClears[2] = {0.6, 1}, kChopDeep = 0.95, kChopHush = 0.85;
 // Piston engines' valves do the same at idle, with little gas moving to cover it: each answers the collector a header
 // later and the headers ring like a tube between two firings. Near idle and with the throttle nearly shut (all of it
 // under kCalmCharge[0], none over kCalmCharge[1]) they feel the collector's pressure over kCalmOver s; faster or
@@ -130,6 +140,10 @@ double shaft_speed(double boost, double size) {
     return edge / (kPi * kWheel * std::sqrt(size));
 }
 
+double chopped_at(double chop, double rpm, double charge) {
+    return chop > 0 ? chop * clamp((kChopRevs[1] - rpm) / (kChopRevs[1] - kChopRevs[0]), 0, 1) * clamp((kChopClears[1] - charge) / (kChopClears[1] - kChopClears[0]), 0, 1) : 0;
+}
+
 GasSource::GasSource(double rate, const Layout& layout, const Build& build, Rng& rng) : rate_(rate), rng_(&rng) {
     pivo_.fill(kAtm);
     set(layout, build);
@@ -192,6 +206,7 @@ void GasSource::set(const Layout& layout, const Build& given) {
     }
     pcol_.assign(sides_, kAtm);
     felt_.assign(sides_, kAtm);
+    said_.fill(1);
     tz_.assign(2 * sides_, 0); // the turbine's two volumes, for each side
     gone_.assign(sides_, 0);   // what leaves each side's collector, or its turbine
     cz_.assign(sides_, 0);     // a balance pipe's share, for each side
@@ -292,7 +307,8 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
     const double pin = kAtm * (0.25 + 0.75 * std::pow(tuned ? std::max(charge, stop) : charge, 0.7)) + 1e5 * boost_;
     // (a rotary's manifold: the throttle feeds it what the engine takes at `pin`, more the emptier it is)
     const double feed = 0.9 * ref * (pin / kAtm), most = std::max(kAtm + 1e5 * boost_, pin + 2000), room = kManifold * b.displacement * 1e-3;
-    const double chopped = rotary ? 0 : o.chop * clamp((kChop[1] - rpm) / (kChop[1] - kChop[0]), 0, 1);
+    const double chopped = rotary ? 0 : chopped_at(o.chop, rpm, charge);
+    const Bursts& bursts = kBursts[int(o.bursts)];
     const double felt = 1 - std::exp(-dt / (rotary ? kFelt : kCalmOver)), calmed = 1 - std::exp(-dt / kCalmLag);
     const double calm = rotary ? 1 : o.rough * clamp((kCalmCharge[1] - charge) / (kCalmCharge[1] - kCalmCharge[0]), 0, 1);
     const double loping = tuned ? clamp(1 - charge / Lope::kCharge, 0, 1) * clamp((Lope::kClear[1] - rpm) / (Lope::kClear[1] - Lope::kClear[0]), 0, 1) : 0;
@@ -308,6 +324,7 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
             lope_.lead += cyc * L.turns() * lope_.speed;
             cyc *= 1 + lope_.speed;
         }
+        cyc *= 1 + pushed_;
         const double dphi = cyc * 720;
         double taken = 0, dirt = 0; // what a rotary's ports drew from the manifold in this step, kg, and the burned gas in it
         const double inside = rotary ? manifold_ : pin;
@@ -332,7 +349,19 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
                 const double stale = rotary ? stale_[i] : clamp(left_[i] / std::max(m, 1e-9), 0, 1);
                 sp[2] = sp[1], sp[1] = sp[0], sp[0] = float(g.normal());
                 double q = o.fuel ? 1 : g.next() < 0.1 * L.burble ? 0.3 : 0;
-                q *= (1 + (at_[i] < 0.499 ? chopped : -chopped)) * L.strength[i] * std::max(0.0, 1 + 0.03 * g.normal()) *
+                if (chopped > 0) {
+                    if (burst_ <= 0) {
+                        bursting_ = !bursting_;
+                        const int* span = bursting_ ? bursts.on : bursts.off;
+                        burst_ = span[0] + int(g.next() * (span[1] - span[0] + 1));
+                    }
+                    burst_--;
+                    const double high = bursting_ ? 1 + bursts.strong * (0.6 + 0.8 * g.next()) : 1 - kChopDeep * (0.85 + 0.15 * g.next());
+                    said_[i] = 1 + chopped * ((bursting_ ? 0.75 + 0.5 * g.next() : 1 - kChopHush * (0.8 + 0.2 * g.next())) - 1);
+                    pushed_ = 0.7 * pushed_ + 0.3 * (bursting_ ? 1 : -1) * bursts.swing * chopped;
+                    q *= 1 + chopped * (high - 1);
+                } else said_[i] = 1, pushed_ *= 0.7;
+                q *= L.strength[i] * std::max(0.0, 1 + 0.03 * g.normal()) *
                      std::exp((o.uneven * (0.1 + 0.3 * o.rough) * (0.25 * sp[0] + 0.5 * sp[1] + 0.25 * sp[2])) / 0.612);
                 if (rotary) {
                     returned_ = o.fuel ? std::min(1.0, returned_ + (3.0 / N) / kReturn[1]) : 0;
@@ -408,7 +437,7 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
                 const double mach = clamp(out_flow / (0.41 * runner_ * o.speed), 0, 2.5); // (only what flows out is hurried)
                 const double to = double(step_) + (way_[i] / (o.speed * (1 + 1.17 * o.steepen * mach))) * rate, from = arrived_[i];
                 // (each output sample takes the share of the stretch that falls in its own half-sample either side)
-                const double lo = from < 0 ? to - 1 : std::min(from, to), hi = std::max(lo + 1, from < 0 ? to : std::max(from, to)), each = out_flow / (hi - lo);
+                const double lo = from < 0 ? to - 1 : std::min(from, to), hi = std::max(lo + 1, from < 0 ? to : std::max(from, to)), each = (out_flow * said_[i]) / (hi - lo);
                 for (std::int64_t j = std::int64_t(std::floor(lo + 0.5)); double(j) <= hi + 0.5; j++) {
                     const double part = std::min(hi, j + 0.5) - std::max(lo, j - 0.5);
                     if (part > 0) ring[std::size_t(j & 2047)] += float(each * part);

@@ -59,6 +59,12 @@ struct PortTiming {
 const PortTiming& port_timing(Ports ports);
 
 // A supercharger's kind.
+// The chop of an engine off its cams at low revs: short bursts; messy ones, none like the last; long and slow; messy with
+// sharp pulses.
+enum class Chop { Short, Messy, Long, Angry };
+// How much of a chop is there at these revs and this throttle, 0..1.
+double chopped_at(double chop, double rpm, double charge);
+
 enum class Blower { None, Roots, Roots2, Screw, Roots2Up };
 
 // The engine as built: displacement (liters), ratio (bore / stroke), valves (2..5 a cylinder), cam (0 mild .. 1
@@ -145,7 +151,8 @@ public:
         bool fuel = true;
         double rough = 0;
         double uneven = 0;
-        double chop = 0; // how much stronger the burns of the cycle's first half are than its second's at low revs, 0..1
+        double chop = 0; // how deep the holes between bursts are at low revs, 0..1
+        Chop bursts = Chop::Short;
         double speed = 520;
         double steepen = 1;
         double fainter = -1;
@@ -222,6 +229,10 @@ private:
     std::array<double, kMax> stale_{};
     double manifold_ = 101325, foul_ = 0, returned_ = 1;
     std::vector<double> felt_;
+    int burst_ = 0; // how many bangs the present burst or hole still lasts
+    bool bursting_ = false;
+    double pushed_ = 0;                // how much faster the bursts turn the engine
+    std::array<double, kMax> said_{}; // how much of each cylinder's last bang is heard
     double calm_ = 0; // how much of the eased pressure a piston engine's valves feel, 0..1
     Lope lope_;
     std::vector<double> pipe_, volume_, heard_, pcol_, tz_, gone_, cz_;

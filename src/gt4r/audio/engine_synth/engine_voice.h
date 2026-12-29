@@ -43,7 +43,8 @@ const IntakeKind& intake_kind(Intake intake);
 // How the engine is heard.
 struct Sound {
     double jitter = 0.1;    // each sample a little off its moment: a fuzz, and most of the sound above 4 kHz
-    double chop = 0;        // how unlike the cylinders bang at low revs, 0..1: the cycle's first half strong, its second weak
+    double chop = 0;        // the chop at low revs: how deep the holes between the bursts are, 0..1
+    Chop bursts = Chop::Short; // which bursts
     double idles = 0;       // rpm the sound idles at where the car's own idle is lower (0: as the car does)
     double uneven = 0.3;    // each cylinder's good and bad spells
     double top = 1200;      // Hz: the gas's flow has nothing above it
@@ -79,6 +80,8 @@ struct Sound {
 double loudness(const Sound& sound, double rpm, double redline, double load);
 // The exhaust's level as set, less what a turbine takes of it: up to 8 dB with all of its sound through the turbine.
 double exhaust_level(const Sound& sound, const Build& build);
+// With a sharp chop the pulses leave the engine sharp where it chops: the settings as they are there.
+Sound sharpened(const Sound& sound, double rpm, double charge);
 // Rounds what would go over full scale: nothing is changed up to 0.6, and from there the sound bends toward 1
 // without reaching it.
 double soft_clip(double v);
@@ -139,7 +142,7 @@ private:
     // filter states: the air filter 2 3, the throttle's rush 4 5, the pressure across it 6, the jet 7, the
     // whistle's slow wander 8 and the charger's rush 9, the blow-off 10 11, the runners' rush 12 13 14
     double zi_[15] = {};
-    double spin_ = 0, blow_ = 0, blow_age_ = 0, duck_ = 0, was_charge_ = 0, held_charge_ = 0, whine_ = 0, passed_ = 0;
+    double spin_ = 0, blow_ = 0, blow_age_ = 0, duck_ = 0, was_charge_ = 0, held_charge_ = 0, whine_ = 0;
     double res_[3] = {}, bed_level_ = 0, bed_amp_ = 0, pf_[3] = {}, fz_[2] = {}, wz_[2] = {}, wz2_[2] = {}, spin2_ = 0, hz_[2] = {};
     static constexpr int kLines = 2;
     double line_step_[kLines] = {}, line_amp_[kLines] = {}, line1_[kLines] = {}, line2_[kLines] = {}, line_turn_[kLines] = {};
