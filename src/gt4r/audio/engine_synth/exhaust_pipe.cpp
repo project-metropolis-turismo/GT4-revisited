@@ -10,7 +10,9 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 
 // The pipe. kSpeed: of sound in the hot gas, m/s (about 400 degrees C on average along the pipe); kInlet: what the
-// engine's end sends back of a wave (mostly shut valves and the collector), under kInletTop Hz; kEndTop: the note
+// engine's end sends back of a wave (mostly shut valves and the collector), under kInletTop Hz; kBare: the same
+// for a bare pipe, with no converter, silencer or cone: straight off its headers' collector, where a wave gets away
+// up the other headers; kEndTop: the note
 // over which the open end sends little back, against a still, perfect end's (both ends send back the pipe's lowest
 // notes and little over them: a real tube does not ring at all its notes); kFlow: what a wave keeps each time along
 // the pipe against the stream of gas and the walls' roughness; kWall: the walls' rubbing, which takes the top off
@@ -19,7 +21,7 @@ constexpr double kPi = 3.14159265358979323846;
 // high notes off; kSeconds: the longest response counted; kQuiet: the share kept of the loudness that silencers,
 // converters and the pipe's shape take or give; kBends: how many bends these figures stand for; kBend: what a wave
 // keeps at one more bend, where the gas swirls; kDull: how much lower each more bend puts kTop.
-constexpr double kSpeed = 520, kInlet = 0.7, kInletTop = 250, kEndTop = 0.25, kFlow = 0.8, kWall = 3.9e-5;
+constexpr double kSpeed = 520, kInlet = 0.7, kBare = 0.35, kInletTop = 250, kEndTop = 0.25, kFlow = 0.8, kWall = 3.9e-5;
 constexpr double kFar = 120, kTop = 5500, kSeconds = 0.5, kQuiet = 0.5, kBends = 4, kBend = 0.97, kDull = 0.08;
 
 // What can stand along the pipe. keeps: what passes of the low notes; top: the share of the high notes that passes
@@ -152,7 +154,7 @@ ExhaustPipe::Line::Line(double rate, const PipeSpec& spec) {
         }
     }
     // (a wider mouth sends back less of the high notes; what leaves is the air moved: the wave times the mouth's area)
-    inlet = kInlet;
+    inlet = bare(spec) ? kBare : kInlet;
     a_end = pole((kEndTop * 1.18 * kSpeed) / (2 * kPi * mouth) / 1.73);
     a_in = pole(kInletTop);
     a_far = pole(kFar);
@@ -240,10 +242,14 @@ void ExhaustPipe::Line::step(double x, double& gas, double& wall) {
     wall = rings;
 }
 
-bool ExhaustPipe::plain(const PipeSpec& spec) {
+bool ExhaustPipe::bare(const PipeSpec& spec) {
     bool silenced = false;
     for (Silencer s : spec.silencers) silenced = silenced || s != Silencer::None;
-    return !(spec.cats > 0 || silenced || spec.shape != Shape::Plain || spec.bends != kBends || spec.metal != Metal::Steel);
+    return !(spec.cats > 0 || silenced || spec.shape != Shape::Plain);
+}
+
+bool ExhaustPipe::plain(const PipeSpec& spec) {
+    return bare(spec) && spec.bends == kBends && spec.metal == Metal::Steel;
 }
 
 double ExhaustPipe::ring(Line& line, double rate, const PipeSpec& spec, double& share, std::vector<float>* kept) {
@@ -287,11 +293,12 @@ ExhaustPipe::ExhaustPipe(double rate, const PipeSpec& spec) : line_(rate, spec) 
     // (a plain open pipe has unit energy; any other is held against the plain open pipe of its length and width)
     double open = made;
     if (!plain(spec)) {
-        PipeSpec bare;
-        bare.length = spec.length, bare.diameter = spec.diameter;
-        Line line(rate, bare);
+        PipeSpec usual;
+        usual.length = spec.length, usual.diameter = spec.diameter;
+        Line line(rate, usual);
+        line.inlet = kInlet;
         double unused;
-        open = ring(line, rate, bare, unused, nullptr);
+        open = ring(line, rate, usual, unused, nullptr);
     }
     if (open <= 0) open = 1;
     // (of the loudness the parts and the shape take or give, only a share is kept)

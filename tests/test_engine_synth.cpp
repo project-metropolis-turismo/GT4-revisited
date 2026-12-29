@@ -160,8 +160,8 @@ TEST(engine_synth_pipe_response) {
     // each change the answer, and a silenced pipe is the quieter.
     const auto none = Silencer::None;
     const auto open = ExhaustPipe::response(48000, pipe_of(3.3, 0.057, 0, none, none, none, Shape::Plain, 4, Metal::Steel));
-    CHECK(open.size() == 3829 && near(energy(open), 1, 1e-5));
-    const double open_at[] = {0, 0, 0.319027, -0.011201, 0.002132, 0.000021, 0.000438};
+    CHECK(open.size() == 3054 && near(energy(open), 1, 1e-5));
+    const double open_at[] = {0.000000, 0.000000, 0.321011, -0.011262, 0.002135, -0.000011, 0.000171};
     for (int i = 0; i < 7; i++) CHECK(near(open[kPipeAt[i]], open_at[i], 2e-6));
 
     const auto road = ExhaustPipe::response(48000, pipe_of(4.1, 0.07, 2, Silencer::Through, Silencer::Chamber, Silencer::Resonator, Shape::Step, 6, Metal::Worn));
@@ -198,7 +198,7 @@ TEST(engine_synth_pipe_response) {
         }
         return ups && downs ? up / ups - down / downs : 0.0;
     };
-    CHECK(ripple(20, 200) > 5 && ripple(600, 1500) < 1.5);
+    CHECK(ripple(20, 200) > 1.5 && ripple(20, 200) < 5 && ripple(600, 1500) < 1.5);
 }
 
 TEST(engine_synth_pipe_live) {
