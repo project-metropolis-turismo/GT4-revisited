@@ -51,9 +51,10 @@ inline constexpr double kCdIn = 0.65;
 enum class Ports { Side, Periphery, Bridge, Race };
 // When the intake and the exhaust open and shut, degrees of the shaft from the chamber's firing top (a stroke is 270 of
 // them); in_area, ex_area: a chamber's openings, cm2, for a chamber of 654 cc; edge: over how many degrees a port is
-// uncovered; early, until when the intake is only partly open, and how much (0: it is not).
+// uncovered; early, until when the intake is only partly open, and how much (0: it is not). stop: how far the throttle is held open
+// at idle, which engines with tuned ports need to idle at all; swing, wander: their idle's (Lope).
 struct PortTiming {
-    double in[2], ex[2], early[2], in_area, ex_area, edge;
+    double in[2], ex[2], early[2], in_area, ex_area, edge, stop, swing, wander;
 };
 const PortTiming& port_timing(Ports ports);
 
@@ -113,14 +114,15 @@ struct Second {
 // Tuned ports at idle. What good firings push back into the intake smothers the ones that come some turns later, so the
 // engine goes through a loud group and a faint one, over and over. kAfter: how many turns later, from and to; kMost: the
 // share of a burn it takes away; kMiddle, kSharp: how good the earlier burns were for half of it, and how suddenly. The
-// engine speeds up through a loud group and slows through a faint one: kSwing, by how much a good burn hurries it, and
-// kFar, at most; kLasts, how long that holds, s. Gone by kCharge of the throttle and between the kClear revs.
+// engine speeds up through a loud group and slows through a faint one, by the ports' `swing` (what a good burn adds, and the
+// most); kLasts, how long that holds, s. The ports' `wander`: how much one group differs from the next. Gone by kCharge of the throttle and between the kClear revs.
 struct Lope {
-    static constexpr double kAfter[2] = {2, 3.5}, kMost = 0.9, kMiddle = 0.35, kSharp = 20, kSwing = 0.06, kFar = 0.06, kLasts = 0.12, kCharge = 0.35;
+    static constexpr double kAfter[2] = {2, 3.5}, kMost = 0.9, kMiddle = 0.35, kSharp = 20, kLasts = 0.12, kCharge = 0.35;
     static constexpr double kClear[2] = {1800, 3000};
     std::array<float, 64> good{}; // how well each burn went, the last ones
     int at = 0, from = 0, to = 0;
     double usual = 0.5; // how well they go on the whole
+    double mood = 0;    // its wandering
     double speed = 0;   // how much faster than the revs given the engine turns, a share
     double lead = 0;    // the turns gained by it
 };
@@ -215,7 +217,7 @@ private:
     // the collectors' pressure as the ports feel it, how far the fuel is back after a cut (0..1).
     double uncovered(double phi, double from, double to) const;
     int rotors_ = 0;
-    double edge_ = 1, early_at_ = 0, early_ = 0;
+    double edge_ = 1, early_at_ = 0, early_ = 0, stop_ = 0, swing_ = 0, wander_ = 0;
     std::array<double, kMax> stale_{};
     double manifold_ = 101325, foul_ = 0, returned_ = 1;
     std::vector<double> felt_;

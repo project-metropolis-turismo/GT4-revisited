@@ -468,7 +468,7 @@ TEST(engine_synth_rotary) {
         {Ports::Side, 1.062635, {0.63349, 0.28572, 0.32754, -0.04689, 0.84561, 0.42560, 0.64132}},
         {Ports::Periphery, 1.103361, {0.63989, 3.35854, 0.35530, 0.84180, 0.75928, 0.37030, 0.45452}},
         {Ports::Bridge, 1.095905, {0.62917, 3.35908, 0.34712, 0.49078, 0.73906, 0.52353, 0.37745}},
-        {Ports::Race, 1.047636, {0.62717, 3.42270, 0.36055, 0.81016, 0.39082, 0.47906, 0.44984}},
+        {Ports::Race, 1.050917, {0.62717, 3.82372, 0.33764, 0.80973, 0.39099, 0.47500, 0.43920}},
     };
     for (const auto& kind : kinds) {
         b.ports = kind.ports;
@@ -510,6 +510,15 @@ TEST(engine_synth_rotary) {
     };
     CHECK(std::max({alike(9), alike(10), alike(11), alike(12)}) > 0.15 && std::min({alike(4), alike(5), alike(6), alike(7)}) < -0.15);
     CHECK(fast > 0.015 && fast < 0.12 && slow < -0.015 && slow > -0.12);
+    // Race ports: more air to idle on, and no two groups alike.
+    b.ports = Ports::Race;
+    Rng g2(7);
+    GasSource race(48000, two, b, g2);
+    for (int i = 0; i < 1500; i++) race.run(x.data() + i * 128, 128, 1450, 1450, idle);
+    const double raced[] = {-0.49170, 0.47509, 0.53036, 0.50407, 0.54701};
+    CHECK(near(rms(x), 0.517519, 1e-4) && near(race.lope().usual, 0.291934, 1e-4) && race.lope().mood != 0);
+    for (int i = 0; i < 5; i++) CHECK(near(x[at[i]], raced[i], 1e-3));
+    b.ports = Ports::Bridge;
     // Its intake: a runner to each rotor, its three chambers drawing from it in turn.
     Sound s;
     s.intake_on = true, s.intake = Intake::PortRace, s.runner = 0.3;
