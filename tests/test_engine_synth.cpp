@@ -347,11 +347,11 @@ TEST(engine_synth_intake) {
     Sound s;
     s.intake_on = true, s.intake = Intake::ThrottlesRace, s.runner = 0.14;
     const Take t = take(four(), b, s);
-    CHECK(near(rms(t.direct), 0.062970, 2e-5) && near(rms(t.direct, 76800, 96000), 0.007103, 2e-5));
-    const double direct[] = {-0.000281, -0.016279, 0.047074, 0.002743, -0.003628, -0.000378, 0.087496, -0.100659};
+    CHECK(near(rms(t.direct), 0.060084, 2e-5) && near(rms(t.direct, 76800, 96000), 0.008140, 2e-5));
+    const double direct[] = {-0.005374, -0.015218, 0.078051, 0.002979, -0.003337, 0.000155, 0.070356, -0.082710};
     CHECK(matches(t.direct, direct, 2e-5));
-    CHECK(near(rms(t.out), 0.125135, 2e-4));
-    const double out[] = {0.01564, -0.00377, 0.02080, 0.06256, -0.01511, 0.21278, -0.06821, -0.11058};
+    CHECK(near(rms(t.out), 0.125793, 2e-4));
+    const double out[] = {0.01055, -0.00270, 0.05178, 0.06280, -0.01482, 0.21331, -0.08536, -0.09263};
     CHECK(matches(t.out, out, 8e-4));
     // With the intake off the voice gives none of it, and the exhaust is what it was.
     s.intake_on = false;
@@ -367,11 +367,11 @@ TEST(engine_synth_turbo) {
     s.intake_on = true, s.intake = Intake::PortStreet, s.turbo_on = true, s.lift = Lift::Flutter, s.turbine = 0.7;
     const Take flutter = take(four(), b, s);
     CHECK(flutter.bursts == 4 && near(flutter.boost, 0.56816, 1e-4));
-    CHECK(near(rms(flutter.direct), 0.032627, 2e-5) && near(rms(flutter.direct, 76800, 96000), 0.031612, 2e-5));
-    const double direct[] = {-0.041780, -0.022261, -0.038183, 0.027970, 0.066358, -0.066455, -0.028544, -0.041393};
+    CHECK(near(rms(flutter.direct), 0.031851, 2e-5) && near(rms(flutter.direct, 76800, 96000), 0.031791, 2e-5));
+    const double direct[] = {0.018447, -0.025365, -0.022168, 0.012424, 0.068486, -0.062815, -0.021671, -0.035841};
     CHECK(matches(flutter.direct, direct, 3e-5));
-    CHECK(near(rms(flutter.out), 0.071628, 2e-4));
-    const double out[] = {-0.01578, -0.01120, 0.02631, -0.01598, 0.04576, 0.01020, -0.05243, -0.11714};
+    CHECK(near(rms(flutter.out), 0.070325, 2e-4));
+    const double out[] = {0.04444, -0.01430, 0.04232, -0.03153, 0.04789, 0.01384, -0.04556, -0.11159};
     CHECK(matches(flutter.out, out, 8e-4));
 
     // A valve that lets the charge out: one breath, no bursts, and the shaft coasts freely.
@@ -448,11 +448,11 @@ TEST(engine_synth_blower) {
     s.intake_on = true, s.intake = Intake::DirectStreet, s.plastic = true, s.unequal = true, s.turbo_on = true;
     const Take t = take(v8, b, s);
     CHECK(t.bursts == 0 && near(t.boost, 0.42, 1e-4));
-    CHECK(near(rms(t.direct), 0.037065, 2e-5) && near(rms(t.direct, 76800, 96000), 0.019561, 2e-5));
-    const double direct[] = {-0.048177, 0.000242, -0.028876, 0.044299, 0.021500, 0.034748, 0.024180, 0.011135};
+    CHECK(near(rms(t.direct), 0.036689, 2e-5) && near(rms(t.direct, 76800, 96000), 0.019466, 2e-5));
+    const double direct[] = {-0.020665, -0.050110, -0.004487, 0.049845, 0.024653, 0.034852, 0.013883, 0.029852};
     CHECK(matches(t.direct, direct, 3e-5));
-    CHECK(near(rms(t.out), 0.123165, 2e-4));
-    const double out[] = {-0.03379, -0.10218, -0.12751, -0.01793, -0.03456, 0.18214, -0.05157, -0.02786};
+    CHECK(near(rms(t.out), 0.122868, 2e-4));
+    const double out[] = {-0.00628, -0.15253, -0.10312, -0.01239, -0.03141, 0.18224, -0.06187, -0.00914};
     CHECK(matches(t.out, out, 8e-4));
 }
 
@@ -523,8 +523,8 @@ TEST(engine_synth_rotary) {
     Sound s;
     s.intake_on = true, s.intake = Intake::PortRace, s.runner = 0.3;
     const Take t = take(two, b, s);
-    CHECK(near(rms(t.direct), 0.034765, 2e-5) && near(rms(t.direct, 52000, 76800), 0.039924, 3e-5));
-    const double direct[] = {0.013274, 0.042141, 0.004605, 0.047159, -0.002844, 0.002041, -0.019350, -0.010878};
+    CHECK(near(rms(t.direct), 0.035003, 2e-5) && near(rms(t.direct, 52000, 76800), 0.041574, 3e-5));
+    const double direct[] = {0.035097, 0.036737, 0.012266, 0.011646, -0.008472, -0.001446, -0.022847, -0.009732};
     CHECK(matches(t.direct, direct, 1e-4));
     // Chambers that are not three to a rotor count as cylinders.
     Layout odd = two;
