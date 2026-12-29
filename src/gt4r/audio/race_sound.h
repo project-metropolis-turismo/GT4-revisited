@@ -106,12 +106,14 @@ public:
     // its engine.
     // The first car's live engine sound; null when it plays its banks.
     const LiveEngine* live_engine() const { return cars_.empty() ? nullptr : cars_[0]->live().get(); }
+    const std::string& live_engine_path() const { return live_path_; } // the file it is from; empty: none
 
     // The cars in grid order. False when the car has no engine sound (it stays silent).
     // With `equipment` the car as it is equipped (its engine, muffler, turbine kit and gearbox), else as sold.
     bool add_car(const std::string& label, const sim::Equipment* equipment = nullptr);
     bool add_car(db::SpecDb& db, const std::string& label, const sim::Equipment* equipment = nullptr); // (the car database already open)
     bool add_car(int sound_id, int variant);
+    bool add_car(const std::string& label, const CarSoundFiles& files); // (its files already known)
     size_t cars() const { return cars_.size(); }
     CarSound& car(size_t i) { return *cars_[i]; }
     // Car i's afterfire flames (null without the car): heard and drawn as one.
@@ -235,7 +237,6 @@ public:
     const Report& report() const { return report_; }
 
 private:
-    bool add_car(const std::string& label, const CarSoundFiles& files);
     struct Held {
         std::shared_ptr<const sound::InstBank> bank;
         int program = -1;
@@ -264,10 +265,12 @@ private:
     std::vector<std::unique_ptr<CarSound>> cars_;
     // The race's first car's live engine sound, when it has one.
     // sold: the boost cap of the car's turbine kit as sold (CarSoundFiles::boost; under 0: as the car's files have it).
-    void attach_live(CarSound& car, int sold);
+    // label: the car's; empty when it is given by its sound's number.
+    void attach_live(CarSound& car, const std::string& label, int sold);
     bool add_car(const std::string& label, const CarSoundFiles& files, int sold);
     LiveEngineHost live_host_;
     std::unique_ptr<LiveEngineOutput> live_output_;
+    std::string live_path_;
     std::shared_ptr<LiveEngine> live_; // the first car's, kept while a capture has the car on its banks
     std::vector<float> contact_; // contacts waiting for the next step
     std::vector<int> contact_kind_;

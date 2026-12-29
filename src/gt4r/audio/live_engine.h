@@ -3,8 +3,8 @@
 // A live engine sound: the engine and exhaust of one car of a race made sample by sample as the car is driven
 // (engine_synth/), in place of the car's two "ENGN" banks (docs/formats/sound.md "A live engine sound").
 //
-// A mod gives a car one with a text file beside its exhaust's bank: sound/<variant>_live/<id> for
-// sound/<variant>/<id>. The file describes the engine (its cylinders, size, valves, chargers), how it is heard,
+// A mod gives a car one with a text file under the car's own label, sound/live/<label>/<muffler>, or beside its
+// exhaust's bank: sound/<variant>_live/<id> for sound/<variant>/<id>. The file describes the engine (its cylinders, size, valves, chargers), how it is heard,
 // and the exhaust as built. A car without the file plays its banks.
 //
 // The race's first car alone (the player's) takes one. The game's step gives it the engine's revs, throttle and
@@ -13,6 +13,7 @@
 
 #include "audio/spu_reverb.h"
 #include "gt4r/audio/engine_synth/engine_voice.h"
+#include "formats/sound/engn.h"
 #include "gt4r/base/types.h"
 
 #include <atomic>
@@ -35,6 +36,9 @@ struct LiveEngineSpec {
     engine_synth::PipeSpec pipe;
     std::vector<engine_synth::NoteEdit> edits;
     double volume = 1;
+    // How loud the sound is by itself at `level_rpm` with the throttle open (rms, of full scale), for the game to bring
+    // it to the loudness of the car's own banks there (matched()). 0: `volume` is all.
+    double level = 0, level_rpm = 0;
 };
 
 // Reads a live engine sound's file: a first line "live engine sound 1", then lines of "name = value" ('#' starts a
@@ -53,6 +57,16 @@ LiveEngineSpec with_turbine_kit(LiveEngineSpec spec, int sold, int fitted);
 // The file of the live engine sound beside an exhaust's bank: "sound/normal0/00123" gives
 // "sound/normal0_live/00123". Empty for a path with no folder.
 std::string live_engine_file(const std::string& exhaust_bank);
+
+// The files of a car's live engine sound by its label, the one for its muffler (0 .. 3) first, then the car's as sold.
+// None for a label that is not one (letters, digits, '_' and '-').
+std::vector<std::string> live_engine_files(const std::string& label, int muffler);
+
+// A bank's loudness at some revs, as recorded: each layer's rms by its volume, of full scale, and between two layers
+// along the line from one to the other (revs and loudness both by their logarithms). 0 for a bank with no layers.
+double bank_loudness(const gt3r::sound::EngineBank& bank, double rpm);
+// The sound at the loudness of the car's two banks together, when its file says how loud it is by itself (level).
+LiveEngineSpec matched(LiveEngineSpec spec, const gt3r::sound::EngineBank* engine, const gt3r::sound::EngineBank* exhaust);
 
 // What the engine is doing, from what a car's sounds follow: the revs (both ends of the block the same), the
 // throttle heard, the throttle as the engine has it (what holds the idle with the clutch open and the pedal

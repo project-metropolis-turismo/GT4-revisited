@@ -247,6 +247,9 @@ public:
     void share_banks(std::shared_ptr<EngineBanks> banks) { banks_ = std::move(banks); }
     bool loaded() const { return engine_.loaded() || exhaust_.loaded(); }
     const CarSoundFiles& files() const { return files_; }
+    // The two banks as they were read (null: not there).
+    const gt3r::sound::EngineBank* engine_bank() const { return engine_.bank(); }
+    const gt3r::sound::EngineBank* exhaust_bank() const { return exhaust_.bank(); }
 
     // The race's tables and levels (flat ones until set).
     void set_mix(std::shared_ptr<const RaceMix> mix);
