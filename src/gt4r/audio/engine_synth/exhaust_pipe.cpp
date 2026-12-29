@@ -10,16 +10,17 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 
 // The pipe. kSpeed: of sound in the hot gas, m/s (about 400 degrees C on average along the pipe); kInlet: what the
-// engine's end sends back of a wave (mostly shut valves and the collector), under kInletTop Hz; kFlow: what a wave
-// keeps each time along the pipe against the stream of gas and the walls' roughness; kWall: the walls' rubbing,
-// which takes the top off and more so in a long thin pipe; kFar: the frequency under which the tail gives less and
-// less sound for the same puff (an open end hardly radiates low notes); kTop: the frequency over which the gas's
-// own churning takes the high notes off; kSeconds: the longest response counted; kQuiet: the share kept of the
-// loudness that silencers, converters and the pipe's shape take or give; kBends: how many bends these figures stand
-// for; kBend: what a wave keeps at one more bend, where the gas swirls; kDull: how much lower each more bend puts
-// kTop.
-constexpr double kSpeed = 520, kInlet = 0.85, kInletTop = 3000, kFlow = 0.8, kWall = 3.9e-5, kFar = 120, kTop = 5500;
-constexpr double kSeconds = 0.5, kQuiet = 0.5, kBends = 4, kBend = 0.97, kDull = 0.08;
+// engine's end sends back of a wave (mostly shut valves and the collector), under kInletTop Hz; kEndTop: the note
+// over which the open end sends little back, against a still, perfect end's (both ends send back the pipe's lowest
+// notes and little over them: a real tube does not ring at all its notes); kFlow: what a wave keeps each time along
+// the pipe against the stream of gas and the walls' roughness; kWall: the walls' rubbing, which takes the top off
+// and more so in a long thin pipe; kFar: the frequency under which the tail gives less and less sound for the same
+// puff (an open end hardly radiates low notes); kTop: the frequency over which the gas's own churning takes the
+// high notes off; kSeconds: the longest response counted; kQuiet: the share kept of the loudness that silencers,
+// converters and the pipe's shape take or give; kBends: how many bends these figures stand for; kBend: what a wave
+// keeps at one more bend, where the gas swirls; kDull: how much lower each more bend puts kTop.
+constexpr double kSpeed = 520, kInlet = 0.7, kInletTop = 250, kEndTop = 0.25, kFlow = 0.8, kWall = 3.9e-5;
+constexpr double kFar = 120, kTop = 5500, kSeconds = 0.5, kQuiet = 0.5, kBends = 4, kBend = 0.97, kDull = 0.08;
 
 // What can stand along the pipe. keeps: what passes of the low notes; top: the share of the high notes that passes
 // of that, over the frequency at. A chambered silencer is a box `wider` times the pipe's area and `long` m: a wave
@@ -60,7 +61,7 @@ struct MetalFigures {
 };
 const MetalFigures& figures_of(Metal metal) {
     static const MetalFigures steel{{1270, 3600, 6900}, 0.012, 0.12, 1}, worn{{1500, 4200}, 0.004, 0.04, 0.75};
-    static const MetalFigures titanium{{900, 2100, 3400, 5200, 7800}, 0.03, 0.45, 1.3};
+    static const MetalFigures titanium{{900, 2100, 3400, 5200, 7800}, 0.01, 0.45, 1.3};
     switch (metal) {
     case Metal::Worn: return worn;
     case Metal::Titanium: return titanium;
@@ -152,7 +153,7 @@ ExhaustPipe::Line::Line(double rate, const PipeSpec& spec) {
     }
     // (a wider mouth sends back less of the high notes; what leaves is the air moved: the wave times the mouth's area)
     inlet = kInlet;
-    a_end = pole((1.18 * kSpeed) / (2 * kPi * mouth) / 1.73);
+    a_end = pole((kEndTop * 1.18 * kSpeed) / (2 * kPi * mouth) / 1.73);
     a_in = pole(kInletTop);
     a_far = pole(kFar);
     a_top = pole((metal.bright * kTop) / (1 + kDull * std::max(-kBends, turns)));

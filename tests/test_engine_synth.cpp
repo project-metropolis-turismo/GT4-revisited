@@ -160,24 +160,45 @@ TEST(engine_synth_pipe_response) {
     // each change the answer, and a silenced pipe is the quieter.
     const auto none = Silencer::None;
     const auto open = ExhaustPipe::response(48000, pipe_of(3.3, 0.057, 0, none, none, none, Shape::Plain, 4, Metal::Steel));
-    CHECK(open.size() == 5935 && near(energy(open), 1, 1e-5));
-    const double open_at[] = {0, 0, 0.336038, -0.033063, 0.002810, -0.000376, 0.000525};
+    CHECK(open.size() == 3829 && near(energy(open), 1, 1e-5));
+    const double open_at[] = {0, 0, 0.319027, -0.011201, 0.002132, 0.000021, 0.000438};
     for (int i = 0; i < 7; i++) CHECK(near(open[kPipeAt[i]], open_at[i], 2e-6));
 
     const auto road = ExhaustPipe::response(48000, pipe_of(4.1, 0.07, 2, Silencer::Through, Silencer::Chamber, Silencer::Resonator, Shape::Step, 6, Metal::Worn));
-    CHECK(road.size() == 3020 && near(energy(road), 0.079726, 1e-5));
-    const double road_at[] = {0, 0, 0, 0, -0.013518, 0.000385, -0.000099};
+    CHECK(road.size() == 3092 && near(energy(road), 0.086036, 1e-5));
+    const double road_at[] = {0, 0, 0, 0, -0.007189, -0.000167, 0.000011};
     for (int i = 0; i < 7; i++) CHECK(near(road[kPipeAt[i]], road_at[i], 2e-6));
 
     const auto race = ExhaustPipe::response(48000, pipe_of(2.4, 0.09, 0, none, none, none, Shape::Megaphone, 2, Metal::Titanium));
-    CHECK(race.size() == 9010 && near(energy(race), 1.701123, 1e-5));
-    const double race_at[] = {0, -0.019453, 0.002875, -0.023095, -0.047354, -0.004561, 0.003518};
+    CHECK(race.size() == 3283 && near(energy(race), 1.806451, 1e-5));
+    const double race_at[] = {0, -0.013134, 0.014727, -0.064520, 0.002942, 0.001937, -0.000526};
     for (int i = 0; i < 7; i++) CHECK(near(race[kPipeAt[i]], race_at[i], 2e-6));
 
     const auto tail = ExhaustPipe::response(48000, pipe_of(3.8, 0.05, 1, Silencer::Chamber, none, Silencer::Chamber, Shape::Narrow, 4, Metal::Steel));
-    CHECK(tail.size() == 3924 && near(energy(tail), 0.037607, 1e-5));
-    const double tail_at[] = {0, 0, 0, 0, -0.007571, -0.001165, 0.000148};
+    CHECK(tail.size() == 3771 && near(energy(tail), 0.049052, 1e-5));
+    const double tail_at[] = {0, 0, 0, 0, -0.005408, -0.001567, 0.000130};
     for (int i = 0; i < 7; i++) CHECK(near(tail[kPipeAt[i]], tail_at[i], 2e-6));
+
+    // An open pipe rings at its lowest notes and hardly over them: the peaks of its answer over the dips between, dB.
+    const auto ripple = [&open](double from, double to) {
+        std::vector<double> level;
+        for (double f = from; f < to; f += 6) {
+            double re = 0, im = 0;
+            for (std::size_t k = 0; k < open.size(); k++) {
+                const double turn = 2 * std::acos(-1.0) * f * double(k) / 48000;
+                re += open[k] * std::cos(turn), im += open[k] * std::sin(turn);
+            }
+            level.push_back(10 * std::log10(re * re + im * im));
+        }
+        double up = 0, down = 0;
+        int ups = 0, downs = 0;
+        for (std::size_t i = 1; i + 1 < level.size(); i++) {
+            if (level[i] > level[i - 1] && level[i] >= level[i + 1]) up += level[i], ups++;
+            if (level[i] < level[i - 1] && level[i] <= level[i + 1]) down += level[i], downs++;
+        }
+        return ups && downs ? up / ups - down / downs : 0.0;
+    };
+    CHECK(ripple(20, 200) > 5 && ripple(600, 1500) < 1.5);
 }
 
 TEST(engine_synth_pipe_live) {
@@ -252,8 +273,8 @@ TEST(engine_synth_sound) {
     b.displacement = 2, b.compression = 10;
     EngineSound road(48000, four(), b, Sound{}, pipe_of(3.6, 0.057, 1, Silencer::Through, Silencer::None, Silencer::Chamber, Shape::Plain, 4, Metal::Steel));
     const auto x = pull(road);
-    CHECK(near(rms(x), 0.094550, 2e-4));
-    const double want[] = {-0.00659, 0.04184, -0.03346, 0.16057, -0.03986, -0.03918, -0.02959};
+    CHECK(near(rms(x), 0.095319, 2e-4));
+    const double want[] = {-0.00685, 0.03401, -0.05341, 0.18514, -0.00844, -0.03402, -0.03666};
     for (int i = 0; i < 7; i++) CHECK(near(x[kAt[i]], want[i], 6e-4));
 
     // A turbo four with no valve to let the charge go, its sound through the turbine, some of the flow itself heard.
@@ -263,8 +284,8 @@ TEST(engine_synth_sound) {
     s.turbine = 0.7, s.lift = Lift::Flutter, s.low = 0.3;
     EngineSound turbo(48000, four(), t, s, pipe_of(3.6, 0.063, 0, Silencer::Through, Silencer::None, Silencer::None, Shape::Plain, 4, Metal::Steel));
     const auto y = pull(turbo);
-    CHECK(near(rms(y), 0.045834, 2e-4));
-    const double want_turbo[] = {0.00254, 0.08797, -0.03047, 0.07125, -0.05346, -0.00368, -0.01805};
+    CHECK(near(rms(y), 0.047222, 2e-4));
+    const double want_turbo[] = {0.00373, 0.06775, -0.03782, 0.09037, -0.01755, -0.00191, -0.02030};
     for (int i = 0; i < 7; i++) CHECK(near(y[kAt[i]], want_turbo[i], 6e-4));
     for (float v : y) CHECK(std::abs(v) < 1);
 }
@@ -329,8 +350,8 @@ TEST(engine_synth_intake) {
     CHECK(near(rms(t.direct), 0.062970, 2e-5) && near(rms(t.direct, 76800, 96000), 0.007103, 2e-5));
     const double direct[] = {-0.000281, -0.016279, 0.047074, 0.002743, -0.003628, -0.000378, 0.087496, -0.100659};
     CHECK(matches(t.direct, direct, 2e-5));
-    CHECK(near(rms(t.out), 0.125561, 2e-4));
-    const double out[] = {0.00628, 0.01638, -0.08268, 0.05997, -0.00634, 0.23203, -0.02969, -0.10929};
+    CHECK(near(rms(t.out), 0.125135, 2e-4));
+    const double out[] = {0.01564, -0.00377, 0.02080, 0.06256, -0.01511, 0.21278, -0.06821, -0.11058};
     CHECK(matches(t.out, out, 8e-4));
     // With the intake off the voice gives none of it, and the exhaust is what it was.
     s.intake_on = false;
@@ -349,8 +370,8 @@ TEST(engine_synth_turbo) {
     CHECK(near(rms(flutter.direct), 0.032627, 2e-5) && near(rms(flutter.direct, 76800, 96000), 0.031612, 2e-5));
     const double direct[] = {-0.041780, -0.022261, -0.038183, 0.027970, 0.066358, -0.066455, -0.028544, -0.041393};
     CHECK(matches(flutter.direct, direct, 3e-5));
-    CHECK(near(rms(flutter.out), 0.072197, 2e-4));
-    const double out[] = {-0.03369, 0.00622, -0.02843, -0.00408, 0.05688, 0.00242, -0.04766, -0.10199};
+    CHECK(near(rms(flutter.out), 0.071628, 2e-4));
+    const double out[] = {-0.01578, -0.01120, 0.02631, -0.01598, 0.04576, 0.01020, -0.05243, -0.11714};
     CHECK(matches(flutter.out, out, 8e-4));
 
     // A valve that lets the charge out: one breath, no bursts, and the shaft coasts freely.
@@ -430,8 +451,8 @@ TEST(engine_synth_blower) {
     CHECK(near(rms(t.direct), 0.037065, 2e-5) && near(rms(t.direct, 76800, 96000), 0.019561, 2e-5));
     const double direct[] = {-0.048177, 0.000242, -0.028876, 0.044299, 0.021500, 0.034748, 0.024180, 0.011135};
     CHECK(matches(t.direct, direct, 3e-5));
-    CHECK(near(rms(t.out), 0.123972, 2e-4));
-    const double out[] = {-0.04623, -0.07226, -0.18034, 0.01461, -0.03924, 0.17413, -0.03546, -0.10171};
+    CHECK(near(rms(t.out), 0.123165, 2e-4));
+    const double out[] = {-0.03379, -0.10218, -0.12751, -0.01793, -0.03456, 0.18214, -0.05157, -0.02786};
     CHECK(matches(t.out, out, 8e-4));
 }
 
