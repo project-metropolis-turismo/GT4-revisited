@@ -91,7 +91,8 @@ private:
     // A puff of 1 through a line at rest: the energy of the gas's sound with the wall's ring at its level
     // (which is returned in share), over half a second.
     static double ring(Line& line, double rate, const PipeSpec& spec, double& share, std::vector<float>* kept);
-    static bool plain(const PipeSpec& spec);
+    static bool bare(const PipeSpec& spec); // no converter, silencer or cone
+    static bool plain(const PipeSpec& spec); // and of the usual bends and metal
 
     Line line_;
     double share_ = 0, gain_ = 1;

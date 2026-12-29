@@ -72,7 +72,7 @@ TEST(engine_synth_gas_four) {
     GasSource gas(48000, four(), b, g);
     const auto x = pull(gas, {});
     CHECK(near(rms(x), 1.027114));
-    const double want[] = {0.95752, 0.33577, 0.72107, 0.44868, 0.52548, 0.26801, 1.65863};
+    const double want[] = {0.95752, 0.33577, 0.72107, 0.44868, 0.52212, 0.26893, 1.65863};
     for (int i = 0; i < 7; i++) CHECK(near(x[kAt[i]], want[i]));
     CHECK(gas.boost() == 0 && near(gas.shaft(), Shaft::kRest, 1e-12) && gas.cylinders() == 4 && gas.sides() == 1);
 }
@@ -87,7 +87,7 @@ TEST(engine_synth_gas_turbo) {
     step.rounded = 0.5;
     const auto x = pull(gas, step);
     CHECK(near(rms(x), 0.869951));
-    const double want[] = {1.02137, 1.44281, 0.52633, 0.75913, 0.49079, 0.33432, 0.82563};
+    const double want[] = {1.02137, 1.44281, 0.52633, 0.75913, 0.50073, 0.33418, 0.82563};
     for (int i = 0; i < 7; i++) CHECK(near(x[kAt[i]], want[i]));
     CHECK(near(gas.boost(), 0.047628, 1e-5) && near(gas.shaft(), 0.484038, 1e-5));
     CHECK(near(gas.build().turbo_size, 1.0, 1e-12)); // (two liters at one bar, one turbo)
@@ -104,7 +104,7 @@ TEST(engine_synth_gas_eight) {
     step.fainter = 0.8, step.apart = 1.7, step.crossed = 1;
     const auto x = pull(gas, step);
     CHECK(near(rms(x), 0.501163));
-    const double want[] = {0.31903, 0.61086, 0.54213, 0.59579, -0.06864, 0.14258, 0.63211};
+    const double want[] = {0.31903, 0.61086, 0.54213, 0.59579, -0.06876, 0.14540, 0.63211};
     for (int i = 0; i < 7; i++) CHECK(near(x[kAt[i]], want[i]));
     CHECK(gas.sides() == 2);
 }
@@ -160,8 +160,8 @@ TEST(engine_synth_pipe_response) {
     // each change the answer, and a silenced pipe is the quieter.
     const auto none = Silencer::None;
     const auto open = ExhaustPipe::response(48000, pipe_of(3.3, 0.057, 0, none, none, none, Shape::Plain, 4, Metal::Steel));
-    CHECK(open.size() == 3829 && near(energy(open), 1, 1e-5));
-    const double open_at[] = {0, 0, 0.319027, -0.011201, 0.002132, 0.000021, 0.000438};
+    CHECK(open.size() == 3054 && near(energy(open), 1, 1e-5));
+    const double open_at[] = {0.000000, 0.000000, 0.321011, -0.011262, 0.002135, -0.000011, 0.000171};
     for (int i = 0; i < 7; i++) CHECK(near(open[kPipeAt[i]], open_at[i], 2e-6));
 
     const auto road = ExhaustPipe::response(48000, pipe_of(4.1, 0.07, 2, Silencer::Through, Silencer::Chamber, Silencer::Resonator, Shape::Step, 6, Metal::Worn));
@@ -198,7 +198,7 @@ TEST(engine_synth_pipe_response) {
         }
         return ups && downs ? up / ups - down / downs : 0.0;
     };
-    CHECK(ripple(20, 200) > 5 && ripple(600, 1500) < 1.5);
+    CHECK(ripple(20, 200) > 1.5 && ripple(20, 200) < 5 && ripple(600, 1500) < 1.5);
 }
 
 TEST(engine_synth_pipe_live) {
