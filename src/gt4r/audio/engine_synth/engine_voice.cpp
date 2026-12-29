@@ -68,6 +68,7 @@ constexpr double kFlutterBand = 50, kFlutterWide = 1500, kFlutterBed = 0.35, kFl
 // The air's rush: at the throttle, its band (Hz), how much of a gulp fills it, its level; in the runners, its level
 // and its band (Hz).
 constexpr double kRushLow = 450, kRushTop = 3200, kRushGulp = 1, kRushLevel = 1.4, kRunnerRush = 4.5, kRunnerLow = 150, kRunnerTop = 900;
+constexpr double kManifoldTurns = 6; // how many turns a rotary's manifold takes to follow the throttle
 constexpr double kJet = 3.2; // the throttle's jet: its level
 
 constexpr IntakeKind kIntakes[] = {
@@ -119,7 +120,7 @@ EngineVoice::EngineVoice(double rate, const Layout& layout, const Build& build, 
     for (int i = 0; i < kMax; i++) spread_[i] = Rng(77 + i).uniform();
     // The manifold's branch each cylinder is on (every other one to fire), and each one's place along its side of
     // the engine: 0, 1, 2 ...
-    const int count = gas_.cylinders();
+    const int count = gas_.runners();
     std::array<int, kMax> order{}, seen{};
     for (int i = 0; i < count; i++) order[i] = i;
     std::stable_sort(order.begin(), order.begin() + count, [this](int a, int b) { return gas_.at(a) < gas_.at(b); });
@@ -132,7 +133,7 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
     const Sound& s = sound_;
     const double rate = rate_, rpm = 0.5 * (rpm0 + rpm1);
     const Build& b = gas_.build();
-    const int count = gas_.cylinders();
+    const int count = gas_.runners();
     double* z = zi_;
     std::fill(direct, direct + n, 0.0f);
     if (int(noise_.size()) < n)
@@ -235,7 +236,9 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
         // ring)
         const double shaft = gas_.shaft();
         const double over = clamp((shaft - Shaft::kFloor) / (1 - Shaft::kFloor), 0, 1);
-        const double tone = std::min(kWhistleMost, b.turbo_blades * shaft_speed(most, b.turbo_size) * shaft) / rate;
+        // (two turbos in turn: at the same boost a wheel turns faster the more air it moves, so the pitch climbs with the revs)
+        const double flows = b.second > 0 ? clamp(0.76 + 0.96 * (rpm / limit - 0.56), 0.65, 1) : 1;
+        const double tone = std::min(kWhistleMost, b.turbo_blades * shaft_speed(most, b.turbo_size) * shaft * flows) / rate;
         const double loud = kWhistleLevel * s.spool_volume * over * (kWhistleShut + (1 - kWhistleShut) * std::sqrt(std::max(0.0, charge)));
         const double rush = (b.turbo ? kWhistleRush : 0.08) * s.spool_volume * spool * spool, a_wh = pole(2500, rate);
         const double wr = std::exp((-kPi * kWhistleBand) / rate), wa = 2 * wr * std::cos(2 * kPi * tone);
@@ -244,7 +247,7 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
         // quite alike)
         const bool two = b.second > 0;
         const double over2 = two ? clamp((gas_.second_shaft() - Shaft::kFloor) / (1 - Shaft::kFloor), 0, 1) : 0;
-        const double tone2 = two ? std::min(kWhistleMost, 1.03 * b.turbo_blades * shaft_speed(most, b.turbo_size) * gas_.second_shaft()) / rate : 0;
+        const double tone2 = two ? std::min(kWhistleMost, 1.03 * b.turbo_blades * shaft_speed(most, b.turbo_size) * gas_.second_shaft() * flows) / rate : 0;
         const double loud2 = two && over > 0 ? 0.75 * kWhistleLevel * s.spool_volume * over2 * (kWhistleShut + (1 - kWhistleShut) * std::sqrt(std::max(0.0, charge))) : 0;
         const double wa2 = 2 * wr * std::cos(2 * kPi * tone2), wg2 = std::sin(2 * kPi * tone2) * std::sqrt((4 * kPi * kWhistleBand) / rate) / 0.577;
         const double own = two ? loud * (1 - 0.25 * gas_.joining()) : loud;
@@ -391,7 +394,10 @@ void EngineVoice::process(float* out, int n, double rpm0, double rpm1, double lo
     if (direct) others(direct, n, rpm0, rpm1, charge, limit);
 
     // (the gas's flow is counted against the engine's own breathing, so it moves less with the revs)
-    const double even = 0.0017 / (std::pow(rpm / 3000, 0.75) * (fuel ? 0.3 + 0.7 * std::pow(charge, 0.8) : 0.7));
+    // (a rotary's manifold empties and fills over some turns, and its fuel comes back over some: it follows that much later)
+    const double breath = fuel ? 0.3 + 0.7 * std::pow(charge, 0.8) : 0.7;
+    breath_ = gas_.rotors() > 0 && breath_ != 0 ? breath_ + (breath - breath_) * (1 - std::exp(-(n * rpm) / (60 * rate_ * kManifoldTurns))) : breath;
+    const double even = 0.0017 / (std::pow(rpm / 3000, 0.75) * breath_);
     const double even0 = even_ != 0 ? even_ : even;
     even_ = even;
     for (int k = 0; k < n; k++) {

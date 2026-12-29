@@ -15,7 +15,8 @@ namespace {
 
 using namespace engine_synth;
 
-constexpr std::string_view kMagic = "live engine sound 1";
+// (2: a rotary's, which a build that does not know them passes over)
+constexpr std::string_view kMagic = "live engine sound 1", kMagic2 = "live engine sound 2";
 // The audio thread: the samples in a step of the game, and how long after the game's last step the sound fades out.
 constexpr int kStep = LiveEngine::kRate / 60, kStale = LiveEngine::kRate / 4;
 // The throttle follows the pedal in about this long, seconds.
@@ -77,7 +78,7 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
         line = trim(line);
         if (line.empty()) continue;
         if (first) {
-            if (line != kMagic) return fail("not a live engine sound's file");
+            if (line != kMagic && line != kMagic2) return fail("not a live engine sound's file");
             first = false;
             continue;
         }
@@ -128,15 +129,18 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
     for (double s : sides) l.sides.push_back(int(std::lround(std::clamp(s, 0.0, 64.0))));
     for (double& h : l.header) h = std::clamp(h, 0.05, 3.0);
     for (double& s : l.strength) s = std::clamp(s, 0.0, 4.0);
+    whole("rotors", l.rotors);
+    if (l.rotors < 0 || (l.rotors > 0 && count != 3 * size_t(l.rotors))) return fail("rotors: three chambers to each");
     l.pipe = std::clamp(l.pipe, 0.0, 10.0), l.burble = std::clamp(l.burble, 0.0, 1.0), l.lopsided = std::clamp(l.lopsided, 0.0, 1.0);
 
     // The engine as built.
     Build& b = spec.build;
-    int blower = 0;
+    int blower = 0, ports = int(b.ports);
     real("displacement", b.displacement), real("ratio", b.ratio), whole("valves", b.valves), real("cam", b.cam);
     real("compression", b.compression), real("boost", b.boost), flag("turbo", b.turbo), whole("turbos", b.turbos);
     real("turbo_size", b.turbo_size), whole("turbo_blades", b.turbo_blades), real("turbo_second", b.second), real("turbo_dip", b.dip), choice("blower", {"none", "roots", "roots2", "screw"}, blower);
-    b.blower = Blower(blower);
+    choice("ports", {"side", "periphery", "bridge", "race"}, ports);
+    b.blower = Blower(blower), b.ports = Ports(ports);
     b = complete(b);
 
     // How it is heard.

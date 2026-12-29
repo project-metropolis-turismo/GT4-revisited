@@ -16,6 +16,21 @@ constexpr double kTurbineFirst = 100, kTurbineSecond = 300;
 // A supercharger's boost: whole from these revs up, this share of it at no revs; the seconds the air takes to
 // follow; what it gives of the boost where a turbo works beside it.
 constexpr double kBlowerFull = 2500, kBlowerLow = 0.3, kBlowerLag = 0.08, kBlowerShare = 0.5;
+// The burn: it starts `before` the top and lasts `lasts` (degrees of the 720 a cycle counts as); kept, the heat's share that
+// stays in the gas; uneven, how much one burn differs from the next. A rotary's lasts longer, for the chamber is long and
+// flat and moves along, and loses more to its large walls.
+struct Burn {
+    double before, lasts, kept, uneven;
+};
+constexpr Burn kPiston{15, 60, kBurned, 0}, kRotary{13, 85, 0.54, 0.05};
+// A rotary's manifold, its size against `displacement`; the throttle stop an engine with tuned ports needs to idle at all.
+constexpr double kManifold = 0.8, kLeast = 0.15;
+// A rotary's ports are open long enough to answer the collector's pressure, and what they answer reaches it a header later:
+// felt at once, the two would chase each other into a hiss. It is felt over this long, s.
+constexpr double kFelt = 0.0003;
+// After a cut a rotary's chambers hold clean air alone, and would burn far better than they do at that throttle: the fuel
+// comes back from the first, a share of a whole burn, over the second, turns, unless the throttle is open.
+constexpr double kReturn[2] = {0.15, 8};
 // A balance pipe between the sides shares the notes under this frequency, Hz.
 constexpr double kBalance = 300;
 
@@ -73,6 +88,17 @@ Valves valves_for(int count) {
 
 } // namespace
 
+// (Side, Periphery: the maker's, SAE 2004-01-1790; Bridge, Race: usual figures for their kind; the areas are estimates)
+const PortTiming& port_timing(Ports ports) {
+    static const PortTiming all[] = {
+        {{543, 880}, {220, 537}, {0, 0}, 19, 14.5, 70},
+        {{572, 860}, {195, 588}, {0, 0}, 14, 10, 45},
+        {{425, 880}, {186, 600}, {565, 0.01}, 17, 12, 45},
+        {{453, 882}, {197, 605}, {550, 0.01}, 20, 13, 45},
+    };
+    return all[int(ports)];
+}
+
 Build complete(Build b) {
     b.ratio = clamp(b.ratio != 0 ? b.ratio : 1, 0.6, 1.6);
     if (b.valves < 2 || b.valves > 5) b.valves = 4;
@@ -104,10 +130,12 @@ void GasSource::set(const Layout& layout, const Build& given) {
     const Build b = (build_ = complete(given));
     layout_ = layout;
     const int n = n_ = std::min<int>(kMax, int(layout.angles.size()));
+    if (3 * layout.rotors != n) layout_.rotors = 0;
     for (int i = 0; i < n; i++) at_[i] = std::fmod(std::fmod(layout.angles[i], 720.0) + 720.0, 720.0) / 720.0;
     // The bore from one cylinder's displacement and the bore / stroke ratio: the valves are sized on it, so a wide
     // bore has more valve for its displacement, and a long stroke less.
-    const double vd = (b.displacement * 1e-3) / n, bore = std::cbrt((4 * vd * b.ratio) / kPi);
+    // (a rotary's chamber sweeps itself once in three turns)
+    const double vd = ((b.displacement * 1e-3) / n) * (layout_.turns() / 2.0), bore = std::cbrt((4 * vd * b.ratio) / kPi);
     vd_ = vd;
     bore_ = bore;
     vc_ = vd / (b.compression - 1);
@@ -123,6 +151,22 @@ void GasSource::set(const Layout& layout, const Build& given) {
     evc_ = 360 + (6 + 30 * b.cam);
     ivo_ = 360 - (6 + 30 * b.cam);
     ivc_ = 540 + (36 + 36 * b.cam);
+    rotors_ = layout_.rotors;
+    early_ = 0;
+    if (rotors_ > 0) {
+        const PortTiming& ports = port_timing(b.ports);
+        const double by = 1e-4 * std::pow(vd / 654e-6, 2.0 / 3), degrees = 2.0 / 3; // (three turns are 720 here)
+        in_seat_ = in_curtain_ = cd * ports.in_area * by;
+        ex_seat_ = ex_curtain_ = cd * ports.ex_area * by;
+        ivo_ = ports.in[0] * degrees, ivc_ = ports.in[1] * degrees, evo_ = ports.ex[0] * degrees, evc_ = ports.ex[1] * degrees;
+        edge_ = ports.edge * degrees;
+        early_at_ = ports.early[0] * degrees, early_ = ports.early[1];
+        stale_.fill(0);
+        manifold_ = kAtm, foul_ = 0, returned_ = 1;
+        lope_ = Lope{};
+        lope_.good.fill(0.5f);
+        lope_.from = int(std::round(Lope::kAfter[0] * rotors_)), lope_.to = int(std::round(Lope::kAfter[1] * rotors_));
+    }
     // The sides' collectors: a small volume each, emptying through the pipe (a turbine's nozzle is the narrower).
     std::vector<int> sides(layout.sides.begin(), layout.sides.begin() + n);
     std::sort(sides.begin(), sides.end());
@@ -137,6 +181,7 @@ void GasSource::set(const Layout& layout, const Build& given) {
         heard_[k] = 1 - layout.lopsided * (k % 2);
     }
     pcol_.assign(sides_, kAtm);
+    felt_.assign(sides_, kAtm);
     tz_.assign(2 * sides_, 0); // the turbine's two volumes, for each side
     gone_.assign(sides_, 0);   // what leaves each side's collector, or its turbine
     cz_.assign(sides_, 0);     // a balance pipe's share, for each side
@@ -157,6 +202,13 @@ void GasSource::set(const Layout& layout, const Build& given) {
         heat_[i] = 0;
         left_[i] = 0;
     }
+}
+
+double GasSource::uncovered(double phi, double from, double to) const { return clamp(std::min(phi - from, to - phi) / edge_, 0, 1); }
+
+double GasSource::drawn(double phi) const {
+    const double whole = uncovered(phi, ivo_, ivc_);
+    return early_ > 0 && phi < early_at_ + edge_ ? std::min(whole, early_ + (1 - early_) * clamp((phi - early_at_) / edge_, 0, 1)) : whole;
 }
 
 double GasSource::reference(double rpm) const { return ((kAtm / (kR * kTIn)) * build_.displacement * 1e-3 * rpm) / 120; }
@@ -222,13 +274,29 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
     } else {
         boost_ += (want - boost_) * std::min(1.0, (n / rate_) / 0.35);
     }
-    const double pin = kAtm * (0.25 + 0.75 * std::pow(charge, 0.7)) + 1e5 * boost_;
+    const bool rotary = rotors_ > 0, tuned = rotary && early_ > 0;
+    const Burn& burn = rotary ? kRotary : kPiston;
+    const double burns = 720 - burn.before;
+    const double pin = kAtm * (0.25 + 0.75 * std::pow(tuned ? std::max(charge, kLeast) : charge, 0.7)) + 1e5 * boost_;
+    // (a rotary's manifold: the throttle feeds it what the engine takes at `pin`, more the emptier it is)
+    const double feed = 0.9 * ref * (pin / kAtm), most = std::max(kAtm + 1e5 * boost_, pin + 2000), room = kManifold * b.displacement * 1e-3;
+    const double felt = 1 - std::exp(-dt / kFelt);
+    const double loping = tuned ? clamp(1 - charge / Lope::kCharge, 0, 1) * clamp((Lope::kClear[1] - rpm) / (Lope::kClear[1] - Lope::kClear[0]), 0, 1) : 0;
     const double rad = kPi / 180, turbo = b.turbo ? 0.75 : 0;
     const double shared = 1 - std::exp((-2 * kPi * kBalance) / rate);
     const double spun1 = 1 - std::exp((-2 * kPi * kTurbineFirst) / std::sqrt(b.turbo_size) / rate);
     const double spun2 = 1 - std::exp((-2 * kPi * kTurbineSecond) / std::sqrt(b.turbo_size) / rate);
     for (int k = 0; k < n; k += 2) {
-        const double cyc = (rpm0 + ((rpm1 - rpm0) * k) / n) / (120 * rate), dphi = cyc * 720;
+        double cyc = (rpm0 + ((rpm1 - rpm0) * k) / n) / (60 * L.turns() * rate);
+        if (tuned) {
+            // (faster and slower than the revs given, but never far from them: `lead` is drawn back to none)
+            lope_.speed -= (lope_.speed / Lope::kLasts + (6 * lope_.lead) / std::max(5.0, rpm / 60)) * dt;
+            lope_.lead += cyc * L.turns() * lope_.speed;
+            cyc *= 1 + lope_.speed;
+        }
+        const double dphi = cyc * 720;
+        double taken = 0, dirt = 0; // what a rotary's ports drew from the manifold in this step, kg, and the burned gas in it
+        const double inside = rotary ? manifold_ : pin;
         ph_ += cyc;
         if (ph_ >= 1) ph_ -= 1;
         for (int i = 0; i < N; i++) {
@@ -242,25 +310,46 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
             // The piston's work, then the pressure and temperature it leaves.
             u *= (1 - ((kG - 1) * dv) / (2 * v0)) / (1 + ((kG - 1) * dv) / (2 * v));
             double p = ((kG - 1) * u) / v, t = u / (m * kCv);
-            // The burn, from 15 degrees before the top to 45 after.
-            if (phi >= 705 && before < 705) {
+            // The burn, from 15 degrees before the top to 45 after (a rotary's: kRotary).
+            if (phi >= burns && before < burns) {
                 // This cycle's heat, from the air shut in: less with last cycle's gas left in it, none of it some
                 // cycles when too much is; each cylinder with its good and bad spells.
                 float* sp = spell_.data() + 3 * i;
-                const double stale = clamp(left_[i] / std::max(m, 1e-9), 0, 1);
+                const double stale = rotary ? stale_[i] : clamp(left_[i] / std::max(m, 1e-9), 0, 1);
                 sp[2] = sp[1], sp[1] = sp[0], sp[0] = float(g.normal());
                 double q = o.fuel ? 1 : g.next() < 0.1 * L.burble ? 0.3 : 0;
                 q *= L.strength[i] * std::max(0.0, 1 + 0.03 * g.normal()) *
                      std::exp((o.uneven * (0.1 + 0.3 * o.rough) * (0.25 * sp[0] + 0.5 * sp[1] + 0.25 * sp[2])) / 0.612);
-                // (the two factors are drawn in this order)
-                const double weak = clamp(1.25 - 1.5 * stale, 0, 1);
-                q *= weak * (g.next() < clamp((stale - 0.3) * 2, 0, 0.6) ? 0.1 : 1);
-                heat_[i] = ((q * m * (1 - stale)) / kAfr) * kLhv * kBurned;
+                if (rotary) {
+                    returned_ = o.fuel ? std::min(1.0, returned_ + (3.0 / N) / kReturn[1]) : 0;
+                    q *= 1 - (1 - kReturn[0]) * (o.fuel ? 1 - returned_ : 0) * clamp(1 - charge / 0.3, 0, 1);
+                }
+                double smothered = 0;
+                if (tuned) {
+                    for (int j = lope_.from; j <= lope_.to; j++) smothered += lope_.good[std::size_t((lope_.at - j) & 63)];
+                    smothered = loping / (1 + std::exp(-Lope::kSharp * (smothered / (lope_.to - lope_.from + 1) - Lope::kMiddle)));
+                }
+                // (the two factors are drawn in this order; in a loud group hardly a burn fails)
+                const double weak = clamp(1.25 - 1.5 * stale, 0, 1), fails = clamp((stale - 0.3) * 2, 0, 0.6);
+                q *= weak * (g.next() < (tuned ? fails * (1 - loping + smothered) : fails) ? 0.1 : 1);
+                if (tuned) {
+                    q *= 1 - Lope::kMost * smothered;
+                    // (with the fuel cut nothing is learned of the burns, and the revs are left alone; the first burns after
+                    // it are middling)
+                    lope_.good[std::size_t(lope_.at++ & 63)] = o.fuel ? float(q) : 0.5f;
+                    if (o.fuel) {
+                        lope_.usual += 0.06 * (q - lope_.usual);
+                        lope_.speed = clamp(lope_.speed + loping * Lope::kSwing * (q - lope_.usual), -Lope::kFar, Lope::kFar);
+                    }
+                }
+                heat_[i] = ((q * m * (1 - stale)) / kAfr) * kLhv * burn.kept;
+                if (rotary) heat_[i] *= std::max(0.5, 1 + burn.uneven * g.normal());
                 burnt_[i] = 0;
             }
             if (burnt_[i] < 1) {
-                const double psi = phi >= 705 ? phi - 705 : phi + 15, r3 = psi / 60, x = psi >= 60 ? 1 : 1 - std::exp(-5 * (r3 * r3 * r3));
+                const double psi = phi >= burns ? phi - burns : phi + burn.before, r3 = psi / burn.lasts, x = psi >= burn.lasts ? 1 : 1 - std::exp(-5 * (r3 * r3 * r3));
                 u += heat_[i] * (x - burnt_[i]);
+                if (rotary && x == 1 && heat_[i] > 0) stale_[i] = 1;
                 burnt_[i] = x;
                 p = ((kG - 1) * u) / v;
                 t = u / (m * kCv);
@@ -269,8 +358,10 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
             // The exhaust valves: out to the side's collector, or back from it.
             double out_flow = 0;
             if (phi > evo_ && phi < evc_) {
-                const double open = std::sin((kPi * (phi - evo_)) / (evc_ - evo_)), a = std::min(ex_curtain_ * open * open, ex_seat_), pc = pcol_[s];
+                const double open = std::sin((kPi * (phi - evo_)) / (evc_ - evo_)), a = rotary ? ex_seat_ * uncovered(phi, evo_, evc_) : std::min(ex_curtain_ * open * open, ex_seat_);
+                const double pc = rotary ? felt_[s] : pcol_[s];
                 const double dm = std::min(passed(a, p, t, v, pc, kTEx, dt), 0.5 * m);
+                if (rotary && dm < 0) stale_[i] = (stale_[i] * m - dm) / (m - dm);
                 m -= dm;
                 u -= dm * (dm > 0 ? kCp * t : kCp * kTEx);
                 out_flow = dm / dt;
@@ -278,10 +369,15 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
             }
             // The intake valves: in from the manifold, or back into it.
             if (phi > ivo_ && phi < ivc_) {
-                const double open = std::sin((kPi * (phi - ivo_)) / (ivc_ - ivo_)), a = std::min(in_curtain_ * open * open, in_seat_);
+                const double open = std::sin((kPi * (phi - ivo_)) / (ivc_ - ivo_)), a = rotary ? in_seat_ * drawn(phi) : std::min(in_curtain_ * open * open, in_seat_);
                 p = ((kG - 1) * u) / v, t = u / (m * kCv);
                 if (!drawing_[i]) drawing_[i] = true, pivo_[i] = p; // (what the intake's pipes find behind the valve as it opens)
-                const double dm = std::max(-passed(a, p, t, v, pin, kTIn, dt), -0.5 * m);
+                const double dm = std::max(-passed(a, p, t, v, inside, kTIn, dt), -0.5 * m);
+                if (rotary) {
+                    const double burned = stale_[i];
+                    taken += dm, dirt += dm * (dm > 0 ? foul_ : burned);
+                    if (dm > 0) stale_[i] = (burned * m + foul_ * dm) / (m + dm);
+                }
                 m += dm;
                 u += dm * (dm > 0 ? kCp * kTIn : kCp * t);
             } else {
@@ -306,6 +402,11 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
                 arrived_[i] = -1;
             }
         }
+        if (rotary) {
+            const double held = (manifold_ * room) / (kR * kTIn), fed = std::max(0.0, ((feed * (most - manifold_)) / (most - pin)) * dt), now = std::max(1e-7, held + fed - taken);
+            foul_ = clamp((foul_ * held - dirt) / now, 0, 1);
+            manifold_ = clamp((now * kR * kTIn) / room, 0.1 * kAtm, most);
+        }
         // The collectors, and what goes on: the flow into each (through a turbine, mostly the flow out of it).
         double sum = 0;
         for (int s = 0; s < sides_; s++) {
@@ -313,6 +414,7 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
             const std::size_t at = std::size_t(step_ & 2047);
             const double inflow = ring[at], pc = pcol_[s];
             ring[at] = 0;
+            if (rotary) felt_[s] += (pc - felt_[s]) * felt;
             // (out through the pipe, eased as the valves' flow is: never past the air's pressure in one step)
             const bool way = pc >= kAtm;
             const double rush = way ? through(pipe_[s], pc, kTEx, kAtm) : through(pipe_[s], kAtm, kTIn, pc);

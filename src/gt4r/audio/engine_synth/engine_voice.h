@@ -121,7 +121,7 @@ private:
     std::array<float, 32> hist_{};
     int hw_ = 0;
     double z_top_[2] = {0, 0}, z_air_[2] = {0, 0};
-    double prev_ = 0, steady_ = 0, shake_ = 0, even_ = 0;
+    double prev_ = 0, steady_ = 0, shake_ = 0, even_ = 0, breath_ = 0;
 
     // The intake's and the chargers' own sounds for the block the gas simulation just made.
     void others(float* direct, int n, double rpm0, double rpm1, double charge, double limit);

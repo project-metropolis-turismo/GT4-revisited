@@ -73,6 +73,7 @@ private:
     int w_ = 0;
     std::array<double, kMax> cyl_, loss_{}, flow_{}, arrive_{}, mouth_{}, led_{}, delay_{};
     std::array<bool, kMax> open_{};
+    std::array<int, kMax> chamber_{}; // a rotary: which chamber each rotor's port is open to (-1: none yet)
     double plenum_ = 0, box_ = 0, snorkel_ = 0, was_ = 0, opening_ = -1, ph_ = -1;
     double hp_[2] = {0, 0};
 };

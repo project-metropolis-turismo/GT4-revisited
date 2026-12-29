@@ -88,6 +88,12 @@ TEST(live_engine_file) {
     CHECK(all->pipe.shape == audio::engine_synth::Shape::Megaphone && all->pipe.metal == audio::engine_synth::Metal::Titanium && all->pipe.bends == 12);
     CHECK(all->volume == 2.5);
 
+    // A rotary's: three chambers to a rotor.
+    const std::string rotary = "live engine sound 2\nangles = 0 240 480 120 360 600\nrotors = 2\nports = bridge\ndisplacement = 2.6\n";
+    const auto two = audio::parse_live_engine(rotary, &why);
+    CHECK(two && two->layout.rotors == 2 && two->layout.turns() == 3 && two->build.ports == audio::engine_synth::Ports::Bridge && four->layout.rotors == 0 && four->layout.turns() == 2);
+    CHECK(!audio::parse_live_engine(rotary + "rotors = 3\n", &why) && !audio::parse_live_engine(rotary + "ports = none\n", &why) && !audio::parse_live_engine("live engine sound 3\nangles = 0\n", &why));
+
     // What is not a live engine sound's file, and what does not describe an engine.
     CHECK(!audio::parse_live_engine("", &why) && !audio::parse_live_engine("angles = 0 360\n", &why));
     CHECK(!audio::parse_live_engine("live engine sound 1\n", &why) && why.find("angles") != std::string::npos);

@@ -404,8 +404,8 @@ TEST(engine_synth_turbos_in_turn) {
     Sound s;
     s.turbo_on = true, s.lift = Lift::Recirculating;
     const Take t = take(four(), b, s);
-    CHECK(near(t.boost, 0.48989, 1e-4) && near(rms(t.direct), 0.006587, 1e-5) && near(rms(t.direct, 52000, 76800), 0.006000, 1e-5));
-    const double direct[] = {0, -0.007442, -0.001476, 0.004285, -0.002168, 0.001063, 0.017290, -0.003826};
+    CHECK(near(t.boost, 0.48989, 1e-4) && near(rms(t.direct), 0.006804, 1e-5) && near(rms(t.direct, 52000, 76800), 0.006106, 1e-5));
+    const double direct[] = {0, 0.004881, 0.002155, 0.003903, -0.001667, 0.002272, 0.019326, 0.003439};
     CHECK(matches(t.direct, direct, 1e-5));
 
     // The boost: early, down as the second joins, and back; two at once build it later and have no dip. The deeper
@@ -454,6 +454,74 @@ TEST(engine_synth_blower) {
     CHECK(near(rms(t.out), 0.123165, 2e-4));
     const double out[] = {-0.03379, -0.10218, -0.12751, -0.01793, -0.03456, 0.18214, -0.05157, -0.02786};
     CHECK(matches(t.out, out, 8e-4));
+}
+
+TEST(engine_synth_rotary) {
+    // Two rotors, three chambers each, through each kind of port.
+    const Layout two{{0, 240, 480, 120, 360, 600}, {1, 1, 1, 1, 1, 1}, {1.05, 1.04, 1.06, 0.95, 0.94, 0.96}, {0.4, 0.4, 0.4, 0.52, 0.52, 0.52}, 2.2, 0.6, 0, 2};
+    Build b;
+    b.displacement = 2.6, b.compression = 9.5;
+    const struct {
+        Ports ports;
+        double rms, at[7];
+    } kinds[] = {
+        {Ports::Side, 1.062635, {0.63349, 0.28572, 0.32754, -0.04689, 0.84561, 0.42560, 0.64132}},
+        {Ports::Periphery, 1.103361, {0.63989, 3.35854, 0.35530, 0.84180, 0.75928, 0.37030, 0.45452}},
+        {Ports::Bridge, 1.095905, {0.62917, 3.35908, 0.34712, 0.49078, 0.73906, 0.52353, 0.37745}},
+        {Ports::Race, 1.047636, {0.62717, 3.42270, 0.36055, 0.81016, 0.39082, 0.47906, 0.44984}},
+    };
+    for (const auto& kind : kinds) {
+        b.ports = kind.ports;
+        Rng g(7);
+        GasSource gas(48000, two, b, g);
+        CHECK(gas.rotors() == 2 && gas.runners() == 2 && gas.cylinders() == 6);
+        const auto x = pull(gas, {});
+        CHECK(near(rms(x), kind.rms, 1e-4));
+        for (int i = 0; i < 7; i++) CHECK(near(x[kAt[i]], kind.at[i], 2e-4));
+    }
+    // Tuned ports at idle: loud groups of burns and faint ones, some ten burns from one loud group to the next, the revs
+    // swinging with them and never far from those given.
+    b.ports = Ports::Bridge;
+    Rng g(7);
+    GasSource gas(48000, two, b, g);
+    GasSource::Step idle;
+    idle.charge = 0.06, idle.rough = 1, idle.uneven = 0.3, idle.speed = 420;
+    std::vector<float> x(1500 * 128);
+    std::vector<double> good;
+    double fast = 0, slow = 0;
+    for (int i = 0; i < 1500; i++) {
+        const int was = gas.lope().at;
+        gas.run(x.data() + i * 128, 128, 1450, 1450, idle);
+        if (gas.lope().at != was) good.push_back(gas.lope().good[std::size_t((gas.lope().at - 1) & 63)]);
+        fast = std::max(fast, gas.lope().speed), slow = std::min(slow, gas.lope().speed);
+        CHECK(std::abs(gas.lope().lead) < 0.5);
+    }
+    const int at[] = {50000, 90000, 120000, 160000, 190000};
+    const double want[] = {0.52612, -0.50074, 0.53543, 0.51426, 0.53794};
+    CHECK(near(rms(x), 0.485333, 1e-4) && gas.lope().at == 193);
+    for (int i = 0; i < 5; i++) CHECK(near(x[at[i]], want[i], 1e-3));
+    double mean = 0, whole = 0;
+    for (double v : good) mean += v / double(good.size());
+    for (double v : good) whole += (v - mean) * (v - mean);
+    const auto alike = [&](std::size_t by) {
+        double sum = 0;
+        for (std::size_t i = by; i < good.size(); i++) sum += (good[i] - mean) * (good[i - by] - mean);
+        return sum / whole;
+    };
+    CHECK(std::max({alike(9), alike(10), alike(11), alike(12)}) > 0.15 && std::min({alike(4), alike(5), alike(6), alike(7)}) < -0.15);
+    CHECK(fast > 0.015 && fast < 0.12 && slow < -0.015 && slow > -0.12);
+    // Its intake: a runner to each rotor, its three chambers drawing from it in turn.
+    Sound s;
+    s.intake_on = true, s.intake = Intake::PortRace, s.runner = 0.3;
+    const Take t = take(two, b, s);
+    CHECK(near(rms(t.direct), 0.034765, 2e-5) && near(rms(t.direct, 52000, 76800), 0.039924, 3e-5));
+    const double direct[] = {0.013274, 0.042141, 0.004605, 0.047159, -0.002844, 0.002041, -0.019350, -0.010878};
+    CHECK(matches(t.direct, direct, 1e-4));
+    // Chambers that are not three to a rotor count as cylinders.
+    Layout odd = two;
+    odd.rotors = 3;
+    GasSource plain(48000, odd, b, g);
+    CHECK(plain.rotors() == 0 && plain.runners() == 6 && plain.turns() == 2);
 }
 
 TEST(engine_synth_note_edits) {

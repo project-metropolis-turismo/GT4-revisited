@@ -758,8 +758,9 @@ The race's first car alone (the player's) takes one, and only from the app's Dri
 (`RaceSound::enable_live_engine`, which names the device its stream goes to); every other car, and a car without the
 file, plays its banks.
 
-The file's first line is `live engine sound 1`; then `name = value` lines (`#` starts a comment, unknown names are passed
-over; `parse_live_engine`). A file that does not read is logged and the car plays its banks.
+The file's first line is `live engine sound 1`, or `live engine sound 2` for a rotary's (which builds that know no
+rotary pass over); then `name = value` lines (`#` starts a comment, unknown names are passed over;
+`parse_live_engine`). A file that does not read is logged and the car plays its banks.
 
 | Names | What |
 |---|---|
@@ -767,6 +768,7 @@ over; `parse_live_engine`). A file that does not read is logged and the car play
 | `pipe`, `burble`, `lopsided` | the collector's pipe (m), how often a cylinder fires with the fuel cut, how much fainter every second side is heard |
 | `displacement`, `ratio`, `valves`, `cam`, `compression` | liters, bore / stroke, valves a cylinder (2..5), the cam (0 mild .. 1 wild), the compression ratio |
 | `boost`, `turbo`, `turbos`, `turbo_size`, `turbo_blades`, `blower` | bar over the air's, 0 or 1, how many, a turbo's size (0: from the displacement and the boost; 1 is a compressor wheel 60 mm across, the size going with its area), the wheel's long blades (6 when not given), whose passing is the whistle, `none` / `roots` / `roots2` / `screw` |
+| `rotors`, `ports` | a rotary: how many rotors (0: pistons), its `angles` and the rest then one figure a chamber, three to a rotor and rotor by rotor, a cycle of 720 degrees being three turns of the shaft; its `displacement` is what it takes in two turns. Its ports (`engine_synth::port_timing`): `side` (all in the side housings), `periphery` (the exhaust through the rotor's housing), `bridge`, `race` (tuned ones, which lope at idle) |
 | `turbo_second`, `turbo_dip` | two turbos in turn (`engine_synth::Second`): the revs where the second joins (0: both work at once), and how deep the boost falls for a moment as it does, 0 .. 1 (0.6 when not given) |
 | `jitter`, `uneven`, `top`, `edge`, `low`, `air`, `steepen`, `far_side`, `apart`, `turbine`, `crossed` | how the exhaust's pulses are heard (`engine_synth::Sound`); `crossed`: `none` / `balance` / `x` |
 | `loudness`, `off`, `exhaust`, `exhaust_volume` | the level at the rev limit with the throttle open (of full scale), the share of it with the throttle shut, the exhaust on (1) or off, its level |
