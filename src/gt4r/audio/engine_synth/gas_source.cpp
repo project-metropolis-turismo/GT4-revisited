@@ -23,7 +23,8 @@ struct Burn {
     double before, lasts, kept, uneven;
 };
 constexpr Burn kPiston{15, 60, kBurned, 0}, kRotary{13, 85, 0.54, 0.05};
-// A rotary's manifold, its size against `displacement`; the throttle stop an engine with tuned ports needs to idle at all.
+// A rotary's manifold, its size against `displacement`; what an engine with tuned ports has of its throttle stop above its
+// idle and with the fuel cut.
 constexpr double kManifold = 0.8, kLeast = 0.15;
 // A rotary's ports are open long enough to answer the collector's pressure, and what they answer reaches it a header later:
 // felt at once, the two would chase each other into a hiss. It is felt over this long, s.
@@ -91,10 +92,10 @@ Valves valves_for(int count) {
 // (Side, Periphery: the maker's, SAE 2004-01-1790; Bridge, Race: usual figures for their kind; the areas are estimates)
 const PortTiming& port_timing(Ports ports) {
     static const PortTiming all[] = {
-        {{543, 880}, {220, 537}, {0, 0}, 19, 14.5, 70},
-        {{572, 860}, {195, 588}, {0, 0}, 14, 10, 45},
-        {{425, 880}, {186, 600}, {565, 0.01}, 17, 12, 45},
-        {{453, 882}, {197, 605}, {550, 0.01}, 20, 13, 45},
+        {{543, 880}, {220, 537}, {0, 0}, 19, 14.5, 70, 0, 0, 0},
+        {{572, 860}, {195, 588}, {0, 0}, 14, 10, 45, 0, 0, 0},
+        {{425, 880}, {186, 600}, {565, 0.01}, 17, 12, 45, 0.15, 0.06, 0},
+        {{453, 882}, {197, 605}, {550, 0.01}, 20, 13, 45, 0.45, 0.1, 1.5},
     };
     return all[int(ports)];
 }
@@ -161,6 +162,7 @@ void GasSource::set(const Layout& layout, const Build& given) {
         ivo_ = ports.in[0] * degrees, ivc_ = ports.in[1] * degrees, evo_ = ports.ex[0] * degrees, evc_ = ports.ex[1] * degrees;
         edge_ = ports.edge * degrees;
         early_at_ = ports.early[0] * degrees, early_ = ports.early[1];
+        stop_ = ports.stop, swing_ = ports.swing, wander_ = ports.wander;
         stale_.fill(0);
         manifold_ = kAtm, foul_ = 0, returned_ = 1;
         lope_ = Lope{};
@@ -277,7 +279,9 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
     const bool rotary = rotors_ > 0, tuned = rotary && early_ > 0;
     const Burn& burn = rotary ? kRotary : kPiston;
     const double burns = 720 - burn.before;
-    const double pin = kAtm * (0.25 + 0.75 * std::pow(tuned ? std::max(charge, kLeast) : charge, 0.7)) + 1e5 * boost_;
+    // (tuned ports: the throttle stop, while it burns and near its idle)
+    const double stop = kLeast + (stop_ - kLeast) * clamp((4000 - rpm) / 1500, 0, 1) * (o.fuel ? returned_ : 0);
+    const double pin = kAtm * (0.25 + 0.75 * std::pow(tuned ? std::max(charge, stop) : charge, 0.7)) + 1e5 * boost_;
     // (a rotary's manifold: the throttle feeds it what the engine takes at `pin`, more the emptier it is)
     const double feed = 0.9 * ref * (pin / kAtm), most = std::max(kAtm + 1e5 * boost_, pin + 2000), room = kManifold * b.displacement * 1e-3;
     const double felt = 1 - std::exp(-dt / kFelt);
@@ -326,8 +330,10 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
                 }
                 double smothered = 0;
                 if (tuned) {
+                    // (no two groups alike)
+                    if (wander_ > 0) lope_.mood += 0.08 * (g.normal() - lope_.mood);
                     for (int j = lope_.from; j <= lope_.to; j++) smothered += lope_.good[std::size_t((lope_.at - j) & 63)];
-                    smothered = loping / (1 + std::exp(-Lope::kSharp * (smothered / (lope_.to - lope_.from + 1) - Lope::kMiddle)));
+                    smothered = loping / (1 + std::exp(-Lope::kSharp * (smothered / (lope_.to - lope_.from + 1) - Lope::kMiddle * (1 + wander_ * lope_.mood))));
                 }
                 // (the two factors are drawn in this order; in a loud group hardly a burn fails)
                 const double weak = clamp(1.25 - 1.5 * stale, 0, 1), fails = clamp((stale - 0.3) * 2, 0, 0.6);
@@ -339,7 +345,7 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
                     lope_.good[std::size_t(lope_.at++ & 63)] = o.fuel ? float(q) : 0.5f;
                     if (o.fuel) {
                         lope_.usual += 0.06 * (q - lope_.usual);
-                        lope_.speed = clamp(lope_.speed + loping * Lope::kSwing * (q - lope_.usual), -Lope::kFar, Lope::kFar);
+                        lope_.speed = clamp(lope_.speed + loping * swing_ * (q - lope_.usual), -swing_, swing_);
                     }
                 }
                 heat_[i] = ((q * m * (1 - stale)) / kAfr) * kLhv * burn.kept;
