@@ -416,6 +416,40 @@ TEST(live_engine_doppler) {
 }
 
 // A turbine kit other than the one a file describes: the boost by the kits' caps, each turbo's size with it.
+// A mod's file for one car by its label, and the sound brought to the loudness of the car's own banks.
+TEST(live_engine_by_label) {
+    using Files = std::vector<std::string>;
+    CHECK(audio::live_engine_files("skyline_gtr_99", 0) == Files{"sound/live/skyline_gtr_99/0"});
+    CHECK((audio::live_engine_files("skyline_gtr_99", 2) == Files{"sound/live/skyline_gtr_99/2", "sound/live/skyline_gtr_99/0"}));
+    CHECK(audio::live_engine_files("", 1).empty() && audio::live_engine_files("../x", 0).empty() && audio::live_engine_files("a/b", 0).empty());
+
+    // Two layers, a square wave at a quarter of full scale: 0.25 by half the volume at 2,000 rpm, by all of it at 8,000.
+    gt3r::sound::EngineBank bank;
+    auto data = std::make_shared<gt3r::Bytes>();
+    for (int frame = 0; frame < 8; ++frame) {
+        data->push_back(0), data->push_back(frame % 4 == 3 ? 0x03 : 0x02); // (no prediction, no shift; the last ends)
+        for (int i = 0; i < 14; ++i) data->push_back(0xE2);                // (+2 and -2 by turns, of 8)
+    }
+    bank.adpcm = data;
+    gt3r::sound::EngineLayer low, high;
+    low.base_rpm = 2000, low.volume = 0x1FFF, low.offset = 0, low.size = 64;
+    high.base_rpm = 8000, high.volume = 0x3FFF, high.offset = 64, high.size = 64;
+    bank.layers = {high, low}; // (in any order)
+    CHECK(near(audio::bank_loudness(bank, 2000), 0.125, 1e-4) && near(audio::bank_loudness(bank, 8000), 0.25, 1e-4));
+    CHECK(near(audio::bank_loudness(bank, 4000), 0.25 / std::sqrt(2.0), 1e-4)); // (halfway, by the logarithms)
+    CHECK(near(audio::bank_loudness(bank, 500), 0.125, 1e-4) && near(audio::bank_loudness(bank, 20000), 0.25, 1e-4));
+    CHECK(audio::bank_loudness(gt3r::sound::EngineBank{}, 4000) == 0);
+
+    const auto four = audio::parse_live_engine(std::string(kFour) + "level = 0.2\nlevel_rpm = 8000\n");
+    CHECK(four && four->level == 0.2 && four->level_rpm == 8000 && four->volume == 1);
+    if (!four) return;
+    CHECK(near(audio::matched(*four, &bank, &bank).volume, 0.25 * std::sqrt(2.0) / 0.2, 1e-3));
+    CHECK(near(audio::matched(*four, nullptr, &bank).volume, 0.25 / 0.2, 1e-3) && audio::matched(*four, nullptr, nullptr).volume == 1);
+    // A file that does not say how loud it is keeps its volume.
+    const auto plain = audio::parse_live_engine(std::string(kFour) + "volume = 2\n");
+    CHECK(plain && plain->level == 0 && audio::matched(*plain, &bank, &bank).volume == 2);
+}
+
 TEST(live_engine_turbine_kit) {
     using namespace audio::engine_synth;
     const auto four = audio::parse_live_engine(kFour);
@@ -534,6 +568,8 @@ TEST(live_engine_captured_race) {
     write("mod.ini", "[mod]\nname = m\n");
     write("files/sound/engine/00001", bank), write("files/sound/normal0/00001", bank);
     write("files/sound/normal0_live/00001", kFour);
+    write("files/sound/live/one/0", kFour), write("files/sound/live/one/2", kFour);
+    write("files/sound/normal1/00001", bank), write("files/sound/normal2/00001", bank);
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
@@ -567,6 +603,18 @@ TEST(live_engine_captured_race) {
         capturing = false;
         r = step();
         CHECK(r.live && r.exhaust_gain == 0 && race.live_engine() == live && live->levels().exhaust_left > 0);
+
+        // By its label a car has its own file, the one for its muffler where there is one; without one, its bank's.
+        const auto first = [&](const std::string& label, int muffler) {
+            audio::RaceSound other(vfs, mixer, driver, nullptr, audio::RaceSoundTables::flat());
+            other.enable_live_engine({[] { return u32(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK); }, [] { return 1.0f; }, [] { return false; }});
+            audio::CarSoundFiles files;
+            files.id = 1, files.muffler = muffler, files.engine = "sound/engine/00001";
+            other.add_car(label, files);
+            return other.live_engine_path();
+        };
+        CHECK(first("one", 0) == "sound/live/one/0" && first("one", 1) == "sound/live/one/0" && first("one", 2) == "sound/live/one/2");
+        CHECK(first("two", 0) == "sound/normal0_live/00001" && first("two", 1).empty());
     }
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);

@@ -747,10 +747,16 @@ sides' crossfaded levels).
 ### A live engine sound (ours)
 
 A mod may give a car a live engine sound: the engine and its exhaust made sample by sample as the car is driven, in
-place of the car's two banks. Its file is text, beside the exhaust's bank: `sound/<variant>_live/<id>` for
-`sound/<variant>/<id>` (`sound/normal0_live/00123`), so each muffler and turbo kit of a car has its own. The race's
-first car alone (the player's) takes one, and only from the app's Drive world (`RaceSound::enable_live_engine`, which
-names the device its stream goes to); every other car, and a car without the file, plays its banks.
+place of the car's two banks. Its file is text, in one of two places, the first that is there:
+
+- `sound/live/<label>/<muffler>`, by the car's label (`sound/live/skyline_gtr_99/0`), for that car alone: the muffler fitted
+  is 0 (as sold), 1 sports, 2 semi-racing or 3 racing, and one with no file takes 0's;
+- beside the exhaust's bank: `sound/<variant>_live/<id>` for `sound/<variant>/<id>` (`sound/normal0_live/00123`), so each
+  muffler and turbo kit of a car has its own, and every car that shares the bank the same.
+
+The race's first car alone (the player's) takes one, and only from the app's Drive world
+(`RaceSound::enable_live_engine`, which names the device its stream goes to); every other car, and a car without the
+file, plays its banks.
 
 The file's first line is `live engine sound 1`; then `name = value` lines (`#` starts a comment, unknown names are passed
 over; `parse_live_engine`). A file that does not read is logged and the car plays its banks.
@@ -769,6 +775,7 @@ over; `parse_live_engine`). A file that does not read is logged and the car play
 | `exhaust_length`, `exhaust_diameter`, `converters`, `silencers`, `shape`, `bends`, `metal` | the exhaust as built (`engine_synth::PipeSpec`): m, m, 0..2, three of `none` / `through` / `chamber` / `resonator` from the middle to the tail, `plain` / `step` / `megaphone` / `narrow`, how many bends, `steel` / `worn` / `titanium` |
 | `edit_1` .. `edit_4` | a note of the whole sound lowered, raised or taken out (`engine_synth::NoteEdits`): the note, its change (dB, -40 .. 12; -40 takes it out), `narrow` / `medium` / `wide`, and `fixed` (the note in Hz) or `revs` (in times a turn of the crank, going with the revs): `edit_1 = 2 -12 medium revs` |
 | `volume` | the sound's level against a bank's samples at full scale (1) |
+| `level`, `level_rpm` | how loud the sound is by itself at those revs with the throttle open (rms, of full scale): the game then multiplies `volume` by the loudness of the car's own two banks there (`matched`: each layer's rms by its volume, between two layers by the logarithms) over `level`. Without them `volume` is all |
 
 What makes the sound (`engine_synth/`): a small simulation of the gas in each cylinder gives the flow out of the exhaust
 valves; that flow goes through the exhaust, a line of pipes with converters and silencers along it, and comes out at the
@@ -794,8 +801,8 @@ Each step of the game gives the live sound (`CarSound::update`, `live_running`):
 A car's file describes it with the turbine kit it is sold with. With another kit fitted (`with_turbine_kit`, from the
 kits' boost caps, `TURBINEKIT` +0x09): between two turbos the file's boost goes by the fitted cap over the sold one, and
 each turbo's size with the air it then moves; a kit on an engine sold without a turbo makes it one turbo at the kit's
-cap (tenths of a bar), with a valve that lets the charge out on a lift. The file is still the one beside the exhaust's
-bank the car plays, so a `turbo` variant's for a fitted kit.
+cap (tenths of a bar), with a valve that lets the charge out on a lift. A file beside the exhaust's bank is still the one for
+the bank the car plays, so a `turbo` variant's for a fitted kit; a file by the car's label is the same with any kit.
 
 While a car has a live sound its two banks' levels are 0. If the file has `chargers = 1` and a boost, the car's turbo
 spool and blow-off valve of the effect banks are silent too.

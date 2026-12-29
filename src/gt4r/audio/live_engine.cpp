@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <map>
+#include <utility>
 
 namespace gt4r::audio {
 
@@ -202,8 +203,9 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
         spec.edits.push_back(e);
     }
 
-    real("volume", spec.volume);
+    real("volume", spec.volume), real("level", spec.level), real("level_rpm", spec.level_rpm);
     spec.volume = std::clamp(spec.volume, 0.0, 16.0);
+    spec.level = std::clamp(spec.level, 0.0, 16.0), spec.level_rpm = std::clamp(spec.level_rpm, 0.0, 30000.0);
     if (!bad.empty()) return fail(bad + ": not read");
     return spec;
 }
@@ -230,6 +232,44 @@ LiveEngineSpec with_turbine_kit(LiveEngineSpec spec, int sold, int fitted) {
 std::string live_engine_file(const std::string& exhaust_bank) {
     const size_t slash = exhaust_bank.rfind('/');
     return slash == std::string::npos ? std::string() : exhaust_bank.substr(0, slash) + "_live" + exhaust_bank.substr(slash);
+}
+
+std::vector<std::string> live_engine_files(const std::string& label, int muffler) {
+    const auto fits = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'; };
+    if (label.empty() || !std::all_of(label.begin(), label.end(), fits)) return {};
+    std::vector<std::string> files;
+    if (muffler > 0 && muffler <= 3) files.push_back("sound/live/" + label + "/" + std::to_string(muffler));
+    files.push_back("sound/live/" + label + "/0");
+    return files;
+}
+
+double bank_loudness(const gt3r::sound::EngineBank& bank, double rpm) {
+    std::vector<std::pair<double, double>> at; // (revs and loudness, by their logarithms)
+    for (size_t i = 0; i < bank.layers.size(); ++i) {
+        const auto& layer = bank.layers[i];
+        const std::vector<s16> pcm = bank.decode_layer(i).pcm;
+        double sum = 0;
+        for (const s16 v : pcm) sum += double(v) * v;
+        const double rms = pcm.empty() ? 0 : std::sqrt(sum / double(pcm.size())) / 32768;
+        at.push_back({std::log(std::max(1.0, double(layer.base_rpm))), std::log(std::max(1e-4, rms * std::abs(double(layer.volume)) / 0x3FFF))});
+    }
+    if (at.empty()) return 0;
+    std::sort(at.begin(), at.end());
+    const double x = std::log(std::max(1.0, rpm));
+    if (x <= at.front().first) return std::exp(at.front().second);
+    for (size_t i = 1; i < at.size(); ++i)
+        if (x <= at[i].first) {
+            const double span = at[i].first - at[i - 1].first, w = span > 0 ? (x - at[i - 1].first) / span : 1;
+            return std::exp(at[i - 1].second + w * (at[i].second - at[i - 1].second));
+        }
+    return std::exp(at.back().second);
+}
+
+LiveEngineSpec matched(LiveEngineSpec spec, const gt3r::sound::EngineBank* engine, const gt3r::sound::EngineBank* exhaust) {
+    if (spec.level <= 0 || spec.level_rpm <= 0) return spec;
+    const double own = std::hypot(engine ? bank_loudness(*engine, spec.level_rpm) : 0, exhaust ? bank_loudness(*exhaust, spec.level_rpm) : 0);
+    if (own > 0) spec.volume = std::clamp(spec.volume * own / spec.level, 0.0, 16.0);
+    return spec;
 }
 
 engine_synth::Running live_running(const CarSoundState& car) {
