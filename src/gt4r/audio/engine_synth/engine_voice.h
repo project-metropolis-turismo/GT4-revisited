@@ -139,7 +139,7 @@ private:
     // filter states: the air filter 2 3, the throttle's rush 4 5, the pressure across it 6, the jet 7, the
     // whistle's slow wander 8 and the charger's rush 9, the blow-off 10 11, the runners' rush 12 13 14
     double zi_[15] = {};
-    double spin_ = 0, blow_ = 0, blow_age_ = 0, duck_ = 0, was_charge_ = 0, held_charge_ = 0, whine_ = 0, passed_ = 0;
+    double spin_ = 0, blow_ = 0, blow_age_ = 0, duck_ = 0, was_charge_ = 0, held_charge_ = 0, whine_ = 0;
     double res_[3] = {}, bed_level_ = 0, bed_amp_ = 0, pf_[3] = {}, fz_[2] = {}, wz_[2] = {}, wz2_[2] = {}, spin2_ = 0, hz_[2] = {};
     static constexpr int kLines = 2;
     double line_step_[kLines] = {}, line_amp_[kLines] = {}, line1_[kLines] = {}, line2_[kLines] = {}, line_turn_[kLines] = {};
