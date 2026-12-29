@@ -72,7 +72,7 @@ TEST(engine_synth_gas_four) {
     GasSource gas(48000, four(), b, g);
     const auto x = pull(gas, {});
     CHECK(near(rms(x), 1.027114));
-    const double want[] = {0.95752, 0.33577, 0.72107, 0.44868, 0.52548, 0.26801, 1.65863};
+    const double want[] = {0.95752, 0.33577, 0.72107, 0.44868, 0.52212, 0.26893, 1.65863};
     for (int i = 0; i < 7; i++) CHECK(near(x[kAt[i]], want[i]));
     CHECK(gas.boost() == 0 && near(gas.shaft(), Shaft::kRest, 1e-12) && gas.cylinders() == 4 && gas.sides() == 1);
 }
@@ -87,7 +87,7 @@ TEST(engine_synth_gas_turbo) {
     step.rounded = 0.5;
     const auto x = pull(gas, step);
     CHECK(near(rms(x), 0.869951));
-    const double want[] = {1.02137, 1.44281, 0.52633, 0.75913, 0.49079, 0.33432, 0.82563};
+    const double want[] = {1.02137, 1.44281, 0.52633, 0.75913, 0.50073, 0.33418, 0.82563};
     for (int i = 0; i < 7; i++) CHECK(near(x[kAt[i]], want[i]));
     CHECK(near(gas.boost(), 0.047628, 1e-5) && near(gas.shaft(), 0.484038, 1e-5));
     CHECK(near(gas.build().turbo_size, 1.0, 1e-12)); // (two liters at one bar, one turbo)
@@ -104,7 +104,7 @@ TEST(engine_synth_gas_eight) {
     step.fainter = 0.8, step.apart = 1.7, step.crossed = 1;
     const auto x = pull(gas, step);
     CHECK(near(rms(x), 0.501163));
-    const double want[] = {0.31903, 0.61086, 0.54213, 0.59579, -0.06864, 0.14258, 0.63211};
+    const double want[] = {0.31903, 0.61086, 0.54213, 0.59579, -0.06876, 0.14540, 0.63211};
     for (int i = 0; i < 7; i++) CHECK(near(x[kAt[i]], want[i]));
     CHECK(gas.sides() == 2);
 }

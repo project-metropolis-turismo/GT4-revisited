@@ -29,6 +29,11 @@ constexpr double kManifold = 0.8, kLeast = 0.15;
 // A rotary's ports are open long enough to answer the collector's pressure, and what they answer reaches it a header later:
 // felt at once, the two would chase each other into a hiss. It is felt over this long, s.
 constexpr double kFelt = 0.0003;
+// Piston engines' valves do the same at idle, with little gas moving to cover it: each answers the collector a header
+// later and the headers ring like a tube between two firings. Near idle and with the throttle nearly shut (all of it
+// under kCalmCharge[0], none over kCalmCharge[1]) they feel the collector's pressure over kCalmOver s; faster or
+// fuller, at once. kCalmLag: how long the change from one to the other takes, s.
+constexpr double kCalmOver = 0.02, kCalmCharge[2] = {0.1, 0.4}, kCalmLag = 0.02;
 // After a cut a rotary's chambers hold clean air alone, and would burn far better than they do at that throttle: the fuel
 // comes back from the first, a share of a whole burn, over the second, turns, unless the throttle is open.
 constexpr double kReturn[2] = {0.15, 8};
@@ -284,7 +289,8 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
     const double pin = kAtm * (0.25 + 0.75 * std::pow(tuned ? std::max(charge, stop) : charge, 0.7)) + 1e5 * boost_;
     // (a rotary's manifold: the throttle feeds it what the engine takes at `pin`, more the emptier it is)
     const double feed = 0.9 * ref * (pin / kAtm), most = std::max(kAtm + 1e5 * boost_, pin + 2000), room = kManifold * b.displacement * 1e-3;
-    const double felt = 1 - std::exp(-dt / kFelt);
+    const double felt = 1 - std::exp(-dt / (rotary ? kFelt : kCalmOver)), calmed = 1 - std::exp(-dt / kCalmLag);
+    const double calm = rotary ? 1 : o.rough * clamp((kCalmCharge[1] - charge) / (kCalmCharge[1] - kCalmCharge[0]), 0, 1);
     const double loping = tuned ? clamp(1 - charge / Lope::kCharge, 0, 1) * clamp((Lope::kClear[1] - rpm) / (Lope::kClear[1] - Lope::kClear[0]), 0, 1) : 0;
     const double rad = kPi / 180, turbo = b.turbo ? 0.75 : 0;
     const double shared = 1 - std::exp((-2 * kPi * kBalance) / rate);
@@ -365,7 +371,7 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
             double out_flow = 0;
             if (phi > evo_ && phi < evc_) {
                 const double open = std::sin((kPi * (phi - evo_)) / (evc_ - evo_)), a = rotary ? ex_seat_ * uncovered(phi, evo_, evc_) : std::min(ex_curtain_ * open * open, ex_seat_);
-                const double pc = rotary ? felt_[s] : pcol_[s];
+                const double pc = rotary ? felt_[s] : pcol_[s] + calm_ * (felt_[s] - pcol_[s]);
                 const double dm = std::min(passed(a, p, t, v, pc, kTEx, dt), 0.5 * m);
                 if (rotary && dm < 0) stale_[i] = (stale_[i] * m - dm) / (m - dm);
                 m -= dm;
@@ -415,12 +421,13 @@ void GasSource::run(float* out, int n, double rpm0, double rpm1, const Step& o) 
         }
         // The collectors, and what goes on: the flow into each (through a turbine, mostly the flow out of it).
         double sum = 0;
+        calm_ += (calm - calm_) * calmed;
         for (int s = 0; s < sides_; s++) {
             auto& ring = ring_[s];
             const std::size_t at = std::size_t(step_ & 2047);
             const double inflow = ring[at], pc = pcol_[s];
             ring[at] = 0;
-            if (rotary) felt_[s] += (pc - felt_[s]) * felt;
+            felt_[s] += (pc - felt_[s]) * felt;
             // (out through the pipe, eased as the valves' flow is: never past the air's pressure in one step)
             const bool way = pc >= kAtm;
             const double rush = way ? through(pipe_[s], pc, kTEx, kAtm) : through(pipe_[s], kAtm, kTIn, pc);

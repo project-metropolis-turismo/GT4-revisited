@@ -221,6 +221,7 @@ private:
     std::array<double, kMax> stale_{};
     double manifold_ = 101325, foul_ = 0, returned_ = 1;
     std::vector<double> felt_;
+    double calm_ = 0; // how much of the eased pressure a piston engine's valves feel, 0..1
     Lope lope_;
     std::vector<double> pipe_, volume_, heard_, pcol_, tz_, gone_, cz_;
     std::vector<std::array<float, 1024>> far_;
