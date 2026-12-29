@@ -138,7 +138,7 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
     int blower = 0, ports = int(b.ports);
     real("displacement", b.displacement), real("ratio", b.ratio), whole("valves", b.valves), real("cam", b.cam);
     real("compression", b.compression), real("boost", b.boost), flag("turbo", b.turbo), whole("turbos", b.turbos);
-    real("turbo_size", b.turbo_size), whole("turbo_blades", b.turbo_blades), real("turbo_second", b.second), real("turbo_dip", b.dip), choice("blower", {"none", "roots", "roots2", "screw"}, blower);
+    real("turbo_size", b.turbo_size), whole("turbo_blades", b.turbo_blades), real("turbo_second", b.second), real("turbo_dip", b.dip), choice("blower", {"none", "roots", "roots2", "screw", "roots2up"}, blower);
     choice("ports", {"side", "periphery", "bridge", "race"}, ports);
     b.blower = Blower(blower), b.ports = Ports(ports);
     b = complete(b);
@@ -146,22 +146,24 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
     // How it is heard.
     Sound& s = spec.sound;
     int crossed = 0, lift = 0, intake = int(s.intake);
-    real("jitter", s.jitter), real("uneven", s.uneven), real("top", s.top), real("edge", s.edge), real("low", s.low);
+    real("jitter", s.jitter), real("uneven", s.uneven), real("chop", s.chop), real("idles", s.idles), real("top", s.top), real("edge", s.edge), real("low", s.low);
     real("far_side", s.sides), real("apart", s.apart), real("air", s.air), real("off", s.off), real("loudness", s.loudness);
     real("steepen", s.steepen), flag("exhaust", s.exhaust_on), real("exhaust_volume", s.exhaust_volume), real("turbine", s.turbine);
     choice("crossed", {"none", "balance", "x"}, crossed), choice("lift", {"recirculating", "valve", "flutter"}, lift);
     flag("intake", s.intake_on), real("intake_volume", s.intake_volume);
     choice("intake_kind", {"carburetor", "carburetors", "port_street", "port_race", "direct_street", "direct_race", "throttles_street", "throttles_box", "throttles_race"}, intake);
     real("runner", s.runner), flag("unequal", s.unequal), flag("plastic", s.plastic), real("suction", s.suction);
-    flag("chargers", s.turbo_on), real("spool_volume", s.spool_volume), real("blowoff_volume", s.blowoff_volume), real("lift_tone", s.lift_tone);
+    flag("chargers", s.turbo_on), real("spool_volume", s.spool_volume);
+    s.blower_volume = s.spool_volume; // (a file without its own has one volume for both)
+    real("blower_volume", s.blower_volume), real("blowoff_volume", s.blowoff_volume), real("lift_tone", s.lift_tone);
     s.crossed = Crossed(crossed), s.lift = Lift(lift), s.intake = Intake(intake);
-    s.jitter = std::clamp(s.jitter, 0.0, 1.0), s.uneven = std::clamp(s.uneven, 0.0, 2.0), s.top = std::clamp(s.top, 100.0, 20000.0);
+    s.jitter = std::clamp(s.jitter, 0.0, 1.0), s.uneven = std::clamp(s.uneven, 0.0, 2.0), s.chop = std::clamp(s.chop, 0.0, 1.0), s.idles = std::clamp(s.idles, 0.0, 4000.0), s.top = std::clamp(s.top, 100.0, 20000.0);
     s.edge = std::clamp(s.edge, 0.0, 1.0), s.low = std::clamp(s.low, 0.0, 1.0), s.sides = std::clamp(s.sides, -1.0, 1.0);
     s.apart = std::clamp(s.apart, 0.0, 5.0), s.air = std::clamp(s.air, 0.0, 1.0), s.off = std::clamp(s.off, 0.0, 1.0);
     s.loudness = std::clamp(s.loudness, 0.0, 0.5), s.steepen = std::clamp(s.steepen, 0.0, 3.0);
     s.exhaust_volume = std::clamp(s.exhaust_volume, 0.0, 2.0), s.turbine = std::clamp(s.turbine, 0.0, 1.0);
     s.intake_volume = std::clamp(s.intake_volume, 0.0, 2.0), s.runner = std::clamp(s.runner, 0.05, 1.0), s.suction = std::clamp(s.suction, 0.0, 2.0);
-    s.spool_volume = std::clamp(s.spool_volume, 0.0, 2.0), s.blowoff_volume = std::clamp(s.blowoff_volume, 0.0, 2.0);
+    s.spool_volume = std::clamp(s.spool_volume, 0.0, 2.0), s.blower_volume = std::clamp(s.blower_volume, 0.0, 2.0), s.blowoff_volume = std::clamp(s.blowoff_volume, 0.0, 2.0);
     s.lift_tone = std::clamp(s.lift_tone, 0.1, 4.0);
 
     // The exhaust.

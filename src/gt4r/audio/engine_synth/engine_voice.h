@@ -43,6 +43,8 @@ const IntakeKind& intake_kind(Intake intake);
 // How the engine is heard.
 struct Sound {
     double jitter = 0.1;    // each sample a little off its moment: a fuzz, and most of the sound above 4 kHz
+    double chop = 0;        // how unlike the cylinders bang at low revs, 0..1: the cycle's first half strong, its second weak
+    double idles = 0;       // rpm the sound idles at where the car's own idle is lower (0: as the car does)
     double uneven = 0.3;    // each cylinder's good and bad spells
     double top = 1200;      // Hz: the gas's flow has nothing above it
     double edge = 0.01;     // the share of the flow's rate of change
@@ -67,7 +69,8 @@ struct Sound {
     bool plastic = false;       // plastic runners ring less, and duller, than metal ones
     double suction = 0.5;       // the air's own noise: the rush with each gulp, the jet at the throttle
     bool turbo_on = false;
-    double spool_volume = 0.5;   // the turbo's whistle, a supercharger's whine
+    double spool_volume = 0.5;   // the turbo's whistle
+    double blower_volume = 0.5;  // a supercharger's whine
     double blowoff_volume = 0.5; // the charge let go when the throttle shuts on boost
     double lift_tone = 1;        // the flutter's pitch, against the turbo's whistle (under 1: deeper)
 };
@@ -136,7 +139,7 @@ private:
     // filter states: the air filter 2 3, the throttle's rush 4 5, the pressure across it 6, the jet 7, the
     // whistle's slow wander 8 and the charger's rush 9, the blow-off 10 11, the runners' rush 12 13 14
     double zi_[15] = {};
-    double spin_ = 0, blow_ = 0, blow_age_ = 0, duck_ = 0, was_charge_ = 0, held_charge_ = 0, whine_ = 0;
+    double spin_ = 0, blow_ = 0, blow_age_ = 0, duck_ = 0, was_charge_ = 0, held_charge_ = 0, whine_ = 0, passed_ = 0;
     double res_[3] = {}, bed_level_ = 0, bed_amp_ = 0, pf_[3] = {}, fz_[2] = {}, wz_[2] = {}, wz2_[2] = {}, spin2_ = 0, hz_[2] = {};
     static constexpr int kLines = 2;
     double line_step_[kLines] = {}, line_amp_[kLines] = {}, line1_[kLines] = {}, line2_[kLines] = {}, line_turn_[kLines] = {};
@@ -154,6 +157,10 @@ struct Running {
     bool fuel = true;                // false while the fuel is cut
     double idle = 900, limit = 8000; // the engine's idle speed and rev limit
 };
+
+// The revs the sound is made at: a car whose sound idles higher than its engine (idles over idle) is heard at that idle,
+// and by twice that at its own revs again.
+double sound_revs(double rpm, double idle, double idles);
 
 class EngineSound {
 public:
