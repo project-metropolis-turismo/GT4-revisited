@@ -41,7 +41,7 @@ struct LiveEngineSpec {
     double level = 0, level_rpm = 0;
 };
 
-// Reads a live engine sound's file: a first line "live engine sound 1", then lines of "name = value" ('#' starts a
+// Reads a live engine sound's file: a first line "live engine sound 1" (2: a rotary's), then lines of "name = value" ('#' starts a
 // comment; names it does not know are passed over). None, with `why` set, when the text is not one or does not
 // describe an engine.
 std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::string* why = nullptr);

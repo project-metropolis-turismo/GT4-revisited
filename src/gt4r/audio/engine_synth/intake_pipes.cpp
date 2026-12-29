@@ -26,13 +26,13 @@ double through(double d, double z, double k) {
 
 double throttle_opening(double charge) { return kLeak + (1 - kLeak) * std::pow(std::max(0.0, std::min(1.0, charge)), 1.5); }
 
-IntakePipes::IntakePipes(double rate) : rate_(rate) { cyl_.fill(kAtm); }
+IntakePipes::IntakePipes(double rate) : rate_(rate) { cyl_.fill(kAtm), chamber_.fill(-1); }
 
 void IntakePipes::run(float* heard, float* ref, float* air, float* opened, float* drop, int n, const Block& o) {
     const GasSource& gas = *o.gas;
     const IntakeKind& kind = *o.kind;
     const double rate = rate_, dt = 1 / rate;
-    const int count = gas.cylinders(), mask = kLine - 1;
+    const int count = gas.runners(), rotors = gas.rotors(), mask = kLine - 1; // (a rotor's three chambers share a runner)
     // (a runner's bore)
     const double area = (0.9 * gas.in_seat()) / kCdIn, z = (kRho * kC) / area, radius = std::sqrt(area / kPi);
     // (a charger's pressure is the intake's "open air")
@@ -74,15 +74,26 @@ void IntakePipes::run(float* heard, float* ref, float* air, float* opened, float
     const double a_hp = 1 - std::exp((-2 * kPi * kWalls) / rate); // (walls hold back the lowest notes)
     for (int k = 0; k < n; k++) {
         const double rpm = o.rpm0 + ((o.rpm1 - o.rpm0) * k) / n, omega = (rpm * kPi) / 30;
-        ph += rpm / (120 * rate);
+        ph += rpm / (60 * gas.turns() * rate);
         if (ph >= 1) ph -= 1;
         const double opening = opening0 + ((opening1 - opening0) * (k + 1)) / n, k_one = k_one_full * opening, k_each = k_each_full * opening;
         double all = 0, r2 = 0, a2 = 0, sum = 0, across = 0;
         bool began = false;
         // The valves' end of each runner.
         for (int i = 0; i < count; i++) {
-            double phi = (ph - gas.at(i)) * 720;
+            double phi = (ph - gas.at(rotors ? 3 * i : i)) * 720;
             if (phi < 0) phi += 720;
+            int chamber = i;
+            if (rotors) {
+                // (the chamber the port is most open to, each a third of a cycle behind the last)
+                double best = -1, there = phi;
+                for (int j = 0; j < 3; j++) {
+                    const double x = std::fmod(std::fmod(phi - 240 * j, 720) + 720, 720), open = gas.drawn(x);
+                    if (open > best) best = open, there = x, chamber = 3 * i + j;
+                }
+                phi = there;
+                if (best > 0 && chamber_[i] != chamber) chamber_[i] = chamber, open_[i] = false;
+            }
             const double d = delay_[i];
             const int whole = int(d);
             const double part = d - whole;
@@ -92,10 +103,10 @@ void IntakePipes::run(float* heard, float* ref, float* air, float* opened, float
             const double pin = down[at] + part * (double(down[(at - 1) & mask]) - down[at]);
             double q = 0;
             if (phi > ivo && phi < ivc) {
-                if (!open_[i]) open_[i] = true, cyl_[i] = gas.pressure_at_opening(i), began = true;
+                if (!open_[i]) open_[i] = true, cyl_[i] = gas.pressure_at_opening(chamber), began = true;
                 // (a cam's flanks are steep: the opening grows with the sine, not its square)
-                const double lift = std::sin((kPi * (phi - ivo)) / span), kv = std::min(gas.in_curtain() * lift, gas.in_seat()) * std::sqrt(2 / kRho);
-                const double v = vc + 0.5 * vd * (1 - std::cos(phi * kRad)), dv = 0.5 * vd * std::sin(phi * kRad) * omega;
+                const double lift = std::sin((kPi * (phi - ivo)) / span), kv = (rotors ? gas.in_seat() * std::max(0.02, gas.drawn(phi)) : std::min(gas.in_curtain() * lift, gas.in_seat())) * std::sqrt(2 / kRho);
+                const double v = vc + 0.5 * vd * (1 - std::cos(phi * kRad)), dv = 0.5 * vd * std::sin(phi * kRad) * omega * (2.0 / gas.turns());
                 double pc = cyl_[i];
                 q = through(2 * pin - (pc - outside), z, kv);
                 // (the cylinder's pressure: raised by what flows in at the runner's pressure, lowered as the piston makes room)
