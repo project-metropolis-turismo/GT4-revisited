@@ -274,7 +274,7 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
         // as loud as the engine is fast and the throttle open; with the throttle shut the air goes round it)
         const Whine* whiner = b.blower == Blower::Roots ? &kRoots : b.blower == Blower::Roots2 ? &kRoots2 : b.blower == Blower::Screw ? &kScrew : b.blower == Blower::Roots2Up ? &kRoots2Up : nullptr;
         const double whine_turn = whiner ? std::min(0.2, ((rpm / 60) * whiner->per) / rate) : 0;
-        const double whine = whiner ? whiner->level * s.spool_volume * std::pow(std::min(1.2, rpm / 6000), whiner->grows) *
+        const double whine = whiner ? whiner->level * s.blower_volume * std::pow(std::min(1.2, rpm / 6000), whiner->grows) *
                                           (whiner->shut + (1 - whiner->shut) * std::sqrt(std::max(0.0, charge))) *
                                           (b.turbo ? 1 - whiner->gives * clamp((rpm - whiner->from) / (whiner->to - whiner->from), 0, 1) : 1)
                                     : 0;

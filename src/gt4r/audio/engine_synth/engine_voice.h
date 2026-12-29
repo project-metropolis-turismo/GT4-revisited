@@ -67,7 +67,8 @@ struct Sound {
     bool plastic = false;       // plastic runners ring less, and duller, than metal ones
     double suction = 0.5;       // the air's own noise: the rush with each gulp, the jet at the throttle
     bool turbo_on = false;
-    double spool_volume = 0.5;   // the turbo's whistle, a supercharger's whine
+    double spool_volume = 0.5;   // the turbo's whistle
+    double blower_volume = 0.5;  // a supercharger's whine
     double blowoff_volume = 0.5; // the charge let go when the throttle shuts on boost
     double lift_tone = 1;        // the flutter's pitch, against the turbo's whistle (under 1: deeper)
 };

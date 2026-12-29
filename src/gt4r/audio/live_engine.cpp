@@ -153,7 +153,9 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
     flag("intake", s.intake_on), real("intake_volume", s.intake_volume);
     choice("intake_kind", {"carburetor", "carburetors", "port_street", "port_race", "direct_street", "direct_race", "throttles_street", "throttles_box", "throttles_race"}, intake);
     real("runner", s.runner), flag("unequal", s.unequal), flag("plastic", s.plastic), real("suction", s.suction);
-    flag("chargers", s.turbo_on), real("spool_volume", s.spool_volume), real("blowoff_volume", s.blowoff_volume), real("lift_tone", s.lift_tone);
+    flag("chargers", s.turbo_on), real("spool_volume", s.spool_volume);
+    s.blower_volume = s.spool_volume; // (a file without its own has one volume for both)
+    real("blower_volume", s.blower_volume), real("blowoff_volume", s.blowoff_volume), real("lift_tone", s.lift_tone);
     s.crossed = Crossed(crossed), s.lift = Lift(lift), s.intake = Intake(intake);
     s.jitter = std::clamp(s.jitter, 0.0, 1.0), s.uneven = std::clamp(s.uneven, 0.0, 2.0), s.top = std::clamp(s.top, 100.0, 20000.0);
     s.edge = std::clamp(s.edge, 0.0, 1.0), s.low = std::clamp(s.low, 0.0, 1.0), s.sides = std::clamp(s.sides, -1.0, 1.0);
@@ -161,7 +163,7 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
     s.loudness = std::clamp(s.loudness, 0.0, 0.5), s.steepen = std::clamp(s.steepen, 0.0, 3.0);
     s.exhaust_volume = std::clamp(s.exhaust_volume, 0.0, 2.0), s.turbine = std::clamp(s.turbine, 0.0, 1.0);
     s.intake_volume = std::clamp(s.intake_volume, 0.0, 2.0), s.runner = std::clamp(s.runner, 0.05, 1.0), s.suction = std::clamp(s.suction, 0.0, 2.0);
-    s.spool_volume = std::clamp(s.spool_volume, 0.0, 2.0), s.blowoff_volume = std::clamp(s.blowoff_volume, 0.0, 2.0);
+    s.spool_volume = std::clamp(s.spool_volume, 0.0, 2.0), s.blower_volume = std::clamp(s.blower_volume, 0.0, 2.0), s.blowoff_volume = std::clamp(s.blowoff_volume, 0.0, 2.0);
     s.lift_tone = std::clamp(s.lift_tone, 0.1, 4.0);
 
     // The exhaust.
