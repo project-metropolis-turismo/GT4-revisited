@@ -59,7 +59,7 @@ struct PortTiming {
 const PortTiming& port_timing(Ports ports);
 
 // A supercharger's kind.
-enum class Blower { None, Roots, Roots2, Screw };
+enum class Blower { None, Roots, Roots2, Screw, Roots2Up };
 
 // The engine as built: displacement (liters), ratio (bore / stroke), valves (2..5 a cylinder), cam (0 mild .. 1
 // wild), compression, boost (bar over the air's at full throttle; 0 without a charger), turbo (the exhaust goes

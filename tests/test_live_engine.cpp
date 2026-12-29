@@ -79,6 +79,8 @@ TEST(live_engine_file) {
     CHECK(all->build.valves == 4 && all->build.cam == 0.7 && all->build.ratio == 1.1 && all->build.turbo_size > 0);
     const auto blades = audio::parse_live_engine(std::string(kFour) + "turbo_blades = 4\n", &why);
     CHECK(blades && blades->build.turbo_blades == 4 && all->build.turbo_blades == 6);
+    const auto geared = audio::parse_live_engine(std::string(kFour) + "boost = 1.5\nturbo = 1\nblower = roots2up\n", &why);
+    CHECK(geared && geared->build.turbo && geared->build.blower == audio::engine_synth::Blower::Roots2Up);
     const auto turn = audio::parse_live_engine(std::string(kFour) + "boost = 0.8\nturbo = 1\nturbos = 2\nturbo_second = 4500\nturbo_dip = 0.9\n", &why);
     CHECK(turn && turn->build.second == 4500 && turn->build.dip == 0.9 && all->build.second == 0);
     CHECK(all->sound.jitter == 0.2 && all->sound.sides == 0.8 && all->sound.apart == 1.7 && all->sound.crossed == audio::engine_synth::Crossed::X);

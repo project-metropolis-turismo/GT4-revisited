@@ -29,12 +29,15 @@ constexpr double kWhistleTwice = 1.1, kWhistleRush = 0.2;
 // ring around the note, the rest pure; level, against the exhaust's at 6000 rpm and full throttle; grows, how it
 // grows with the revs; shut, what is left with the throttle shut. A Roots blower carries the air round in lobes, a
 // screw blower squeezes it between two screws; a Roots blower with two straight lobes a rotor turns slowly and
-// gives a buzz just off the firing note of a four, which beats with it.
+// gives a buzz just off the firing note of a four, which beats with it; the same lobes geared up sing far over it.
+// gives: with a turbo beside it, the blower is passed by once the turbo has the engine: the share it loses between
+// from and to rpm.
 struct Whine {
-    double per, parts[8], air, level, grows, shut;
+    double per, parts[8], air, level, grows, shut, gives = 0, from = 0, to = 1;
 };
 constexpr Whine kRoots{12.45, {1, 0.28, 0.16, 0.11, 0.08, 0.06, 0.05, 0.04}, 0.3, 0.64, 0.8, 0.5};
 constexpr Whine kRoots2{2.072, {1, 0.8, 0.5, 0.45, 0.35, 0.22, 0.14, 0.13}, 0.3, 0.64, 0.8, 0.5};
+constexpr Whine kRoots2Up{4.637, {1, 0.71, 0.79, 0.71, 0.35, 0.28, 0.25, 0.22}, 0.3, 1.2, 0.5, 0.5, 0.8, 3500, 6000};
 constexpr Whine kScrew{11.2, {1, 0.25, 0.32, 0.14, 0.11, 0.1, 0.08, 0.07}, 0.25, 0.56, 0.8, 0.7};
 constexpr double kWhineBand = 60;
 
@@ -269,10 +272,11 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
         }
         // (a supercharger's whine: its rotors turn with the crank, so its note follows the revs exactly, and it is
         // as loud as the engine is fast and the throttle open; with the throttle shut the air goes round it)
-        const Whine* whiner = b.blower == Blower::Roots ? &kRoots : b.blower == Blower::Roots2 ? &kRoots2 : b.blower == Blower::Screw ? &kScrew : nullptr;
+        const Whine* whiner = b.blower == Blower::Roots ? &kRoots : b.blower == Blower::Roots2 ? &kRoots2 : b.blower == Blower::Screw ? &kScrew : b.blower == Blower::Roots2Up ? &kRoots2Up : nullptr;
         const double whine_turn = whiner ? std::min(0.2, ((rpm / 60) * whiner->per) / rate) : 0;
         const double whine = whiner ? whiner->level * s.spool_volume * std::pow(std::min(1.2, rpm / 6000), whiner->grows) *
-                                          (whiner->shut + (1 - whiner->shut) * std::sqrt(std::max(0.0, charge)))
+                                          (whiner->shut + (1 - whiner->shut) * std::sqrt(std::max(0.0, charge))) *
+                                          (b.turbo ? 1 - whiner->gives * clamp((rpm - whiner->from) / (whiner->to - whiner->from), 0, 1) : 1)
                                     : 0;
         const double hr = std::exp((-kPi * kWhineBand) / rate), ha = 2 * hr * std::cos(2 * kPi * whine_turn);
         const double hg = std::sin(2 * kPi * whine_turn) * std::sqrt((4 * kPi * kWhineBand) / rate) / 0.577;
