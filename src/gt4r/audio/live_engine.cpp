@@ -146,7 +146,7 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
     // How it is heard.
     Sound& s = spec.sound;
     int crossed = 0, lift = 0, intake = int(s.intake);
-    real("jitter", s.jitter), real("uneven", s.uneven), real("chop", s.chop), real("top", s.top), real("edge", s.edge), real("low", s.low);
+    real("jitter", s.jitter), real("uneven", s.uneven), real("chop", s.chop), real("idles", s.idles), real("top", s.top), real("edge", s.edge), real("low", s.low);
     real("far_side", s.sides), real("apart", s.apart), real("air", s.air), real("off", s.off), real("loudness", s.loudness);
     real("steepen", s.steepen), flag("exhaust", s.exhaust_on), real("exhaust_volume", s.exhaust_volume), real("turbine", s.turbine);
     choice("crossed", {"none", "balance", "x"}, crossed), choice("lift", {"recirculating", "valve", "flutter"}, lift);
@@ -157,7 +157,7 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
     s.blower_volume = s.spool_volume; // (a file without its own has one volume for both)
     real("blower_volume", s.blower_volume), real("blowoff_volume", s.blowoff_volume), real("lift_tone", s.lift_tone);
     s.crossed = Crossed(crossed), s.lift = Lift(lift), s.intake = Intake(intake);
-    s.jitter = std::clamp(s.jitter, 0.0, 1.0), s.uneven = std::clamp(s.uneven, 0.0, 2.0), s.chop = std::clamp(s.chop, 0.0, 1.0), s.top = std::clamp(s.top, 100.0, 20000.0);
+    s.jitter = std::clamp(s.jitter, 0.0, 1.0), s.uneven = std::clamp(s.uneven, 0.0, 2.0), s.chop = std::clamp(s.chop, 0.0, 1.0), s.idles = std::clamp(s.idles, 0.0, 4000.0), s.top = std::clamp(s.top, 100.0, 20000.0);
     s.edge = std::clamp(s.edge, 0.0, 1.0), s.low = std::clamp(s.low, 0.0, 1.0), s.sides = std::clamp(s.sides, -1.0, 1.0);
     s.apart = std::clamp(s.apart, 0.0, 5.0), s.air = std::clamp(s.air, 0.0, 1.0), s.off = std::clamp(s.off, 0.0, 1.0);
     s.loudness = std::clamp(s.loudness, 0.0, 0.5), s.steepen = std::clamp(s.steepen, 0.0, 3.0);
