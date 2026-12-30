@@ -140,6 +140,7 @@ private:
     LobedBlower lobed_;
     bool bypass_ = false; // the valve that lets the air round a blower with a turbo beside it, and how far open it is
     double passed_ = 0;
+    double wanted_ = 0, turning_ = 0; // s: how much longer a blower's clutch holds, and how near the crank's speed it turns
     std::vector<float> noise_, heard_, ref_, air_, opened_, drop_, pulses_, asked_, white_;
     std::array<double, kMax> lengths_{}, weights_{}, spread_{}, branch_{}, place_{};
     std::array<int, kMax> ways_{};

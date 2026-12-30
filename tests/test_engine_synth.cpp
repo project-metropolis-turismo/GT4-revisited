@@ -467,7 +467,7 @@ TEST(engine_synth_blower) {
 }
 
 TEST(engine_synth_lobed_blower) {
-    // Two straight lobes a rotor, beside a turbo that takes over from 3,000 rpm; and alone on a road car.
+    // Two straight lobes a rotor, beside a turbo that takes over from 3,000 rpm; and alone on a road car, whose clutch lets it go at idle.
     Build b;
     b.displacement = 1.76, b.compression = 7, b.boost = 1.5, b.turbo = true, b.blower = Blower::Roots2Up;
     Sound s;
@@ -482,13 +482,13 @@ TEST(engine_synth_lobed_blower) {
     CHECK(rms(take(four(), b, s).direct, 125000, 144000) > 1.5 * rms(beside.direct, 125000, 144000));
     b.displacement = 1.587, b.compression = 8, b.boost = 0.55, b.turbo = false, b.blower = Blower::Roots2Road;
     const Take road = take(four(), b, s);
-    CHECK(near(road.boost, 0.385, 1e-4) && near(rms(road.direct), 0.052860, 4e-5) && near(rms(road.direct, 76800, 96000), 0.024621, 4e-5));
-    const double alone[] = {0.000918, 0.003817, -0.008928, -0.097477, 0.008910, 0.017638, 0.085726, -0.110959};
+    CHECK(near(road.boost, 0.385, 1e-4) && near(rms(road.direct), 0.052413, 4e-5) && near(rms(road.direct, 76800, 96000), 0.024666, 4e-5));
+    const double alone[] = {0.000001, -0.047774, 0.042110, -0.031779, 0.030122, -0.005806, -0.183644, -0.045911};
     CHECK(matches(road.direct, alone, 8e-5));
-    CHECK(near(rms(road.out), 0.129328, 2e-4));
+    CHECK(near(rms(road.out), 0.129071, 2e-4));
 
     // Against no pressure the lobes hardly sound.
-    const Lobes lobes{2, 1.2, 1.5, 0.05, 1, 1, 0.8, 0.35, 1, {{{490, 130, 0.9}}}};
+    const Lobes lobes{2, 1.2, 1.5, 0.05, 1, 1, 0.8, false, 0.35, 1, {{{490, 130, 0.9}}}};
     LobedBlower blower(48000);
     std::vector<float> x(48000), none(128);
     for (int i = 0; i + 128 <= 48000; i += 128) blower.run(x.data() + i, 128, lobes, 235 / 48000.0, i < 24000 ? 1 : 1.5, 1, none.data(), none.data());

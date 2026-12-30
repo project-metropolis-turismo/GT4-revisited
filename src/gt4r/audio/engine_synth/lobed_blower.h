@@ -9,7 +9,7 @@ namespace gt4r::audio::engine_synth {
 
 // lobes a rotor; turns of a rotor for one of the crank; liters moved a turn; uneven, how unlike the two rotors' pockets
 // are; level, against the exhaust's; calms, how much of its growth with the revs is taken off; press, bar over the
-// inlet's at full throttle (0: the engine's own boost); through, what is heard past the ducting, and rings, the
+// inlet's at full throttle (0: the engine's own boost); clutch, whether it can be let go of the crank; through, what is heard past the ducting, and rings, the
 // ducting's own notes: pitch (Hz), width (Hz), strength.
 struct Lobes {
     struct Ring {
@@ -17,7 +17,9 @@ struct Lobes {
     };
     static constexpr int kMost = 5;
     int lobes;
-    double turns, liters, uneven, level, calms, press, through;
+    double turns, liters, uneven, level, calms, press;
+    bool clutch;
+    double through;
     int count;
     std::array<Ring, kMost> rings;
 

@@ -38,8 +38,12 @@ constexpr Whine kRoots{12.45, {1, 0.28, 0.16, 0.11, 0.08, 0.06, 0.05, 0.04}, 0.3
 constexpr Whine kRoots2{2.072, {1, 0.8, 0.5, 0.45, 0.35, 0.22, 0.14, 0.13}, 0.3, 0.64, 0.8, 0.5};
 constexpr Whine kScrew{11.2, {1, 0.25, 0.32, 0.14, 0.11, 0.1, 0.08, 0.07}, 0.25, 0.56, 0.8, 0.7};
 constexpr double kWhineBand = 60;
-constexpr Lobes kGearedUp{2, 1.159, 1.8, 0.05, 0.9, 1.4, 0.8, 0.35, 5, {{{190, 50, 0.5}, {492, 70, 0.8}, {738, 90, 0.55}, {1230, 180, 0.55}, {2300, 900, 0.5}}}};
-constexpr Lobes kRoad{2, 1.39, 1.2, 0.05, 0.9, 1, 0, 0.2, 3, {{{350, 90, 0.9}, {545, 120, 0.5}, {1250, 250, 0.6}}}};
+constexpr Lobes kGearedUp{2, 1.159, 1.8, 0.05, 0.9, 1.4, 0.8, false, 0.35, 5, {{{190, 50, 0.5}, {492, 70, 0.8}, {738, 90, 0.55}, {1230, 180, 0.55}, {2300, 900, 0.5}}}};
+constexpr Lobes kRoad{2, 1.39, 1.2, 0.05, 0.9, 1, 0, true, 0.2, 3, {{{350, 90, 0.9}, {545, 120, 0.5}, {1250, 250, 0.6}}}};
+// A road car's blower stands still until it is wanted: a magnetic clutch takes it over this throttle opening and lets it
+// go when the throttle has been under it for kClutchHolds seconds. It is up to speed in some kClutchBites seconds and runs
+// down in kClutchCoasts.
+constexpr double kClutchOver = 0.5, kClutchHolds = 4, kClutchBites = 0.08, kClutchCoasts = 0.3;
 // With a turbo beside it, a blower is let round by a valve: it opens over the sound's handover revs, once the turbo gives
 // kBypassOver times what the blower does, and shuts again when the turbo falls back to it or the revs fall kBypassUnder
 // short. The valve takes kBypassMoves seconds, and the blower, still turned by the crank, loses kBypassShare of the
@@ -401,9 +405,12 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
             else if (rpm >= s.handover && charge > 0.1 && gas_.boost() > kBypassOver * gas_.blown()) bypass_ = true;
             passed_ += ((bypass_ ? 1 : 0) - passed_) * (1 - std::exp(-n / rate / kBypassMoves));
             const double goes = kBypassShare * passed_;
-            const double over = 1 + (lobes->press > 0 ? lobes->press : b.boost) * (0.12 + 0.88 * std::sqrt(std::max(0.0, charge))) * (1 - goes) * std::min(1.0, rpm / 3500);
+            wanted_ = charge > kClutchOver ? kClutchHolds : std::max(0.0, wanted_ - n / rate);
+            const bool held = !lobes->clutch || wanted_ > 0;
+            turning_ = lobes->clutch ? turning_ + ((held ? 1 : 0) - turning_) * (1 - std::exp(-n / rate / (held ? kClutchBites : kClutchCoasts))) : 1;
+            const double over = 1 + turning_ * (lobes->press > 0 ? lobes->press : b.boost) * (0.12 + 0.88 * std::sqrt(std::max(0.0, charge))) * (1 - goes) * std::min(1.0, rpm / 3500);
             const double gain = lobes->level * s.blower_volume * std::pow(std::max(0.2, rpm / 4000), -lobes->calms);
-            lobed_.run(direct, n, *lobes, ((rpm / 60) * lobes->pockets()) / rate, over, gain, asked_.data(), white_.data());
+            lobed_.run(direct, n, *lobes, (turning_ * (rpm / 60) * lobes->pockets()) / rate, over, gain, asked_.data(), white_.data());
         }
     }
 }
