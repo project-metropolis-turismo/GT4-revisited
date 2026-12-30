@@ -40,6 +40,20 @@ float level_of(const gt3r::IniDocument& c, const char* key, float otherwise) {
     return std::isfinite(f) ? std::clamp(f, 0.0f, 1.0f) : otherwise;
 }
 
+float number_of(const gt3r::IniDocument& c, const char* key, float otherwise, float least, float most) {
+    const std::optional<std::string> v = c.get("audio", key);
+    if (!v) return otherwise;
+    const float f = std::strtof(v->c_str(), nullptr);
+    return std::isfinite(f) ? std::clamp(f, least, most) : otherwise;
+}
+
+// A live engine sound's parts and their settings.
+constexpr std::pair<const char*, float audio::LiveMix::*> kLiveParts[] = {{"live_exhaust_volume", &audio::LiveMix::exhaust},
+                                                                         {"live_intake_volume", &audio::LiveMix::intake},
+                                                                         {"live_suction_volume", &audio::LiveMix::suction},
+                                                                         {"live_turbo_volume", &audio::LiveMix::turbo},
+                                                                         {"live_supercharger_volume", &audio::LiveMix::blower}};
+
 std::string two_digits(float v) {
     char b[16];
     std::snprintf(b, sizeof b, "%.2f", double(v));
@@ -59,6 +73,8 @@ void App::load_settings() {
     sound_settings_.around.whine = level_of(config_, "gear_whine_volume", 1.0f);
     sound_settings_.around.tires = level_of(config_, "tire_volume", 1.0f);
     sound_settings_.around.course = level_of(config_, "course_volume", 1.0f);
+    sound_settings_.live.decibels = number_of(config_, "live_engine_level", 0, -12, 12);
+    for (const auto& [key, part] : kLiveParts) sound_settings_.live.*part = number_of(config_, key, 1, 0, 2);
     sound_settings_.rear_cue = gt3r::to_lower(config_.get("audio", "rear_cue").value_or("on")) != "off";
     {
         const std::string i = gt3r::to_lower(config_.get("audio", "interpolation").value_or(""));
@@ -490,6 +506,8 @@ void App::set_sound(const Sound& s) {
     config_.set("audio", "gear_whine_volume", two_digits(s.around.whine));
     config_.set("audio", "tire_volume", two_digits(s.around.tires));
     config_.set("audio", "course_volume", two_digits(s.around.course));
+    config_.set("audio", "live_engine_level", two_digits(s.live.decibels));
+    for (const auto& [key, part] : kLiveParts) config_.set("audio", key, two_digits(s.live.*part));
     config_.set("audio", "rear_cue", s.rear_cue ? "on" : "off");
     static const char* kInterp[] = {"gaussian", "cubic", "sinc"};
     config_.set("audio", "interpolation", kInterp[std::clamp(s.interpolation, 0, 2)]);

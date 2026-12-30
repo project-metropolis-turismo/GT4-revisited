@@ -303,15 +303,26 @@ engine_synth::Running live_running(const CarSoundState& car) {
     return r;
 }
 
+engine_synth::Sound mixed(engine_synth::Sound sound, const LiveMix& mix) {
+    sound.exhaust_volume *= mix.exhaust, sound.intake_volume *= mix.intake, sound.suction *= mix.suction;
+    sound.spool_volume *= mix.turbo, sound.blowoff_volume *= mix.turbo, sound.blower_volume *= mix.blower;
+    return sound;
+}
+
 LiveEngine::LiveEngine(const LiveEngineSpec& spec)
-    : sound_(kRate, spec.layout, spec.build, spec.sound, spec.pipe, 7, spec.edits), volume_(spec.volume),
-      own_chargers_(spec.sound.turbo_on && sound_.voice().gas().build().boost > 0), wind_(float(spec.wind)), gear_whine_(float(spec.gear_whine)), tires_(float(spec.tires)), course_(float(spec.course)) {}
+    : own_(spec.sound), sound_(kRate, spec.layout, spec.build, spec.sound, spec.pipe, 7, spec.edits), volume_(spec.volume),
+      own_chargers_(spec.sound.turbo_on && sound_.voice().gas().build().boost > 0), wind_(float(spec.wind)), gear_whine_(float(spec.gear_whine)), tires_(float(spec.tires)), course_(float(spec.course)), gain_(float(spec.volume)) {}
 
 void LiveEngine::set(const engine_synth::Running& running, const Levels& levels, float doppler) {
     std::lock_guard lock(mutex_);
     target_ = running, target_levels_ = levels;
     target_pitch_ = std::isfinite(doppler) ? std::clamp(doppler, 0.5f, 2.0f) : 1.0f;
     ++serial_;
+}
+
+void LiveEngine::set_mix(const LiveMix& mix) {
+    std::lock_guard lock(mutex_);
+    target_mix_ = mix;
 }
 
 void LiveEngine::silence() {
@@ -362,11 +373,16 @@ void LiveEngine::render(float* out, int frames) {
     unsigned serial;
     int reverb_mode;
     s16 reverb_depth;
+    LiveMix mix;
     {
         std::lock_guard lock(mutex_);
+        mix = target_mix_;
         target = target_, want = target_levels_, pitch = target_pitch_, serial = serial_;
         reverb_mode = target_reverb_mode_, reverb_depth = target_reverb_depth_;
     }
+    if (mix != mix_) mix_ = mix, sound_.voice().set_sound(mixed(own_, mix_));
+    const float gain = mix_.decibels == 0 ? float(volume_) : float(volume_ * std::pow(10.0, mix_.decibels / 20.0));
+    if (!started_) gain_ = gain;
     // The reverb as the game's voices have it: a full-scale sample of a voice at the center of the panner is
     // kToMixer in the mixer's own figures, where the reverb unit works.
     if (reverb_mode != reverb_.mode()) reverb_.set_mode(reverb_mode);
@@ -399,7 +415,7 @@ void LiveEngine::render(float* out, int frames) {
         // The levels and the Doppler factor reach the game's over one of its steps.
         const double share = glide_ > 0 ? std::min(1.0, double(n) / glide_) : 1.0;
         glide_ = std::max(0, glide_ - n);
-        const float f = float(share), v = float(volume_);
+        const float f = float(share), next_gain = gain_ + (gain - gain_) * f;
         const Levels next{held_.exhaust_left + (want.exhaust_left - held_.exhaust_left) * f, held_.exhaust_right + (want.exhaust_right - held_.exhaust_right) * f,
                           held_.engine_left + (want.engine_left - held_.engine_left) * f, held_.engine_right + (want.engine_right - held_.engine_right) * f};
         const double next_pitch = pitch_ + (pitch - pitch_) * share;
@@ -414,6 +430,7 @@ void LiveEngine::render(float* out, int frames) {
                 last_exhaust_[3] = exhaust_[source_at_], last_direct_[3] = direct_[source_at_];
                 ++source_at_;
             }
+            const float v = gain_ + (next_gain - gain_) * a;
             const float t = float(phase_), x = between(last_exhaust_, t) * v, d = between(last_direct_, t) * v;
             const float xl = held_.exhaust_left + (next.exhaust_left - held_.exhaust_left) * a, xr = held_.exhaust_right + (next.exhaust_right - held_.exhaust_right) * a;
             const float el = held_.engine_left + (next.engine_left - held_.engine_left) * a, er = held_.engine_right + (next.engine_right - held_.engine_right) * a;
@@ -425,7 +442,7 @@ void LiveEngine::render(float* out, int frames) {
             }
             o[2 * k] = float(soft_clip(left)), o[2 * k + 1] = float(soft_clip(right));
         }
-        held_ = next, pitch_ = next_pitch;
+        held_ = next, pitch_ = next_pitch, gain_ = next_gain;
         // (levels too small to hear are let go, so a silent engine costs nothing)
         const auto small = [](float x) { return std::fabs(x) < 1e-5f; };
         if (silent(want) && small(held_.exhaust_left) && small(held_.exhaust_right) && small(held_.engine_left) && small(held_.engine_right)) held_ = Levels{};

@@ -602,6 +602,21 @@ private:
         rows_.slider("Gear whine volume", s.around.whine, 0, 1, 0.05f, settings::percent, [set](float v) { set([&](auto& n) { n.around.whine = v; }); });
         rows_.slider("Tire volume", s.around.tires, 0, 1, 0.05f, settings::percent, [set](float v) { set([&](auto& n) { n.around.tires = v; }); });
         rows_.slider("Crowd and track volume", s.around.course, 0, 1, 0.05f, settings::percent, [set](float v) { set([&](auto& n) { n.around.course = v; }); });
+        // (a mod's live engine sound for the car driven, against what its file asks for; heard as the race goes on)
+        const auto decibels = [](float v) {
+            const int dB = int(std::lround(v));
+            return dB == 0 ? std::string("As the mod") : (dB > 0 ? "+" : "") + std::to_string(dB) + " dB";
+        };
+        rows_.heading("Live engine sound (mods)");
+        rows_.slider("Engine volume", s.live.decibels, -12, 12, 1, decibels, [set](float v) { set([&](auto& n) { n.live.decibels = std::round(v); }); });
+        const std::pair<const char*, float audio::LiveMix::*> parts[] = {{"Exhaust", &audio::LiveMix::exhaust},
+                                                                       {"Intake", &audio::LiveMix::intake},
+                                                                       {"Suction noise", &audio::LiveMix::suction},
+                                                                       {"Turbo", &audio::LiveMix::turbo},
+                                                                       {"Supercharger", &audio::LiveMix::blower}};
+        for (const auto& [label, part] : parts)
+            rows_.slider(label, s.live.*part, 0, 2, 0.05f, settings::percent, [set, part = part](float v) { set([&](auto& n) { n.live.*part = v; }); });
+        rows_.heading("Output");
         rows_.choice("Rear audio", {"Stereo", "PS2 surround (requires decoder)"}, s.rear_cue, [set](size_t i) { set([&](auto& n) { n.rear_cue = i == 1; }); });
         rows_.choice("Sample interpolation", {"PS2 (Gaussian)", "Cubic", "Sinc (high CPU use)"}, size_t(std::clamp(s.interpolation, 0, 2)),
                      [set](size_t i) { set([&](auto& n) { n.interpolation = int(i); }); });
