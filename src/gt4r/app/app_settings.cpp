@@ -57,6 +57,7 @@ void App::load_settings() {
     sound_settings_.around.wind = level_of(config_, "wind_volume", 1.0f);
     sound_settings_.around.road = level_of(config_, "road_volume", 1.0f);
     sound_settings_.around.whine = level_of(config_, "gear_whine_volume", 1.0f);
+    sound_settings_.around.tires = level_of(config_, "tire_volume", 1.0f);
     sound_settings_.rear_cue = gt3r::to_lower(config_.get("audio", "rear_cue").value_or("on")) != "off";
     {
         const std::string i = gt3r::to_lower(config_.get("audio", "interpolation").value_or(""));
@@ -486,6 +487,7 @@ void App::set_sound(const Sound& s) {
     config_.set("audio", "wind_volume", two_digits(s.around.wind));
     config_.set("audio", "road_volume", two_digits(s.around.road));
     config_.set("audio", "gear_whine_volume", two_digits(s.around.whine));
+    config_.set("audio", "tire_volume", two_digits(s.around.tires));
     config_.set("audio", "rear_cue", s.rear_cue ? "on" : "off");
     static const char* kInterp[] = {"gaussian", "cubic", "sinc"};
     config_.set("audio", "interpolation", kInterp[std::clamp(s.interpolation, 0, 2)]);

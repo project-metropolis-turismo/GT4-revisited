@@ -1462,4 +1462,6 @@ TEST(sound_race_around_volumes) {
     }
     const audio::RaceMix::Around road{1, 0.25f, 1};
     CHECK(road.of(audio::SoundChannel::OnRoad) == 0.25f && road.of(audio::SoundChannel::Engine) == 1 && road.of(audio::SoundChannel::Rain) == 1);
+    const audio::RaceMix::Around tires{1, 1, 1, 0.5f};
+    CHECK(tires.of(audio::SoundChannel::OnSkill) == 0.5f && tires.of(audio::SoundChannel::OffSkill) == 0.5f && tires.of(audio::SoundChannel::OnRoad) == 1);
 }
