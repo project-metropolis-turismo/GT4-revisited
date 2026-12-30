@@ -210,7 +210,7 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
             ref[k] = float(std::pow(mh, 0.325) * std::pow(mr, 0.175));
         }
         heard_mean_ = mh, ref_mean_ = mr;
-        const float want = float(s.intake_volume * (0.12 + 0.88 * std::pow(charge, 1.2)));
+        const float want = float(s.intake_volume * plate_loudness(charge, rpm, limit, kind.each));
         intake_level_.process(tmp, want, pace, pulses_.data(), n, ref);
         // The air's noise. The jet at the throttle: as loud as the pressure across it is large and its gap wide, so
         // it hisses faintly when shut, swells as it is cracked open on a manifold still empty, and dies as the

@@ -41,6 +41,10 @@ struct IntakeKind {
 // How much of its full opening a throttle gives for the pedal's 0..1.
 double throttle_opening(double charge);
 
+// How loud the intake is for how far its throttles are open, against wide open: by the revs, and by whether it has one
+// throttle on a plenum or one for each cylinder.
+double plate_loudness(double charge, double rpm, double limit, bool each);
+
 class IntakePipes {
 public:
     static constexpr int kMax = 16;

@@ -29,6 +29,18 @@ double through(double d, double z, double k) {
 
 double throttle_opening(double charge) { return kLeak + (1 - kLeak) * std::pow(std::max(0.0, std::min(1.0, charge)), 1.5); }
 
+// A plate lets the air by long before it lets the sound out: a nearly shut one holds back the pulses behind it, the more
+// the faster the air goes past, and all of them once it goes at sound's own speed. So a throttle on a plenum hides
+// nearly all of them until it is well open, the more so the higher the revs, and one in each runner's mouth less.
+// What is heard whatever the plate is a little more at the revs of an idle than well over them.
+double plate_loudness(double charge, double rpm, double limit, bool each) {
+    const auto part = [](double v) { return std::max(0.0, std::min(1.0, v)); };
+    const double s = std::max(0.1, std::min(1.0, rpm / limit)), x = std::max(0.001, std::min(1.0, charge));
+    const double u = each ? 0.835 - 0.271 * s : 0.68 - 0.043 * s, k = each ? 0.943 + 1.391 * s : 1.662 + 4.845 * s;
+    const double floor = 0.12 - 0.09 * part((s - 0.3) / 0.2);
+    return floor + ((1 - floor) * (1 + std::pow(u, k))) / (1 + std::pow(u / x, k));
+}
+
 IntakePipes::IntakePipes(double rate) : rate_(rate) { cyl_.fill(kAtm), chamber_.fill(-1); }
 
 void IntakePipes::run(float* heard, float* ref, float* air, float* opened, float* drop, int n, const Block& o) {

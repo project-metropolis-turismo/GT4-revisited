@@ -340,6 +340,10 @@ bool matches(const std::vector<float>& x, const double* want, double by) {
 } // namespace
 
 TEST(engine_synth_intake) {
+    // Wide open the intake is whole at any revs. Part open it is quieter on a plenum than with a throttle in each
+    // runner, the more so the higher the revs.
+    CHECK(near(plate_loudness(1, 2500, 7000, false), 1, 1e-12) && near(plate_loudness(1, 7000, 7000, true), 1, 1e-12));
+    CHECK(near(plate_loudness(0.5, 2500, 7000, false), 0.4065132, 1e-6) && near(plate_loudness(0.3, 6000, 7000, true), 0.2689789, 1e-6) && near(plate_loudness(0.05, 800, 7000, false), 0.1238940, 1e-6));
     CHECK(near(throttle_opening(0), 0.012, 1e-12) && near(throttle_opening(0.5), 0.361311, 1e-6) && throttle_opening(1) == 1 && throttle_opening(7) == 1);
     // Open trumpets, a throttle in each: the intake is loud at full throttle and nearly gone on the lift.
     Build b;
@@ -347,17 +351,17 @@ TEST(engine_synth_intake) {
     Sound s;
     s.intake_on = true, s.intake = Intake::ThrottlesRace, s.runner = 0.14;
     const Take t = take(four(), b, s);
-    CHECK(near(rms(t.direct), 0.100159, 4e-5) && near(rms(t.direct, 76800, 96000), 0.013456, 4e-5));
-    const double direct[] = {-0.008082, -0.068115, 0.145144, 0.002877, -0.003629, -0.001135, 0.063023, -0.054083};
+    CHECK(near(rms(t.direct), 0.103086, 4e-5) && near(rms(t.direct, 76800, 96000), 0.012806, 4e-5));
+    const double direct[] = {-0.009126, -0.068165, 0.145144, 0.002903, -0.002941, -0.000710, 0.071603, -0.053040};
     CHECK(matches(t.direct, direct, 5e-5));
-    CHECK(near(rms(t.out), 0.148354, 2e-4));
-    const double out[] = {0.00788, -0.05560, 0.11887, 0.06270, -0.01511, 0.21202, -0.09269, -0.06401};
+    CHECK(near(rms(t.out), 0.150037, 2e-4));
+    const double out[] = {0.00683, -0.05565, 0.11887, 0.06272, -0.01442, 0.21245, -0.08411, -0.06296};
     CHECK(matches(t.out, out, 8e-4));
     // The same in a long air box that rings.
     s.intake = Intake::ThrottlesLong;
     const Take rung = take(four(), b, s);
-    CHECK(near(rms(rung.direct), 0.258022, 5e-5) && near(rms(rung.direct, 76800, 96000), 0.028983, 5e-5));
-    const double box[] = {-0.091179, 0.102840, 0.388117, 0.026623, 0.002842, -0.016601, -0.351418, -0.019986};
+    CHECK(near(rms(rung.direct), 0.264608, 5e-5) && near(rms(rung.direct, 76800, 96000), 0.026785, 5e-5));
+    const double box[] = {-0.103921, 0.102969, 0.388117, 0.024427, 0.000926, -0.004229, -0.384336, -0.021295};
     CHECK(matches(rung.direct, box, 1e-4));
     // With the intake off the voice gives none of it, and the exhaust is what it was.
     s.intake_on = false;
@@ -373,11 +377,11 @@ TEST(engine_synth_turbo) {
     s.intake_on = true, s.intake = Intake::PortStreet, s.turbo_on = true, s.lift = Lift::Flutter, s.turbine = 0.7;
     const Take flutter = take(four(), b, s);
     CHECK(flutter.bursts == 4 && near(flutter.boost, 0.56816, 1e-4));
-    CHECK(near(rms(flutter.direct), 0.077480, 4e-5) && near(rms(flutter.direct, 76800, 96000), 0.036935, 4e-5));
-    const double direct[] = {0.038757, -0.013384, 0.035693, 0.022386, 0.065023, -0.060703, -0.069715, 0.043022};
+    CHECK(near(rms(flutter.direct), 0.075873, 4e-5) && near(rms(flutter.direct, 76800, 96000), 0.035374, 4e-5));
+    const double direct[] = {0.031349, -0.013375, 0.035693, 0.020819, 0.068063, -0.064121, -0.068132, 0.042256};
     CHECK(matches(flutter.direct, direct, 8e-5));
-    CHECK(near(rms(flutter.out), 0.098777, 2e-4));
-    const double out[] = {0.06478, -0.00232, 0.10019, -0.02157, 0.04442, 0.01595, -0.09360, -0.03273};
+    CHECK(near(rms(flutter.out), 0.097500, 2e-4));
+    const double out[] = {0.05737, -0.00231, 0.10019, -0.02313, 0.04746, 0.01253, -0.09202, -0.03349};
     CHECK(matches(flutter.out, out, 8e-4));
 
     // A valve that lets the charge out: one breath, no bursts, and the shaft coasts freely.
@@ -454,11 +458,11 @@ TEST(engine_synth_blower) {
     s.intake_on = true, s.intake = Intake::DirectStreet, s.plastic = true, s.unequal = true, s.turbo_on = true;
     const Take t = take(v8, b, s);
     CHECK(t.bursts == 0 && near(t.boost, 0.42, 1e-4));
-    CHECK(near(rms(t.direct), 0.082857, 4e-5) && near(rms(t.direct, 76800, 96000), 0.028810, 4e-5));
-    const double direct[] = {-0.020302, -0.148552, -0.001923, 0.052590, 0.027248, 0.045940, 0.046419, 0.071034};
+    CHECK(near(rms(t.direct), 0.081573, 4e-5) && near(rms(t.direct, 76800, 96000), 0.025988, 4e-5));
+    const double direct[] = {-0.018202, -0.148489, -0.001923, 0.048846, 0.026261, 0.032357, 0.045857, 0.070657};
     CHECK(matches(t.direct, direct, 8e-5));
-    CHECK(near(rms(t.out), 0.144163, 2e-4));
-    const double out[] = {-0.00593, -0.25099, -0.10055, -0.00964, -0.02882, 0.19333, -0.02933, 0.03204};
+    CHECK(near(rms(t.out), 0.143133, 2e-4));
+    const double out[] = {-0.00383, -0.25093, -0.10055, -0.01338, -0.02980, 0.17975, -0.02989, 0.03166};
     CHECK(matches(t.out, out, 8e-4));
 }
 
@@ -529,8 +533,8 @@ TEST(engine_synth_rotary) {
     Sound s;
     s.intake_on = true, s.intake = Intake::PortRace, s.runner = 0.3;
     const Take t = take(two, b, s);
-    CHECK(near(rms(t.direct), 0.057207, 4e-5) && near(rms(t.direct, 52000, 76800), 0.067681, 5e-5));
-    const double direct[] = {0.038559, 0.085099, -0.012240, -0.045565, -0.003048, -0.000161, -0.049272, -0.024266};
+    CHECK(near(rms(t.direct), 0.056461, 4e-5) && near(rms(t.direct, 52000, 76800), 0.067681, 5e-5));
+    const double direct[] = {0.031376, 0.085068, -0.012240, -0.041634, -0.001533, -0.002701, -0.048683, -0.023869};
     CHECK(matches(t.direct, direct, 1e-4));
     // Chambers that are not three to a rotor count as cylinders.
     Layout odd = two;
