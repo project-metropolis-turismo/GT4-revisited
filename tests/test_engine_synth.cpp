@@ -473,10 +473,10 @@ TEST(engine_synth_lobed_blower) {
     Sound s;
     s.turbo_on = true, s.handover = 3000;
     const Take beside = take(four(), b, s);
-    CHECK(near(beside.boost, 0.85941, 1e-4) && near(rms(beside.direct), 0.058836, 4e-5) && near(rms(beside.direct, 76800, 96000), 0.037758, 4e-5));
-    const double direct[] = {-0.002503, 0.031402, 0.016830, -0.022436, 0.053480, 0.066530, 0.005331, -0.000022};
+    CHECK(near(beside.boost, 0.85941, 1e-4) && near(rms(beside.direct), 0.058694, 4e-5) && near(rms(beside.direct, 76800, 96000), 0.037758, 4e-5));
+    const double direct[] = {0.000972, 0.031402, 0.016830, -0.022436, 0.053480, 0.066530, 0.005331, -0.000022};
     CHECK(matches(beside.direct, direct, 8e-5));
-    CHECK(near(rms(beside.out), 0.097743, 2e-4));
+    CHECK(near(rms(beside.out), 0.097653, 2e-4));
     // Under the handover's revs the valve stays shut and the blower is heard to the end.
     s.handover = 8000;
     CHECK(rms(take(four(), b, s).direct, 125000, 144000) > 1.5 * rms(beside.direct, 125000, 144000));

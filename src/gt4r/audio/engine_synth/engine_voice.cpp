@@ -44,6 +44,9 @@ constexpr Lobes kRoad{2, 1.39, 1.2, 0.05, 0.9, 1, 0, true, 0.2, 3, {{{350, 90, 0
 // go when the throttle has been under it for kClutchHolds seconds. It is up to speed in some kClutchBites seconds and runs
 // down in kClutchCoasts.
 constexpr double kClutchOver = 0.5, kClutchHolds = 4, kClutchBites = 0.08, kClutchCoasts = 0.3;
+// Near idle, with the throttle all but shut, a blower has hardly any air to push: it keeps kRestingLeft of its pressure up
+// to kRestingFrom rpm, and all of it from kRestingTo rpm or as soon as the throttle is kRestingOpen.
+constexpr double kRestingLeft = 0.02, kRestingFrom = 2000, kRestingTo = 3500, kRestingOpen = 0.35;
 // With a turbo beside it, a blower is let round by a valve: it opens over the sound's handover revs, once the turbo gives
 // kBypassOver times what the blower does, and shuts again when the turbo falls back to it or the revs fall kBypassUnder
 // short. The valve takes kBypassMoves seconds, and the blower, still turned by the crank, loses kBypassShare of the
@@ -408,7 +411,9 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
             wanted_ = charge > kClutchOver ? kClutchHolds : std::max(0.0, wanted_ - n / rate);
             const bool held = !lobes->clutch || wanted_ > 0;
             turning_ = lobes->clutch ? turning_ + ((held ? 1 : 0) - turning_) * (1 - std::exp(-n / rate / (held ? kClutchBites : kClutchCoasts))) : 1;
-            const double over = 1 + turning_ * (lobes->press > 0 ? lobes->press : b.boost) * (0.12 + 0.88 * std::sqrt(std::max(0.0, charge))) * (1 - goes) * std::min(1.0, rpm / 3500);
+            const double part = std::max(0.0, charge) / kRestingOpen;
+            const double works = std::min(1.0, kRestingLeft + (1 - kRestingLeft) * std::max(clamp((rpm - kRestingFrom) / (kRestingTo - kRestingFrom), 0, 1), part * part));
+            const double over = 1 + works * turning_ * (lobes->press > 0 ? lobes->press : b.boost) * (0.12 + 0.88 * std::sqrt(std::max(0.0, charge))) * (1 - goes) * std::min(1.0, rpm / 3500);
             const double gain = lobes->level * s.blower_volume * std::pow(std::max(0.2, rpm / 4000), -lobes->calms);
             lobed_.run(direct, n, *lobes, (turning_ * (rpm / 60) * lobes->pockets()) / rate, over, gain, asked_.data(), white_.data());
         }
