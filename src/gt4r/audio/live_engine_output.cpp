@@ -6,6 +6,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace gt4r::audio {
 
@@ -17,10 +18,26 @@ constexpr float kVoiceGain = gt3r::VoiceMixer::kOutputTrim * 120.0f / 127.0f;
 } // namespace
 
 LiveEngineOutput::LiveEngineOutput(std::shared_ptr<LiveEngine> engine, LiveEngineHost host) : engine_(std::move(engine)), host_(std::move(host)) {
-    open();
+    if (host_.tap) {
+        host_.tap->outputs_.push_back(this);
+        follow();
+    } else open();
 }
 
-LiveEngineOutput::~LiveEngineOutput() { close(); }
+LiveEngineOutput::~LiveEngineOutput() {
+    if (host_.tap) std::erase(host_.tap->outputs_, this);
+    close();
+}
+
+void LiveEngineTap::add(s16* out, size_t frames) {
+    if (frames == 0) return;
+    buffer_.resize(frames * 2);
+    for (LiveEngineOutput* o : outputs_) {
+        o->engine_->render(buffer_.data(), int(frames));
+        const float gain = 32768.0f * o->volume_ * kVoiceGain;
+        for (size_t i = 0; i < frames * 2; ++i) out[i] = s16(std::clamp(std::lround(float(out[i]) + buffer_[i] * gain), -32768L, 32767L));
+    }
+}
 
 void SDLCALL LiveEngineOutput::feed(void* user, SDL_AudioStream* stream, int additional, int) {
     auto* self = static_cast<LiveEngineOutput*>(user);
@@ -51,6 +68,11 @@ void LiveEngineOutput::close() {
 }
 
 void LiveEngineOutput::follow() {
+    const float volume = host_.effects_volume ? std::clamp(host_.effects_volume(), 0.0f, 1.0f) : 1.0f;
+    if (host_.tap) {
+        volume_ = volume;
+        return;
+    }
     if (!stream_) {
         if (--wait_ <= 0) open();
         return;
@@ -60,7 +82,6 @@ void LiveEngineOutput::follow() {
         open();
         if (!stream_) return;
     }
-    const float volume = host_.effects_volume ? std::clamp(host_.effects_volume(), 0.0f, 1.0f) : 1.0f;
     if (volume != volume_) {
         volume_ = volume;
         SDL_SetAudioStreamGain(stream_, volume * kVoiceGain);
