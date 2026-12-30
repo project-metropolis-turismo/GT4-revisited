@@ -467,19 +467,19 @@ TEST(engine_synth_blower) {
 }
 
 TEST(engine_synth_lobed_blower) {
-    // Two straight lobes a rotor, beside a turbo that takes over by 5,500 rpm; and alone on a road car.
+    // Two straight lobes a rotor, beside a turbo that takes over from 3,000 rpm; and alone on a road car.
     Build b;
     b.displacement = 1.76, b.compression = 7, b.boost = 1.5, b.turbo = true, b.blower = Blower::Roots2Up;
     Sound s;
-    s.turbo_on = true, s.handover = 5500;
+    s.turbo_on = true, s.handover = 3000;
     const Take beside = take(four(), b, s);
-    CHECK(near(beside.boost, 0.85941, 1e-4) && near(rms(beside.direct), 0.050332, 4e-5) && near(rms(beside.direct, 76800, 96000), 0.016778, 4e-5));
-    const double direct[] = {-0.002503, 0.031402, 0.024031, -0.022785, 0.022439, 0.020979, 0.012335, -0.010879};
+    CHECK(near(beside.boost, 0.85941, 1e-4) && near(rms(beside.direct), 0.058836, 4e-5) && near(rms(beside.direct, 76800, 96000), 0.037758, 4e-5));
+    const double direct[] = {-0.002503, 0.031402, 0.016830, -0.022436, 0.053480, 0.066530, 0.005331, -0.000022};
     CHECK(matches(beside.direct, direct, 8e-5));
-    CHECK(near(rms(beside.out), 0.092813, 2e-4));
-    // The further the handover, the longer it is heard.
+    CHECK(near(rms(beside.out), 0.097743, 2e-4));
+    // Under the handover's revs the valve stays shut and the blower is heard to the end.
     s.handover = 8000;
-    CHECK(rms(take(four(), b, s).direct, 60000, 76800) > 1.05 * rms(beside.direct, 60000, 76800));
+    CHECK(rms(take(four(), b, s).direct, 125000, 144000) > 1.5 * rms(beside.direct, 125000, 144000));
     b.displacement = 1.587, b.compression = 8, b.boost = 0.55, b.turbo = false, b.blower = Blower::Roots2Road;
     const Take road = take(four(), b, s);
     CHECK(near(road.boost, 0.385, 1e-4) && near(rms(road.direct), 0.052860, 4e-5) && near(rms(road.direct, 76800, 96000), 0.024621, 4e-5));

@@ -164,7 +164,7 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
     s.loudness = std::clamp(s.loudness, 0.0, 0.5), s.steepen = std::clamp(s.steepen, 0.0, 3.0);
     s.exhaust_volume = std::clamp(s.exhaust_volume, 0.0, 2.0), s.turbine = std::clamp(s.turbine, 0.0, 1.0);
     s.intake_volume = std::clamp(s.intake_volume, 0.0, 2.0), s.runner = std::clamp(s.runner, 0.05, 1.0), s.suction = std::clamp(s.suction, 0.0, 2.0);
-    s.spool_volume = std::clamp(s.spool_volume, 0.0, 2.0), s.blower_volume = std::clamp(s.blower_volume, 0.0, 2.0), s.handover = std::clamp(s.handover, 4000.0, 12000.0), s.blowoff_volume = std::clamp(s.blowoff_volume, 0.0, 2.0);
+    s.spool_volume = std::clamp(s.spool_volume, 0.0, 2.0), s.blower_volume = std::clamp(s.blower_volume, 0.0, 2.0), s.handover = std::clamp(s.handover, 1000.0, 12000.0), s.blowoff_volume = std::clamp(s.blowoff_volume, 0.0, 2.0);
     s.lift_tone = std::clamp(s.lift_tone, 0.1, 4.0);
 
     // The exhaust.

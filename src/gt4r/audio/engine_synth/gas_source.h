@@ -169,6 +169,7 @@ public:
 
     const Build& build() const { return build_; }
     double boost() const { return boost_; }
+    double blown() const { return blown_; } // what a supercharger gives of it, bar
     double shaft() const { return shaft_; }
     // Two turbos in turn: the second's shaft, how far its valves are open (0..1), and how much of the boost is missing
     // until it has caught up (0..1; 0 at any other time).

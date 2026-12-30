@@ -40,9 +40,11 @@ constexpr Whine kScrew{11.2, {1, 0.25, 0.32, 0.14, 0.11, 0.1, 0.08, 0.07}, 0.25,
 constexpr double kWhineBand = 60;
 constexpr Lobes kGearedUp{2, 1.159, 1.8, 0.05, 0.9, 1.4, 0.8, 0.35, 5, {{{190, 50, 0.5}, {492, 70, 0.8}, {738, 90, 0.55}, {1230, 180, 0.55}, {2300, 900, 0.5}}}};
 constexpr Lobes kRoad{2, 1.39, 1.2, 0.05, 0.9, 1, 0, 0.2, 3, {{{350, 90, 0.9}, {545, 120, 0.5}, {1250, 250, 0.6}}}};
-// With a turbo beside it, a blower is passed by once the turbo has the engine: from these revs up to the sound's
-// handover it loses this share of its work, on the throttle and off it.
-constexpr double kHandoverFrom = 3500, kHandoverShare = 0.8;
+// With a turbo beside it, a blower is let round by a valve: it opens over the sound's handover revs, once the turbo gives
+// kBypassOver times what the blower does, and shuts again when the turbo falls back to it or the revs fall kBypassUnder
+// short. The valve takes kBypassMoves seconds, and the blower, still turned by the crank, loses kBypassShare of the
+// pressure it works against.
+constexpr double kBypassOver = 1.15, kBypassUnder = 300, kBypassMoves = 0.1, kBypassShare = 0.95;
 
 // What a burst of flutter is made of: air whistling, between a noise and a note, around the shaft's tone. The lines
 // fall at these ratios of the tone, with these weights; kWheelAir, the noise around the tone; kWheelHiss, the noise
@@ -395,7 +397,10 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
                 }
                 asked_[k] = float(sum / (0.5 * runners * wide) - 1);
             }
-            const double goes = b.turbo ? kHandoverShare * clamp((rpm - kHandoverFrom) / std::max(500.0, s.handover - kHandoverFrom), 0, 1) : 0;
+            if (!b.turbo || rpm < s.handover - kBypassUnder || (charge > 0.1 && gas_.boost() <= gas_.blown())) bypass_ = false;
+            else if (rpm >= s.handover && charge > 0.1 && gas_.boost() > kBypassOver * gas_.blown()) bypass_ = true;
+            passed_ += ((bypass_ ? 1 : 0) - passed_) * (1 - std::exp(-n / rate / kBypassMoves));
+            const double goes = kBypassShare * passed_;
             const double over = 1 + (lobes->press > 0 ? lobes->press : b.boost) * (0.12 + 0.88 * std::sqrt(std::max(0.0, charge))) * (1 - goes) * std::min(1.0, rpm / 3500);
             const double gain = lobes->level * s.blower_volume * std::pow(std::max(0.2, rpm / 4000), -lobes->calms);
             lobed_.run(direct, n, *lobes, ((rpm / 60) * lobes->pockets()) / rate, over, gain, asked_.data(), white_.data());
