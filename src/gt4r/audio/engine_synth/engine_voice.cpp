@@ -83,6 +83,7 @@ constexpr IntakeKind kIntakes[] = {
     {false, 0.8, 0, 0, 0.2, 1.1, true, 0.02, 0.025, 0.2, 1, 0.3},
     {true, 0, 3, 0, 0.26, 1, false, 0, 0.02, 0.25, 2.5, 0.12},
     {true, 0, 3, 0, 0.16, 1.2, false, 0, 0.015, 0.3, 2.5, 0.12},
+    {true, 0, 3, 0, 0.14, 0.6, false, 0, 0.015, 0.6, 2.5, 0.12, 0.28, 0.8, 3.2},
     {true, 0, 0, 0, 0.14, 1.3, false, 0, 0.015, 0, 1, 0.3},
 };
 
@@ -230,7 +231,7 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
             jet_ += fj * hp;
             const double jet = kJet * jet_ * qj * gap * std::pow(z[6], 0.75);
             // (the noise's peaks rounded)
-            direct[k] = float(direct[k] + (pulses_[k] + 1.5 * std::tanh((s.suction * s.intake_volume * kind.hiss * muffle * (kRushLevel * z[5] * air + jet)) / 1.5)));
+            direct[k] = float(direct[k] + (kind.loud * pulses_[k] + 1.5 * std::tanh((s.suction * s.intake_volume * kind.hiss * muffle * (kRushLevel * z[5] * air + jet)) / 1.5)));
         }
     }
     const double most = b.boost > 0 ? b.boost : 0, spool = most != 0 ? clamp(gas_.boost() / most, 0, 1) : 0;

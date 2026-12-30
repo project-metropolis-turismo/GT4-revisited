@@ -36,6 +36,7 @@ enum class Intake {
     DirectRace,
     ThrottlesStreet,  // a throttle for each cylinder, in an air box
     ThrottlesBox,     // the same with short runners, as on a race engine
+    ThrottlesLong,    // in a long air box that rings
     ThrottlesRace,    // open trumpets
 };
 const IntakeKind& intake_kind(Intake intake);

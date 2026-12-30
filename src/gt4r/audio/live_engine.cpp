@@ -151,7 +151,7 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
     real("steepen", s.steepen), flag("exhaust", s.exhaust_on), real("exhaust_volume", s.exhaust_volume), real("turbine", s.turbine);
     choice("crossed", {"none", "balance", "x"}, crossed), choice("lift", {"recirculating", "valve", "flutter"}, lift);
     flag("intake", s.intake_on), real("intake_volume", s.intake_volume);
-    choice("intake_kind", {"carburetor", "carburetors", "port_street", "port_race", "direct_street", "direct_race", "throttles_street", "throttles_box", "throttles_race"}, intake);
+    choice("intake_kind", {"carburetor", "carburetors", "port_street", "port_race", "direct_street", "direct_race", "throttles_street", "throttles_box", "throttles_long", "throttles_race"}, intake);
     real("runner", s.runner), flag("unequal", s.unequal), flag("plastic", s.plastic), real("suction", s.suction);
     flag("chargers", s.turbo_on), real("spool_volume", s.spool_volume);
     s.blower_volume = s.spool_volume; // (a file without its own has one volume for both)

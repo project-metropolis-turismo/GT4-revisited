@@ -13,6 +13,7 @@ constexpr double kThrottle = 1.1e-3; // m2 of throttle for each liter of engine
 constexpr double kDull = 0.5;        // how much of a wave's top the runner's walls take on one pass (of what their filter would)
 constexpr double kKeep[2] = {0.95, 0.9}; // what a wave keeps on one pass of a metal runner, of a plastic one
 constexpr double kEnd = 0.4;         // the note over which a runner's end lets a wave out rather than send it back, against a plain pipe's
+constexpr double kLong = 3000;       // Hz: over it a long air box soaks up the wave between its ends
 constexpr double kWalls = 120;       // Hz: under it a plenum's or an air box's walls let nothing through
 constexpr double kLeak = 0.012;      // what a shut throttle still lets through, of its full opening
 
@@ -74,6 +75,11 @@ void IntakePipes::run(float* heard, float* ref, float* air, float* opened, float
     const bool shared = fill1 > 0;
     const double shell = shared ? o.shell : 1;
     const double a_hp = 1 - std::exp((-2 * kPi * kWalls) / rate); // (walls hold back the lowest notes)
+    // (a long air box: the wave comes back after twice its length, its filter's lag taken off)
+    const double a_long = 1 - std::exp((-2 * kPi * kLong) / rate);
+    const double trip = kind.length > 0 ? std::max(2.0, std::min(double(kLine - 3), (2 * kind.length * rate) / kC - rate / (2 * kPi * kLong))) : 0;
+    const int trips = int(trip);
+    const double tripped = trip - trips;
     for (int k = 0; k < n; k++) {
         const double rpm = o.rpm0 + ((o.rpm1 - o.rpm0) * k) / n, omega = (rpm * kPi) / 30;
         ph += rpm / (60 * gas.turns() * rate);
@@ -177,7 +183,15 @@ void IntakePipes::run(float* heard, float* ref, float* air, float* opened, float
         if (shared) {
             hp_[0] += a_hp * (near - hp_[0]);
             hp_[1] += a_hp * (near - hp_[0] - hp_[1]);
-            heard[k] = float((from - was) * rate + shell * (near - hp_[0] - hp_[1]));
+            double inside = near - hp_[0] - hp_[1];
+            if (trip > 0) {
+                const int at = (w - trips) & mask;
+                const double back = ends_[at] + tripped * (double(ends_[(at - 1) & mask]) - ends_[at]);
+                soaked_ += a_long * (back - soaked_);
+                inside += kind.rings * soaked_;
+                ends_[w] = float(inside);
+            }
+            heard[k] = float((from - was) * rate + shell * inside);
         } else heard[k] = float(near);
         was = from;
         ref[k] = float(std::sqrt(r2));

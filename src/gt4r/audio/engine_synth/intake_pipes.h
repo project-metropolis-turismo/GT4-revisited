@@ -28,12 +28,14 @@ namespace gt4r::audio::engine_synth {
 // noise against a plain throttle body's; tick: injectors heard. No two runners of a manifold are alike: split, how
 // far its two branches (every other cylinder to fire) differ in length, and vary, each runner from the next. shell:
 // how much of the mouths' own sound comes through a plenum's or an air box's walls. neck: the air box's way in, its
-// bore against the throttle's and its length (m).
+// bore against the throttle's and its length (m). length: m from end to end of an air box long enough to ring (0: not);
+// rings: how much of the wave between its ends comes back; loud: how loud such an intake is against any other.
 struct IntakeKind {
     bool each;
     double plenum, box, filter, runner, hiss;
     bool tick;
     double split, vary, shell, neck_bore, neck_length;
+    double length = 0, rings = 0, loud = 1;
 };
 
 // How much of its full opening a throttle gives for the pedal's 0..1.
@@ -76,6 +78,8 @@ private:
     std::array<int, kMax> chamber_{}; // a rotary: which chamber each rotor's port is open to (-1: none yet)
     double plenum_ = 0, box_ = 0, snorkel_ = 0, was_ = 0, opening_ = -1, ph_ = -1;
     double hp_[2] = {0, 0};
+    std::array<float, kLine> ends_{}; // a long air box: the wave between its ends
+    double soaked_ = 0;
 };
 
 } // namespace gt4r::audio::engine_synth

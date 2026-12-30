@@ -353,6 +353,12 @@ TEST(engine_synth_intake) {
     CHECK(near(rms(t.out), 0.125793, 2e-4));
     const double out[] = {0.01055, -0.00270, 0.05178, 0.06280, -0.01482, 0.21331, -0.08536, -0.09263};
     CHECK(matches(t.out, out, 8e-4));
+    // The same in a long air box that rings.
+    s.intake = Intake::ThrottlesLong;
+    const Take rung = take(four(), b, s);
+    CHECK(near(rms(rung.direct), 0.196599, 5e-5) && near(rms(rung.direct, 76800, 96000), 0.022084, 5e-5));
+    const double box[] = {-0.069506, 0.077544, 0.296033, 0.020424, 0.002058, -0.012673, -0.268146, -0.017701};
+    CHECK(matches(rung.direct, box, 1e-4));
     // With the intake off the voice gives none of it, and the exhaust is what it was.
     s.intake_on = false;
     const Take quiet = take(four(), b, s);
