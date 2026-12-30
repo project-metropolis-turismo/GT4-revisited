@@ -1,6 +1,7 @@
 #include "gt4r/video/video_recorder.h"
 
 #include "audio/voice_mixer.h"
+#include "gt4r/audio/live_engine_output.h"
 #include "base/log.h"
 
 #include <algorithm>
@@ -119,7 +120,7 @@ bool VideoRecorder::start(int w, int h) {
 #endif
 }
 
-void VideoRecorder::frame(SDL_Renderer* renderer, gt3r::VoiceMixer* voices) {
+void VideoRecorder::frame(SDL_Renderer* renderer, gt3r::VoiceMixer* voices, audio::LiveEngineTap* live) {
     if (failed_) return;
     SDL_Surface* shot = SDL_RenderReadPixels(renderer, nullptr);
     SDL_Surface* rgba = shot ? SDL_ConvertSurface(shot, SDL_PIXELFORMAT_RGBA32) : nullptr;
@@ -143,6 +144,7 @@ void VideoRecorder::frame(SDL_Renderer* renderer, gt3r::VoiceMixer* voices) {
     // The frame's 60th of a second of sound, so that sound and picture keep step.
     sfx_buf_.assign(size_t(kSamplesPerFrame) * 2, 0);
     if (voices) voices->mix(sfx_buf_.data(), size_t(kSamplesPerFrame));
+    if (live) live->add(sfx_buf_.data(), size_t(kSamplesPerFrame));
     sfx_.write(sfx_buf_.data(), sfx_buf_.size());
     ++frames_;
     if (realtime_) pace();

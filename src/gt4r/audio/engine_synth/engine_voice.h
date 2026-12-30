@@ -10,6 +10,7 @@
 #include "gt4r/audio/engine_synth/exhaust_pipe.h"
 #include "gt4r/audio/engine_synth/gas_source.h"
 #include "gt4r/audio/engine_synth/intake_pipes.h"
+#include "gt4r/audio/engine_synth/lobed_blower.h"
 #include "gt4r/audio/engine_synth/note_edits.h"
 #include "gt4r/audio/engine_synth/rng.h"
 
@@ -36,6 +37,7 @@ enum class Intake {
     DirectRace,
     ThrottlesStreet,  // a throttle for each cylinder, in an air box
     ThrottlesBox,     // the same with short runners, as on a race engine
+    ThrottlesLong,    // in a long air box that rings
     ThrottlesRace,    // open trumpets
 };
 const IntakeKind& intake_kind(Intake intake);
@@ -72,6 +74,7 @@ struct Sound {
     bool turbo_on = false;
     double spool_volume = 0.5;   // the turbo's whistle
     double blower_volume = 0.5;  // a supercharger's whine
+    double handover = 4500;      // rpm over which a turbo beside a supercharger can take the engine over from it
     double blowoff_volume = 0.5; // the charge let go when the throttle shuts on boost
     double lift_tone = 1;        // the flutter's pitch, against the turbo's whistle (under 1: deeper)
 };
@@ -134,7 +137,11 @@ private:
     static constexpr int kMax = IntakePipes::kMax;
     IntakePipes pipes_;
     double phase_ = 0; // the gas simulation's turning as the block began
-    std::vector<float> noise_, heard_, ref_, air_, opened_, drop_, pulses_;
+    LobedBlower lobed_;
+    bool bypass_ = false; // the valve that lets the air round a blower with a turbo beside it, and how far open it is
+    double passed_ = 0;
+    double wanted_ = 0, turning_ = 0; // s: how much longer a blower's clutch holds, and how near the crank's speed it turns
+    std::vector<float> noise_, heard_, ref_, air_, opened_, drop_, pulses_, asked_, white_;
     std::array<double, kMax> lengths_{}, weights_{}, spread_{}, branch_{}, place_{};
     std::array<int, kMax> ways_{};
     double tick_ = 0, heard_mean_ = 1e-9, ref_mean_ = 1e-9, jet_ = 0;

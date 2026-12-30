@@ -456,6 +456,21 @@ Each bank of a car is paired or not by itself. A pair takes up to four voices wh
 players' voices have the layer players' priority (their level), so with none free the quieter cars' go first
 (`[audio] voices` raises the 46). Tested without a disc: `sound_race_off_load_banks`.
 
+Mod cars can name ENGN files in `[sounds]`. Revisited selects these by car label and the equipped muffler.
+For exhaust it tries the specific muffler, then the mod's general exhaust and finally the fitted parts' numbered
+bank. Two cars sharing a sound number can use different banks. The editor and `gt4tool soundpack` write
+48 kHz layers (pitch 0x1000) with a silent lead-in, a loop-start frame and a repeating final frame. The same
+layer player previews them and plays them in a race.
+
+For per-car effects the loader checks each recording. At grid setup the game converts just the cars in use
+to mono 44.1 kHz PS-ADPCM, the note driver's middle C. Cars share one bank per source path and playback mode
+(loop or single note) for the race. The driver's usual priority, pitch, camera gains and event timing apply.
+The simulation and mixer never read the source recordings. The original game's effect programs are shared
+across cars, so a disc writer would need a policy for conflicting per-car effects.
+
+A future disc writer would need to allocate a free sound number for a distinct set of banks and populate
+its reachable normal and turbo variants, including the donor files for omitted entries.
+
 ### The layer players [P] (`audio/layer_player.*`)
 
 The driver has 24 players of 0x58 bytes at 0x64FBF8 (US 1.01), stepped 60 times a second by
@@ -767,13 +782,13 @@ rotary pass over); then `name = value` lines (`#` starts a comment, unknown name
 | `angles`, `sides`, `strength`, `header` | one figure a cylinder (1 to 16): when it fires in the two turns of a cycle (degrees), which side's pipe it feeds (from 1), its strength against the others, its header's length (m). `sides`, `strength` and `header` may be left out (1, 1, 0.5) |
 | `pipe`, `burble`, `lopsided` | the collector's pipe (m), how often a cylinder fires with the fuel cut, how much fainter every second side is heard |
 | `displacement`, `ratio`, `valves`, `cam`, `compression` | liters, bore / stroke, valves a cylinder (2..5), the cam (0 mild .. 1 wild), the compression ratio |
-| `boost`, `turbo`, `turbos`, `turbo_size`, `turbo_blades`, `blower` | bar over the air's, 0 or 1, how many, a turbo's size (0: from the displacement and the boost; 1 is a compressor wheel 60 mm across, the size going with its area), the wheel's long blades (6 when not given), whose passing is the whistle, `none` / `roots` / `roots2` / `screw` |
+| `boost`, `turbo`, `turbos`, `turbo_size`, `turbo_blades`, `blower` | bar over the air's, 0 or 1, how many, a turbo's size (0: from the displacement and the boost; 1 is a compressor wheel 60 mm across, the size going with its area), the wheel's long blades (6 when not given), whose passing is the whistle, `none` / `roots` / `roots2` / `screw`, or one with two straight lobes made lobe by lobe (`engine_synth::LobedBlower`): `roots2up` (beside a turbo), `roots2road` (with a clutch: it turns once the throttle is over half open, and for 4 s after) |
 | `rotors`, `ports` | a rotary: how many rotors (0: pistons), its `angles` and the rest then one figure a chamber, three to a rotor and rotor by rotor, a cycle of 720 degrees being three turns of the shaft; its `displacement` is what it takes in two turns. Its ports (`engine_synth::port_timing`): `side` (all in the side housings), `periphery` (the exhaust through the rotor's housing), `bridge`, `race` (tuned ones, which lope at idle) |
 | `turbo_second`, `turbo_dip` | two turbos in turn (`engine_synth::Second`): the revs where the second joins (0: both work at once), and how deep the boost falls for a moment as it does, 0 .. 1 (0.6 when not given) |
 | `jitter`, `uneven`, `top`, `edge`, `low`, `air`, `steepen`, `far_side`, `apart`, `turbine`, `crossed` | how the exhaust's pulses are heard (`engine_synth::Sound`); `crossed`: `none` / `balance` / `x` |
 | `loudness`, `off`, `exhaust`, `exhaust_volume` | the level at the rev limit with the throttle open (of full scale), the share of it with the throttle shut, the exhaust on (1) or off, its level |
 | `intake`, `intake_kind`, `intake_volume`, `runner`, `unequal`, `plastic`, `suction` | the intake's own sound: on (1) or off; `carburetor`, `carburetors`, `port_street`, `port_race`, `direct_street`, `direct_race`, `throttles_street`, `throttles_box`, `throttles_race`; its level; a runner's length (m); and so on |
-| `chargers`, `spool_volume`, `blowoff_volume`, `lift`, `lift_tone` | a turbo's whistle and a supercharger's whine: on (1) or off, their level; what a lift of the throttle on boost gives (`recirculating`, `valve`, `flutter`), its level and pitch |
+| `chargers`, `spool_volume`, `blower_volume`, `handover`, `blowoff_volume`, `lift`, `lift_tone` | a turbo's whistle and a supercharger's whine: on (1) or off, their levels; the revs over which a turbo beside a supercharger can take the engine over from it (4500 when not given); what a lift of the throttle on boost gives (`recirculating`, `valve`, `flutter`), its level and pitch |
 | `exhaust_length`, `exhaust_diameter`, `converters`, `silencers`, `shape`, `bends`, `metal` | the exhaust as built (`engine_synth::PipeSpec`): m, m, 0..2, three of `none` / `through` / `chamber` / `resonator` from the middle to the tail, `plain` / `step` / `megaphone` / `narrow`, how many bends, `steel` / `worn` / `titanium` |
 | `edit_1` .. `edit_4` | a note of the whole sound lowered, raised or taken out (`engine_synth::NoteEdits`): the note, its change (dB, -40 .. 12; -40 takes it out), `narrow` / `medium` / `wide`, and `fixed` (the note in Hz) or `revs` (in times a turn of the crank, going with the revs): `edit_1 = 2 -12 medium revs` |
 | `volume` | the sound's level against a bank's samples at full scale (1) |
@@ -820,8 +835,10 @@ the center of the panner feeds the mixer's: a tunnel is heard on the live sound 
 
 A video export takes the mixer's sound, which this stream is no part of: while the game captures one
 (`gt3r::AudioEngine::capturing`) the car plays its two banks, and the live sound again after it.
+A recorded run (`--record`, `video/video_recorder.h`) opens no device: the recorder takes the live sound a frame at a
+time and adds it to the mixer's, at the level it plays at (`LiveEngineTap`).
 
-Not done: a video's own sound has the banks, not the live sound; the tools' and tests' sound rendered to
+Not done: a video export has the banks, not the live sound; the tools' and tests' sound rendered to
 memory (`render.h`) does not have it. Tested without a disc: `engine_synth_*` (each part against the same engines'
 figures in the reference implementation the code follows), `live_engine_*`.
 

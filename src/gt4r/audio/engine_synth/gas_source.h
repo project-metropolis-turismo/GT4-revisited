@@ -65,7 +65,7 @@ enum class Chop { Short, Messy, Long, Angry };
 // How much of a chop is there at these revs and this throttle, 0..1.
 double chopped_at(double chop, double rpm, double charge);
 
-enum class Blower { None, Roots, Roots2, Screw, Roots2Up };
+enum class Blower { None, Roots, Roots2, Screw, Roots2Up, Roots2Road };
 
 // The engine as built: displacement (liters), ratio (bore / stroke), valves (2..5 a cylinder), cam (0 mild .. 1
 // wild), compression, boost (bar over the air's at full throttle; 0 without a charger), turbo (the exhaust goes
@@ -169,6 +169,7 @@ public:
 
     const Build& build() const { return build_; }
     double boost() const { return boost_; }
+    double blown() const { return blown_; } // what a supercharger gives of it, bar
     double shaft() const { return shaft_; }
     // Two turbos in turn: the second's shaft, how far its valves are open (0..1), and how much of the boost is missing
     // until it has caught up (0..1; 0 at any other time).

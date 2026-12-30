@@ -27,6 +27,10 @@ class VoiceMixer;
 
 namespace gt4r {
 
+namespace audio {
+class LiveEngineTap;
+}
+
 class VideoRecorder {
 public:
     static constexpr int kFps = 60;
@@ -39,8 +43,8 @@ public:
     VideoRecorder& operator=(const VideoRecorder&) = delete;
 
     // After the frame is drawn, before it is presented: the frame, and its 60th of a second of sound from `voices` (null:
-    // silence).
-    void frame(SDL_Renderer* renderer, gt3r::VoiceMixer* voices);
+    // silence), with the live engine sounds of `live` in it (null: none).
+    void frame(SDL_Renderer* renderer, gt3r::VoiceMixer* voices, audio::LiveEngineTap* live = nullptr);
     void finish();
     int frames() const { return frames_; }
     bool realtime() const { return realtime_; }

@@ -12,6 +12,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -83,6 +84,8 @@ TEST(live_engine_file) {
     const auto apart = audio::parse_live_engine(std::string(kFour) + "spool_volume = 0.3\nblower_volume = 0.9\nchop = 0.5\nchop_kind = angry\nidles = 1600\n", &why);
     CHECK(geared && geared->sound.blower_volume == 0.3 && apart && apart->sound.spool_volume == 0.3 && apart->sound.blower_volume == 0.9 && apart->sound.chop == 0.5 && apart->sound.bursts == audio::engine_synth::Chop::Angry && apart->sound.idles == 1600 && geared->sound.chop == 0);
     CHECK(geared && geared->build.turbo && geared->build.blower == audio::engine_synth::Blower::Roots2Up);
+    const auto road = audio::parse_live_engine(std::string(kFour) + "boost = 0.5\nblower = roots2road\nhandover = 6000\n", &why);
+    CHECK(road && road->build.blower == audio::engine_synth::Blower::Roots2Road && road->sound.handover == 6000 && geared->sound.handover == 4500);
     const auto turn = audio::parse_live_engine(std::string(kFour) + "boost = 0.8\nturbo = 1\nturbos = 2\nturbo_second = 4500\nturbo_dip = 0.9\n", &why);
     CHECK(turn && turn->build.second == 4500 && turn->build.dip == 0.9 && all->build.second == 0);
     CHECK(all->sound.jitter == 0.2 && all->sound.sides == 0.8 && all->sound.apart == 1.7 && all->sound.crossed == audio::engine_synth::Crossed::X);
@@ -615,20 +618,68 @@ TEST(live_engine_captured_race) {
         CHECK(r.live && r.exhaust_gain == 0 && race.live_engine() == live && live->levels().exhaust_left > 0);
 
         // By its label a car has its own file, the one for its muffler where there is one; without one, its bank's.
-        const auto first = [&](const std::string& label, int muffler) {
+        const auto first = [&](const std::string& label, int muffler, const std::string& own = {}) {
             audio::RaceSound other(vfs, mixer, driver, nullptr, audio::RaceSoundTables::flat());
             other.enable_live_engine({[] { return u32(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK); }, [] { return 1.0f; }, [] { return false; }});
             audio::CarSoundFiles files;
             files.id = 1, files.muffler = muffler, files.engine = "sound/engine/00001";
+            files.exhaust = "sound/normal" + std::to_string(muffler) + "/00001", files.mod_exhaust = own;
             other.add_car(label, files);
             return other.live_engine_path();
         };
         CHECK(first("one", 0) == "sound/live/one/0" && first("one", 1) == "sound/live/one/0" && first("one", 2) == "sound/live/one/2");
         CHECK(first("two", 0) == "sound/normal0_live/00001" && first("two", 1).empty());
+        // (a mod car with a bank of its own keeps it, unless a live sound has its label)
+        const std::string own = (mods / "m/files/sound/normal1/00001").string();
+        CHECK(first("two", 0, own).empty() && first("one", 0, own) == "sound/live/one/0");
     }
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
     fs::remove_all(mods);
+}
+
+// A recorded run's live engine sound: no device is opened, and the recorder's samples are the engine's own, a frame at a
+// time, added to what is there at the effects volume and held to 16 bits.
+TEST(live_engine_recorded) {
+    const auto spec = audio::parse_live_engine(kFour);
+    CHECK(spec.has_value());
+    if (!spec) return;
+    const auto tap = std::make_shared<audio::LiveEngineTap>();
+    const auto taken = std::make_shared<audio::LiveEngine>(*spec), alone = std::make_shared<audio::LiveEngine>(*spec);
+    float volume = 1;
+    bool device_asked = false;
+    audio::engine_synth::Running running;
+    running.rpm0 = running.rpm1 = 4000, running.load = 1, running.charge = 1;
+    const audio::LiveEngine::Levels levels{0.5f, 0.5f, 0.5f, 0.5f};
+    constexpr size_t kFrame = 800;
+    constexpr float kGain = gt3r::VoiceMixer::kOutputTrim * 120.0f / 127.0f * 32768.0f;
+    std::vector<s16> out(kFrame * 2);
+    std::vector<float> want(kFrame * 2);
+    {
+        audio::LiveEngineOutput output(taken, {[&] { return device_asked = true, u32(0); }, [&] { return volume; }, {}, tap});
+        CHECK(output.ok());
+        int wrong = 0, loudest = 0;
+        for (int f = 0; f < 60; ++f) {
+            volume = f < 30 ? 1.0f : 0.5f;
+            output.follow();
+            taken->set(running, levels), alone->set(running, levels);
+            std::fill(out.begin(), out.end(), s16(100));
+            tap->add(out.data(), kFrame);
+            alone->render(want.data(), int(kFrame));
+            for (size_t i = 0; i < out.size(); ++i) {
+                const long w = std::clamp(std::lround(100.0f + want[i] * kGain * volume), -32768L, 32767L);
+                wrong += std::abs(int(out[i]) - int(w)) > 1;
+                loudest = std::max(loudest, std::abs(int(out[i]) - 100));
+            }
+        }
+        CHECK(wrong == 0 && loudest > 500);
+        CHECK(!device_asked);
+        CHECK(taken->rendered() == 60 * kFrame);
+    }
+    // (its race over, nothing is added)
+    std::fill(out.begin(), out.end(), s16(7));
+    tap->add(out.data(), kFrame);
+    CHECK(std::all_of(out.begin(), out.end(), [](s16 v) { return v == 7; }));
 }
 
 // A car with a mod's off-load banks and a live engine sound: the live sound stands in for the off-load banks too.

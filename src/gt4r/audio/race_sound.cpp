@@ -131,7 +131,8 @@ void RaceSound::attach_live(CarSound& car, const std::string& label, int sold) {
     if (!live_host_ || !cars_.empty() || !car.loaded()) return;
     // (a file under the car's label is this car's alone; one beside its bank is every car's that shares the bank)
     std::vector<std::string> paths = live_engine_files(label, car.files().muffler);
-    paths.push_back(live_engine_file(car.files().exhaust));
+    if (car.files().mod_engine.empty() && car.files().mod_exhaust.empty()) // (a mod car with sounds of its own keeps them)
+        paths.push_back(live_engine_file(car.files().exhaust));
     std::string path;
     for (const std::string& p : paths)
         if (!p.empty() && vfs_.exists(p)) {
@@ -165,7 +166,7 @@ bool RaceSound::add_car(const std::string& label, const CarSoundFiles& files) { 
 bool RaceSound::add_car(const std::string& label, const CarSoundFiles& files, int sold) {
     auto s = std::make_unique<CarSound>(vfs_, mixer_, &driver_, library_);
     s->set_mix(mix_);
-    s->share_banks(banks_);
+    s->share_banks(banks_, effect_cache_);
     const bool ok = s->load(files);
     if (!ok) LOG_WARN("Race sound: no engine sound for %s", label.c_str());
     attach_live(*s, label, sold);
@@ -177,7 +178,7 @@ bool RaceSound::add_car(const std::string& label, const CarSoundFiles& files, in
 bool RaceSound::add_car(int sound_id, int variant) {
     auto s = std::make_unique<CarSound>(vfs_, mixer_, &driver_, library_);
     s->set_mix(mix_);
-    s->share_banks(banks_);
+    s->share_banks(banks_, effect_cache_);
     const bool ok = s->load(sound_id, variant);
     attach_live(*s, std::string(), -1);
     cars_.push_back(std::move(s));

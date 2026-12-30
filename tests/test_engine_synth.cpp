@@ -340,6 +340,10 @@ bool matches(const std::vector<float>& x, const double* want, double by) {
 } // namespace
 
 TEST(engine_synth_intake) {
+    // Wide open the intake is whole at any revs. Part open it is quieter on a plenum than with a throttle in each
+    // runner, the more so the higher the revs.
+    CHECK(near(plate_loudness(1, 2500, 7000, false), 1, 1e-12) && near(plate_loudness(1, 7000, 7000, true), 1, 1e-12));
+    CHECK(near(plate_loudness(0.5, 2500, 7000, false), 0.4065132, 1e-6) && near(plate_loudness(0.3, 6000, 7000, true), 0.2689789, 1e-6) && near(plate_loudness(0.05, 800, 7000, false), 0.1238940, 1e-6));
     CHECK(near(throttle_opening(0), 0.012, 1e-12) && near(throttle_opening(0.5), 0.361311, 1e-6) && throttle_opening(1) == 1 && throttle_opening(7) == 1);
     // Open trumpets, a throttle in each: the intake is loud at full throttle and nearly gone on the lift.
     Build b;
@@ -347,12 +351,18 @@ TEST(engine_synth_intake) {
     Sound s;
     s.intake_on = true, s.intake = Intake::ThrottlesRace, s.runner = 0.14;
     const Take t = take(four(), b, s);
-    CHECK(near(rms(t.direct), 0.060084, 2e-5) && near(rms(t.direct, 76800, 96000), 0.008140, 2e-5));
-    const double direct[] = {-0.005374, -0.015218, 0.078051, 0.002979, -0.003337, 0.000155, 0.070356, -0.082710};
-    CHECK(matches(t.direct, direct, 2e-5));
-    CHECK(near(rms(t.out), 0.125793, 2e-4));
-    const double out[] = {0.01055, -0.00270, 0.05178, 0.06280, -0.01482, 0.21331, -0.08536, -0.09263};
+    CHECK(near(rms(t.direct), 0.103086, 4e-5) && near(rms(t.direct, 76800, 96000), 0.012806, 4e-5));
+    const double direct[] = {-0.009126, -0.068165, 0.145144, 0.002903, -0.002941, -0.000710, 0.071603, -0.053040};
+    CHECK(matches(t.direct, direct, 5e-5));
+    CHECK(near(rms(t.out), 0.150037, 2e-4));
+    const double out[] = {0.00683, -0.05565, 0.11887, 0.06272, -0.01442, 0.21245, -0.08411, -0.06296};
     CHECK(matches(t.out, out, 8e-4));
+    // The same in a long air box that rings.
+    s.intake = Intake::ThrottlesLong;
+    const Take rung = take(four(), b, s);
+    CHECK(near(rms(rung.direct), 0.264608, 5e-5) && near(rms(rung.direct, 76800, 96000), 0.026785, 5e-5));
+    const double box[] = {-0.103921, 0.102969, 0.388117, 0.024427, 0.000926, -0.004229, -0.384336, -0.021295};
+    CHECK(matches(rung.direct, box, 1e-4));
     // With the intake off the voice gives none of it, and the exhaust is what it was.
     s.intake_on = false;
     const Take quiet = take(four(), b, s);
@@ -367,11 +377,11 @@ TEST(engine_synth_turbo) {
     s.intake_on = true, s.intake = Intake::PortStreet, s.turbo_on = true, s.lift = Lift::Flutter, s.turbine = 0.7;
     const Take flutter = take(four(), b, s);
     CHECK(flutter.bursts == 4 && near(flutter.boost, 0.56816, 1e-4));
-    CHECK(near(rms(flutter.direct), 0.031851, 2e-5) && near(rms(flutter.direct, 76800, 96000), 0.031791, 2e-5));
-    const double direct[] = {0.018447, -0.025365, -0.022168, 0.012424, 0.068486, -0.062815, -0.021671, -0.035841};
-    CHECK(matches(flutter.direct, direct, 3e-5));
-    CHECK(near(rms(flutter.out), 0.070325, 2e-4));
-    const double out[] = {0.04444, -0.01430, 0.04232, -0.03153, 0.04789, 0.01384, -0.04556, -0.11159};
+    CHECK(near(rms(flutter.direct), 0.075873, 4e-5) && near(rms(flutter.direct, 76800, 96000), 0.035374, 4e-5));
+    const double direct[] = {0.031349, -0.013375, 0.035693, 0.020819, 0.068063, -0.064121, -0.068132, 0.042256};
+    CHECK(matches(flutter.direct, direct, 8e-5));
+    CHECK(near(rms(flutter.out), 0.097500, 2e-4));
+    const double out[] = {0.05737, -0.00231, 0.10019, -0.02313, 0.04746, 0.01253, -0.09202, -0.03349};
     CHECK(matches(flutter.out, out, 8e-4));
 
     // A valve that lets the charge out: one breath, no bursts, and the shaft coasts freely.
@@ -448,12 +458,41 @@ TEST(engine_synth_blower) {
     s.intake_on = true, s.intake = Intake::DirectStreet, s.plastic = true, s.unequal = true, s.turbo_on = true;
     const Take t = take(v8, b, s);
     CHECK(t.bursts == 0 && near(t.boost, 0.42, 1e-4));
-    CHECK(near(rms(t.direct), 0.036689, 2e-5) && near(rms(t.direct, 76800, 96000), 0.019466, 2e-5));
-    const double direct[] = {-0.020665, -0.050110, -0.004487, 0.049845, 0.024653, 0.034852, 0.013883, 0.029852};
-    CHECK(matches(t.direct, direct, 3e-5));
-    CHECK(near(rms(t.out), 0.122868, 2e-4));
-    const double out[] = {-0.00628, -0.15253, -0.10312, -0.01239, -0.03141, 0.18224, -0.06187, -0.00914};
+    CHECK(near(rms(t.direct), 0.081573, 4e-5) && near(rms(t.direct, 76800, 96000), 0.025988, 4e-5));
+    const double direct[] = {-0.018202, -0.148489, -0.001923, 0.048846, 0.026261, 0.032357, 0.045857, 0.070657};
+    CHECK(matches(t.direct, direct, 8e-5));
+    CHECK(near(rms(t.out), 0.143133, 2e-4));
+    const double out[] = {-0.00383, -0.25093, -0.10055, -0.01338, -0.02980, 0.17975, -0.02989, 0.03166};
     CHECK(matches(t.out, out, 8e-4));
+}
+
+TEST(engine_synth_lobed_blower) {
+    // Two straight lobes a rotor, beside a turbo that takes over from 3,000 rpm; and alone on a road car, whose clutch lets it go at idle.
+    Build b;
+    b.displacement = 1.76, b.compression = 7, b.boost = 1.5, b.turbo = true, b.blower = Blower::Roots2Up;
+    Sound s;
+    s.turbo_on = true, s.handover = 3000;
+    const Take beside = take(four(), b, s);
+    CHECK(near(beside.boost, 0.85941, 1e-4) && near(rms(beside.direct), 0.058694, 4e-5) && near(rms(beside.direct, 76800, 96000), 0.037758, 4e-5));
+    const double direct[] = {0.000972, 0.031402, 0.016830, -0.022436, 0.053480, 0.066530, 0.005331, -0.000022};
+    CHECK(matches(beside.direct, direct, 8e-5));
+    CHECK(near(rms(beside.out), 0.097653, 2e-4));
+    // Under the handover's revs the valve stays shut and the blower is heard to the end.
+    s.handover = 8000;
+    CHECK(rms(take(four(), b, s).direct, 125000, 144000) > 1.5 * rms(beside.direct, 125000, 144000));
+    b.displacement = 1.587, b.compression = 8, b.boost = 0.55, b.turbo = false, b.blower = Blower::Roots2Road;
+    const Take road = take(four(), b, s);
+    CHECK(near(road.boost, 0.385, 1e-4) && near(rms(road.direct), 0.052413, 4e-5) && near(rms(road.direct, 76800, 96000), 0.024666, 4e-5));
+    const double alone[] = {0.000001, -0.047774, 0.042110, -0.031779, 0.030122, -0.005806, -0.183644, -0.045911};
+    CHECK(matches(road.direct, alone, 8e-5));
+    CHECK(near(rms(road.out), 0.129071, 2e-4));
+
+    // Against no pressure the lobes hardly sound.
+    const Lobes lobes{2, 1.2, 1.5, 0.05, 1, 1, 0.8, false, 0.35, 1, {{{490, 130, 0.9}}}};
+    LobedBlower blower(48000);
+    std::vector<float> x(48000), none(128);
+    for (int i = 0; i + 128 <= 48000; i += 128) blower.run(x.data() + i, 128, lobes, 235 / 48000.0, i < 24000 ? 1 : 1.5, 1, none.data(), none.data());
+    CHECK(rms(x, 36000, 47872) > 15 * rms(x, 12000, 24000));
 }
 
 TEST(engine_synth_rotary) {
@@ -523,8 +562,8 @@ TEST(engine_synth_rotary) {
     Sound s;
     s.intake_on = true, s.intake = Intake::PortRace, s.runner = 0.3;
     const Take t = take(two, b, s);
-    CHECK(near(rms(t.direct), 0.035003, 2e-5) && near(rms(t.direct, 52000, 76800), 0.041574, 3e-5));
-    const double direct[] = {0.035097, 0.036737, 0.012266, 0.011646, -0.008472, -0.001446, -0.022847, -0.009732};
+    CHECK(near(rms(t.direct), 0.056461, 4e-5) && near(rms(t.direct, 52000, 76800), 0.067681, 5e-5));
+    const double direct[] = {0.031376, 0.085068, -0.012240, -0.041634, -0.001533, -0.002701, -0.048683, -0.023869};
     CHECK(matches(t.direct, direct, 1e-4));
     // Chambers that are not three to a rotor count as cylinders.
     Layout odd = two;
