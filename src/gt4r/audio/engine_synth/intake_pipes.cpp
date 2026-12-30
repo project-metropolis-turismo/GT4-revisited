@@ -77,7 +77,9 @@ void IntakePipes::run(float* heard, float* ref, float* air, float* opened, float
     const double a_hp = 1 - std::exp((-2 * kPi * kWalls) / rate); // (walls hold back the lowest notes)
     // (a long air box: the wave comes back after twice its length, its filter's lag taken off)
     const double a_long = 1 - std::exp((-2 * kPi * kLong) / rate);
-    const double trip = kind.length > 0 ? std::max(2.0, std::min(double(kLine - 3), (2 * kind.length * rate) / kC - rate / (2 * kPi * kLong))) : 0;
+    // (a plenum's length goes with the engine's size)
+    const double length = kind.plenum != 0 ? kind.length * std::cbrt(liters / 3) : kind.length;
+    const double trip = kind.length > 0 ? std::max(2.0, std::min(double(kLine - 3), (2 * length * rate) / kC - rate / (2 * kPi * kLong))) : 0;
     const int trips = int(trip);
     const double tripped = trip - trips;
     for (int k = 0; k < n; k++) {
