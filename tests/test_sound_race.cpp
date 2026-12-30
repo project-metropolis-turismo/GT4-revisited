@@ -1465,3 +1465,29 @@ TEST(sound_race_around_volumes) {
     const audio::RaceMix::Around tires{1, 1, 1, 0.5f};
     CHECK(tires.of(audio::SoundChannel::OnSkill) == 0.5f && tires.of(audio::SoundChannel::OffSkill) == 0.5f && tires.of(audio::SoundChannel::OnRoad) == 1);
 }
+
+TEST(sound_race_course_volume) {
+    // The course's own level, on a made-up section: one emitter in the air's list, heard at its point's weight.
+    Bytes crss(0x80, 0);
+    const auto word = [&](size_t at, u32 v) { std::memcpy(crss.data() + at, &v, 4); };
+    const auto number = [&](size_t at, float v) { std::memcpy(crss.data() + at, &v, 4); };
+    std::memcpy(crss.data(), "CRSS", 4);
+    word(0x14, 0x28);
+    for (size_t list = 1; list < 5; ++list) word(0x14 + 4 * list, 0x30); // (an empty list)
+    word(0x28, 1), word(0x2C, 0x34), word(0x34, 1);
+    number(0x34 + 0x3C, 0.6f);
+    gt3r::Vfs vfs(nullptr);
+    gt3r::VoiceMixer mixer;
+    audio::SoundDriver driver(mixer);
+    audio::RaceSound sound(vfs, mixer, driver, nullptr, audio::RaceSoundTables::flat());
+    sound.set_course(crss, nullptr);
+    CHECK(sound.course().emitters(audio::CourseSound::Air) == 1);
+    const auto air = [&](float course) {
+        sound.set_around({1, 1, 1, 1, course});
+        for (int i = 0; i < 200; ++i) sound.update(std::span<const audio::CarSoundState>{}, audio::SoundListener{}, 0);
+        return sound.report().ambience[audio::CourseSound::Air];
+    };
+    const float game = air(1), half = air(0.5f), off = air(0);
+    CHECK(game > 0.1f && near(half, 0.5f * game, 1e-5) && off == 0);
+    CHECK(near(air(1), game, 1e-5));
+}

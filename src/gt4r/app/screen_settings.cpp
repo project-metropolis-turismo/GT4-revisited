@@ -601,6 +601,7 @@ private:
         rows_.slider("Road volume", s.around.road, 0, 1, 0.05f, settings::percent, [set](float v) { set([&](auto& n) { n.around.road = v; }); });
         rows_.slider("Gear whine volume", s.around.whine, 0, 1, 0.05f, settings::percent, [set](float v) { set([&](auto& n) { n.around.whine = v; }); });
         rows_.slider("Tire volume", s.around.tires, 0, 1, 0.05f, settings::percent, [set](float v) { set([&](auto& n) { n.around.tires = v; }); });
+        rows_.slider("Crowd and track volume", s.around.course, 0, 1, 0.05f, settings::percent, [set](float v) { set([&](auto& n) { n.around.course = v; }); });
         rows_.choice("Rear audio", {"Stereo", "PS2 surround (requires decoder)"}, s.rear_cue, [set](size_t i) { set([&](auto& n) { n.rear_cue = i == 1; }); });
         rows_.choice("Sample interpolation", {"PS2 (Gaussian)", "Cubic", "Sinc (high CPU use)"}, size_t(std::clamp(s.interpolation, 0, 2)),
                      [set](size_t i) { set([&](auto& n) { n.interpolation = int(i); }); });

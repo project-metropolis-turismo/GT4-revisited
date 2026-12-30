@@ -86,8 +86,9 @@ TEST(live_engine_file) {
     CHECK(geared && geared->build.turbo && geared->build.blower == audio::engine_synth::Blower::Roots2Up);
     const auto road = audio::parse_live_engine(std::string(kFour) + "boost = 0.5\nblower = roots2road\nhandover = 6000\n", &why);
     CHECK(road && road->build.blower == audio::engine_synth::Blower::Roots2Road && road->sound.handover == 6000 && geared->sound.handover == 4500);
-    const auto calm = audio::parse_live_engine(std::string(kFour) + "wind = 0.4\ngear_whine = -1\ntires = 0.3\n", &why);
+    const auto calm = audio::parse_live_engine(std::string(kFour) + "wind = 0.4\ngear_whine = -1\ntires = 0.3\ncourse = 0.5\nraise = 2\n", &why);
     CHECK(calm && calm->wind == 0.4 && calm->gear_whine == 0 && calm->tires == 0.3 && all->wind == 1 && all->gear_whine == 1 && all->tires == 1);
+    CHECK(calm && calm->course == 0.5 && calm->raise == 1 && all->course == 1 && all->raise == 0);
     const auto turn = audio::parse_live_engine(std::string(kFour) + "boost = 0.8\nturbo = 1\nturbos = 2\nturbo_second = 4500\nturbo_dip = 0.9\n", &why);
     CHECK(turn && turn->build.second == 4500 && turn->build.dip == 0.9 && all->build.second == 0);
     CHECK(all->sound.jitter == 0.2 && all->sound.sides == 0.8 && all->sound.apart == 1.7 && all->sound.crossed == audio::engine_synth::Crossed::X);
@@ -460,6 +461,15 @@ TEST(live_engine_by_label) {
     if (!four) return;
     CHECK(near(audio::matched(*four, &bank, &bank).volume, 0.25 * std::sqrt(2.0) / 0.2, 1e-3));
     CHECK(near(audio::matched(*four, nullptr, &bank).volume, 0.25 / 0.2, 1e-3) && audio::matched(*four, nullptr, nullptr).volume == 1);
+    // Raised: a quiet car's banks (0.125) come nearer to the loud ones' 0.25, halfway in decibels or all the way; louder
+    // ones stay.
+    const auto raised = [&](const char* raise, const char* rpm) {
+        const auto spec = audio::parse_live_engine(std::string(kFour) + "level = 0.2\nlevel_rpm = " + rpm + "\nraise = " + raise + "\n");
+        return spec ? audio::matched(*spec, nullptr, &bank).volume * 0.2 : 0.0;
+    };
+    CHECK(near(raised("0", "2000"), 0.125, 1e-4) && near(raised("0.5", "2000"), 0.25 / std::sqrt(2.0), 1e-4) && near(raised("1", "2000"), 0.25, 1e-4));
+    const auto loud = audio::parse_live_engine(std::string(kFour) + "level = 0.2\nlevel_rpm = 8000\nraise = 1\n");
+    CHECK(loud && near(audio::matched(*loud, &bank, &bank).volume, 0.25 * std::sqrt(2.0) / 0.2, 1e-3));
     // A file that does not say how loud it is keeps its volume.
     const auto plain = audio::parse_live_engine(std::string(kFour) + "volume = 2\n");
     CHECK(plain && plain->level == 0 && audio::matched(*plain, &bank, &bank).volume == 2);

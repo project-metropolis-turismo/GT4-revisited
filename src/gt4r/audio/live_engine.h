@@ -39,8 +39,11 @@ struct LiveEngineSpec {
     // How loud the sound is by itself at `level_rpm` with the throttle open (rms, of full scale), for the game to bring
     // it to the loudness of the car's own banks there (matched()). 0: `volume` is all.
     double level = 0, level_rpm = 0;
-    // The game's own wind (in the car, its rush too), gear whine and tires around this car, 0 .. 1 of what they are.
-    double wind = 1, gear_whine = 1, tires = 1;
+    // How far a car whose own banks are quiet is brought up to kLoudBank: 0 not at all, 1 all the way (matched()).
+    double raise = 0;
+    // The game's own wind (in the car, its rush too), gear whine and tires around this car, and the course's ambience,
+    // 0 .. 1 of what they are.
+    double wind = 1, gear_whine = 1, tires = 1, course = 1;
 };
 
 // Reads a live engine sound's file: a first line "live engine sound 1" (2: a rotary's), then lines of "name = value" ('#' starts a
@@ -68,6 +71,9 @@ std::vector<std::string> live_engine_files(const std::string& label, int muffler
 // along the line from one to the other (revs and loudness both by their logarithms). 0 for a bank with no layers.
 double bank_loudness(const gt3r::sound::EngineBank& bank, double rpm);
 // The sound at the loudness of the car's two banks together, when its file says how loud it is by itself (level).
+// With `raise`, a loudness under kLoudBank (rms, of full scale: a loud car's two banks) comes nearer to it, by that share
+// of the way in decibels; the order of the cars stays, and one at or over it stays as it is.
+inline constexpr double kLoudBank = 0.25;
 LiveEngineSpec matched(LiveEngineSpec spec, const gt3r::sound::EngineBank* engine, const gt3r::sound::EngineBank* exhaust);
 
 // What the engine is doing, from what a car's sounds follow: the revs (both ends of the block the same), the
@@ -99,10 +105,11 @@ public:
 
     // The game's own turbo and blow-off sounds are left out for this car: the live sound makes its chargers'.
     bool own_chargers() const { return own_chargers_; }
-    // How much of the game's wind, gear whine and tires is left with this sound, 0 .. 1.
+    // How much of the game's wind, gear whine, tires and course ambience is left with this sound, 0 .. 1.
     float wind() const { return wind_; }
     float gear_whine() const { return gear_whine_; }
     float tires() const { return tires_; }
+    float course() const { return course_; }
 
     // Fills out[0 .. 2 * frames) with the sound, left and right, at kRate; full scale 1. One thread at a time (the
     // audio thread's). The revs, the levels and the Doppler factor reach what the game last set over one step of
@@ -119,7 +126,7 @@ private:
     engine_synth::EngineSound sound_;
     double volume_;
     bool own_chargers_;
-    float wind_, gear_whine_, tires_;
+    float wind_, gear_whine_, tires_, course_;
 
     mutable std::mutex mutex_;
     engine_synth::Running target_;
