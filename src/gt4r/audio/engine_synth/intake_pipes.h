@@ -29,7 +29,7 @@ namespace gt4r::audio::engine_synth {
 // far its two branches (every other cylinder to fire) differ in length, and vary, each runner from the next. shell:
 // how much of the mouths' own sound comes through a plenum's or an air box's walls. neck: the air box's way in, its
 // bore against the throttle's and its length (m). length: m from end to end of an air box long enough to ring (0: not);
-// rings: how much of the wave between its ends comes back; loud: how loud such an intake is against any other.
+// rings: how much of the wave between its ends comes back (an open trumpet's own mouth: under 0, as it is open at one end); loud: how loud such an intake is against any other.
 struct IntakeKind {
     bool each;
     double plenum, box, filter, runner, hiss;

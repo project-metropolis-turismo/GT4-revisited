@@ -347,17 +347,17 @@ TEST(engine_synth_intake) {
     Sound s;
     s.intake_on = true, s.intake = Intake::ThrottlesRace, s.runner = 0.14;
     const Take t = take(four(), b, s);
-    CHECK(near(rms(t.direct), 0.060084, 2e-5) && near(rms(t.direct, 76800, 96000), 0.008140, 2e-5));
-    const double direct[] = {-0.005374, -0.015218, 0.078051, 0.002979, -0.003337, 0.000155, 0.070356, -0.082710};
-    CHECK(matches(t.direct, direct, 2e-5));
-    CHECK(near(rms(t.out), 0.125793, 2e-4));
-    const double out[] = {0.01055, -0.00270, 0.05178, 0.06280, -0.01482, 0.21331, -0.08536, -0.09263};
+    CHECK(near(rms(t.direct), 0.100159, 4e-5) && near(rms(t.direct, 76800, 96000), 0.013456, 4e-5));
+    const double direct[] = {-0.008082, -0.068115, 0.145144, 0.002877, -0.003629, -0.001135, 0.063023, -0.054083};
+    CHECK(matches(t.direct, direct, 5e-5));
+    CHECK(near(rms(t.out), 0.148354, 2e-4));
+    const double out[] = {0.00788, -0.05560, 0.11887, 0.06270, -0.01511, 0.21202, -0.09269, -0.06401};
     CHECK(matches(t.out, out, 8e-4));
     // The same in a long air box that rings.
     s.intake = Intake::ThrottlesLong;
     const Take rung = take(four(), b, s);
-    CHECK(near(rms(rung.direct), 0.196599, 5e-5) && near(rms(rung.direct, 76800, 96000), 0.022084, 5e-5));
-    const double box[] = {-0.069506, 0.077544, 0.296033, 0.020424, 0.002058, -0.012673, -0.268146, -0.017701};
+    CHECK(near(rms(rung.direct), 0.258022, 5e-5) && near(rms(rung.direct, 76800, 96000), 0.028983, 5e-5));
+    const double box[] = {-0.091179, 0.102840, 0.388117, 0.026623, 0.002842, -0.016601, -0.351418, -0.019986};
     CHECK(matches(rung.direct, box, 1e-4));
     // With the intake off the voice gives none of it, and the exhaust is what it was.
     s.intake_on = false;

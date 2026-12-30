@@ -192,7 +192,17 @@ void IntakePipes::run(float* heard, float* ref, float* air, float* opened, float
                 ends_[w] = float(inside);
             }
             heard[k] = float((from - was) * rate + shell * inside);
-        } else heard[k] = float(near);
+        } else {
+            double inside = near;
+            if (trip > 0) {
+                const int at = (w - trips) & mask;
+                const double back = ends_[at] + tripped * (double(ends_[(at - 1) & mask]) - ends_[at]);
+                soaked_ += a_long * (back - soaked_);
+                inside += kind.rings * soaked_;
+                ends_[w] = float(inside);
+            }
+            heard[k] = float(inside);
+        }
         was = from;
         ref[k] = float(std::sqrt(r2));
         air[k] = float((a2 / breathing) * (a2 / breathing));
