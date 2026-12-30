@@ -223,9 +223,11 @@ struct RaceMix {
         float wind = 1.0f;  // the wind's bank and, seen from the car, the cabin's rush
         float road = 1.0f;  // the road's roar
         float whine = 1.0f; // the gearbox's whine
+        float tires = 1.0f; // the tires' squeal, and their slides on loose ground
         bool operator==(const Around&) const = default;
         float of(SoundChannel c) const {
-            return c == SoundChannel::Wind || c == SoundChannel::InCar ? wind : c == SoundChannel::OnRoad ? road : c == SoundChannel::GearWhine ? whine : 1.0f;
+            return c == SoundChannel::Wind || c == SoundChannel::InCar ? wind : c == SoundChannel::OnRoad ? road : c == SoundChannel::GearWhine ? whine :
+                   c == SoundChannel::OnSkill || c == SoundChannel::OffSkill ? tires : 1.0f;
         }
     } around;
 };

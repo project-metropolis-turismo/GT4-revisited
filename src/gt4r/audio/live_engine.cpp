@@ -211,8 +211,8 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
     }
 
     real("volume", spec.volume), real("level", spec.level), real("level_rpm", spec.level_rpm);
-    real("wind", spec.wind), real("gear_whine", spec.gear_whine);
-    spec.wind = std::clamp(spec.wind, 0.0, 1.0), spec.gear_whine = std::clamp(spec.gear_whine, 0.0, 1.0);
+    real("wind", spec.wind), real("gear_whine", spec.gear_whine), real("tires", spec.tires);
+    spec.wind = std::clamp(spec.wind, 0.0, 1.0), spec.gear_whine = std::clamp(spec.gear_whine, 0.0, 1.0), spec.tires = std::clamp(spec.tires, 0.0, 1.0);
     spec.volume = std::clamp(spec.volume, 0.0, 16.0);
     spec.level = std::clamp(spec.level, 0.0, 16.0), spec.level_rpm = std::clamp(spec.level_rpm, 0.0, 30000.0);
     if (!bad.empty()) return fail(bad + ": not read");
@@ -302,7 +302,7 @@ engine_synth::Running live_running(const CarSoundState& car) {
 
 LiveEngine::LiveEngine(const LiveEngineSpec& spec)
     : sound_(kRate, spec.layout, spec.build, spec.sound, spec.pipe, 7, spec.edits), volume_(spec.volume),
-      own_chargers_(spec.sound.turbo_on && sound_.voice().gas().build().boost > 0), wind_(float(spec.wind)), gear_whine_(float(spec.gear_whine)) {}
+      own_chargers_(spec.sound.turbo_on && sound_.voice().gas().build().boost > 0), wind_(float(spec.wind)), gear_whine_(float(spec.gear_whine)), tires_(float(spec.tires)) {}
 
 void LiveEngine::set(const engine_synth::Running& running, const Levels& levels, float doppler) {
     std::lock_guard lock(mutex_);
