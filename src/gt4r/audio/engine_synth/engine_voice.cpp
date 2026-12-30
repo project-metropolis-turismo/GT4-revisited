@@ -29,17 +29,20 @@ constexpr double kWhistleTwice = 1.1, kWhistleRush = 0.2;
 // ring around the note, the rest pure; level, against the exhaust's at 6000 rpm and full throttle; grows, how it
 // grows with the revs; shut, what is left with the throttle shut. A Roots blower carries the air round in lobes, a
 // screw blower squeezes it between two screws; a Roots blower with two straight lobes a rotor turns slowly and
-// gives a buzz just off the firing note of a four, which beats with it; the same lobes geared up sing far over it.
-// gives: with a turbo beside it, the blower is passed by once the turbo has the engine: the share it loses between
-// from and to rpm, on the throttle and off it.
+// gives a buzz just off the firing note of a four, which beats with it. Blowers with two straight lobes geared up are
+// made lobe by lobe instead (lobed_blower.h).
 struct Whine {
-    double per, parts[8], air, level, grows, shut, gives = 0, from = 0, to = 1;
+    double per, parts[8], air, level, grows, shut;
 };
 constexpr Whine kRoots{12.45, {1, 0.28, 0.16, 0.11, 0.08, 0.06, 0.05, 0.04}, 0.3, 0.64, 0.8, 0.5};
 constexpr Whine kRoots2{2.072, {1, 0.8, 0.5, 0.45, 0.35, 0.22, 0.14, 0.13}, 0.3, 0.64, 0.8, 0.5};
-constexpr Whine kRoots2Up{4.637, {1, 0.71, 0.79, 0.71, 0.35, 0.28, 0.25, 0.22}, 0.3, 1.2, 0.5, 0.4, 0.8, 3500, 6000};
 constexpr Whine kScrew{11.2, {1, 0.25, 0.32, 0.14, 0.11, 0.1, 0.08, 0.07}, 0.25, 0.56, 0.8, 0.7};
 constexpr double kWhineBand = 60;
+constexpr Lobes kGearedUp{2, 1.159, 1.8, 0.05, 0.9, 1.4, 0.8, 0.35, 5, {{{190, 50, 0.5}, {492, 70, 0.8}, {738, 90, 0.55}, {1230, 180, 0.55}, {2300, 900, 0.5}}}};
+constexpr Lobes kRoad{2, 1.39, 1.2, 0.05, 0.9, 1, 0, 0.2, 3, {{{350, 90, 0.9}, {545, 120, 0.5}, {1250, 250, 0.6}}}};
+// With a turbo beside it, a blower is passed by once the turbo has the engine: from these revs up to the sound's
+// handover it loses this share of its work, on the throttle and off it.
+constexpr double kHandoverFrom = 3500, kHandoverShare = 0.8;
 
 // What a burst of flutter is made of: air whistling, between a noise and a note, around the shaft's tone. The lines
 // fall at these ratios of the tone, with these weights; kWheelAir, the noise around the tone; kWheelHiss, the noise
@@ -126,7 +129,7 @@ void Leveler::process(const float* in, double want, double pace, float* out, int
 }
 
 EngineVoice::EngineVoice(double rate, const Layout& layout, const Build& build, const Sound& sound, std::uint32_t seed)
-    : rate_(rate), rng_(seed), sound_(sound), gas_(rate, layout, build, rng_), pipes_(rate) {
+    : rate_(rate), rng_(seed), sound_(sound), gas_(rate, layout, build, rng_), pipes_(rate), lobed_(rate) {
     // Which runners are the longer ones.
     for (int i = 0; i < kMax; i++) spread_[i] = Rng(77 + i).uniform();
     // The manifold's branch each cylinder is on (every other one to fire), and each one's place along its side of
@@ -137,7 +140,7 @@ EngineVoice::EngineVoice(double rate, const Layout& layout, const Build& build, 
     std::stable_sort(order.begin(), order.begin() + count, [this](int a, int b) { return gas_.at(a) < gas_.at(b); });
     for (int turn = 0; turn < count; turn++) branch_[order[turn]] = turn % 2 ? 1 : -1;
     for (int i = 0; i < count; i++) place_[i] = seen[gas_.side_of(i)]++;
-    for (auto* v : {&noise_, &heard_, &ref_, &air_, &opened_, &drop_, &pulses_}) v->resize(1024);
+    for (auto* v : {&noise_, &heard_, &ref_, &air_, &opened_, &drop_, &pulses_, &asked_, &white_}) v->resize(1024);
 }
 
 void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double charge, double limit) {
@@ -148,7 +151,7 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
     double* z = zi_;
     std::fill(direct, direct + n, 0.0f);
     if (int(noise_.size()) < n)
-        for (auto* v : {&noise_, &heard_, &ref_, &air_, &opened_, &drop_, &pulses_}) v->resize(n);
+        for (auto* v : {&noise_, &heard_, &ref_, &air_, &opened_, &drop_, &pulses_, &asked_, &white_}) v->resize(n);
     if (s.intake_on) {
         const IntakeKind& kind = intake_kind(s.intake);
         // (one cylinder against half a liter: the larger, the lower the air's noise sounds)
@@ -280,12 +283,11 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
         }
         // (a supercharger's whine: its rotors turn with the crank, so its note follows the revs exactly, and it is
         // as loud as the engine is fast and the throttle open; with the throttle shut the air goes round it)
-        const Whine* whiner = b.blower == Blower::Roots ? &kRoots : b.blower == Blower::Roots2 ? &kRoots2 : b.blower == Blower::Screw ? &kScrew : b.blower == Blower::Roots2Up ? &kRoots2Up : nullptr;
+        const Whine* whiner = b.blower == Blower::Roots ? &kRoots : b.blower == Blower::Roots2 ? &kRoots2 : b.blower == Blower::Screw ? &kScrew : nullptr;
+        const Lobes* lobes = b.blower == Blower::Roots2Up ? &kGearedUp : b.blower == Blower::Roots2Road ? &kRoad : nullptr;
         const double whine_turn = whiner ? std::min(0.2, ((rpm / 60) * whiner->per) / rate) : 0;
-        const double goes = whiner && b.turbo ? whiner->gives * clamp((rpm - whiner->from) / (whiner->to - whiner->from), 0, 1) : 0;
         const double whine = whiner ? whiner->level * s.blower_volume * std::pow(std::min(1.2, rpm / 6000), whiner->grows) *
-                                          (whiner->shut + (1 - whiner->shut) * std::sqrt(std::max(0.0, charge))) *
-                                          (1 - goes)
+                                          (whiner->shut + (1 - whiner->shut) * std::sqrt(std::max(0.0, charge)))
                                     : 0;
         const double hr = std::exp((-kPi * kWhineBand) / rate), ha = 2 * hr * std::cos(2 * kPi * whine_turn);
         const double hg = std::sin(2 * kPi * whine_turn) * std::sqrt((4 * kPi * kWhineBand) / rate) / 0.577;
@@ -323,6 +325,7 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
                     if ((h + 1) * whine_turn < 0.45) note += whiner->parts[h] * std::sin(2 * kPi * (h + 1) * whine_);
                 v += whine * ((1 - whiner->air) * note + whiner->air * 1.41 * hg * air);
             }
+            if (lobes) white_[k] = float(w);
             if (blow_ > 0.003) {
                 // (a band of noise that falls in pitch as it dies away)
                 const double a_band = pole(1200 + 2600 * std::exp(-blow_age_ / (0.12 * rate)), rate);
@@ -378,6 +381,24 @@ void EngineVoice::others(float* direct, int n, double rpm0, double rpm1, double 
                 }
             }
             direct[k] = float(direct[k] + v);
+        }
+        if (lobes) {
+            // What the engine asks of the blower that feeds it: each cylinder's gulp in turn, against their mean.
+            const double turns = rpm / (120 * rate), wide = 0.3;
+            const int runners = gas_.runners();
+            for (int k = 0; k < n; k++) {
+                double sum = 0;
+                for (int i = 0; i < runners; i++) {
+                    double x = phase_ + k * turns - gas_.at(i) - 0.5;
+                    x -= std::floor(x);
+                    if (x < wide) x = std::sin((kPi * x) / wide), sum += x * x;
+                }
+                asked_[k] = float(sum / (0.5 * runners * wide) - 1);
+            }
+            const double goes = b.turbo ? kHandoverShare * clamp((rpm - kHandoverFrom) / std::max(500.0, s.handover - kHandoverFrom), 0, 1) : 0;
+            const double over = 1 + (lobes->press > 0 ? lobes->press : b.boost) * (0.12 + 0.88 * std::sqrt(std::max(0.0, charge))) * (1 - goes) * std::min(1.0, rpm / 3500);
+            const double gain = lobes->level * s.blower_volume * std::pow(std::max(0.2, rpm / 4000), -lobes->calms);
+            lobed_.run(direct, n, *lobes, ((rpm / 60) * lobes->pockets()) / rate, over, gain, asked_.data(), white_.data());
         }
     }
 }

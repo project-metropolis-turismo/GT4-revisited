@@ -466,6 +466,35 @@ TEST(engine_synth_blower) {
     CHECK(matches(t.out, out, 8e-4));
 }
 
+TEST(engine_synth_lobed_blower) {
+    // Two straight lobes a rotor, beside a turbo that takes over by 5,500 rpm; and alone on a road car.
+    Build b;
+    b.displacement = 1.76, b.compression = 7, b.boost = 1.5, b.turbo = true, b.blower = Blower::Roots2Up;
+    Sound s;
+    s.turbo_on = true, s.handover = 5500;
+    const Take beside = take(four(), b, s);
+    CHECK(near(beside.boost, 0.85941, 1e-4) && near(rms(beside.direct), 0.050332, 4e-5) && near(rms(beside.direct, 76800, 96000), 0.016778, 4e-5));
+    const double direct[] = {-0.002503, 0.031402, 0.024031, -0.022785, 0.022439, 0.020979, 0.012335, -0.010879};
+    CHECK(matches(beside.direct, direct, 8e-5));
+    CHECK(near(rms(beside.out), 0.092813, 2e-4));
+    // The further the handover, the longer it is heard.
+    s.handover = 8000;
+    CHECK(rms(take(four(), b, s).direct, 60000, 76800) > 1.05 * rms(beside.direct, 60000, 76800));
+    b.displacement = 1.587, b.compression = 8, b.boost = 0.55, b.turbo = false, b.blower = Blower::Roots2Road;
+    const Take road = take(four(), b, s);
+    CHECK(near(road.boost, 0.385, 1e-4) && near(rms(road.direct), 0.052860, 4e-5) && near(rms(road.direct, 76800, 96000), 0.024621, 4e-5));
+    const double alone[] = {0.000918, 0.003817, -0.008928, -0.097477, 0.008910, 0.017638, 0.085726, -0.110959};
+    CHECK(matches(road.direct, alone, 8e-5));
+    CHECK(near(rms(road.out), 0.129328, 2e-4));
+
+    // Against no pressure the lobes hardly sound.
+    const Lobes lobes{2, 1.2, 1.5, 0.05, 1, 1, 0.8, 0.35, 1, {{{490, 130, 0.9}}}};
+    LobedBlower blower(48000);
+    std::vector<float> x(48000), none(128);
+    for (int i = 0; i + 128 <= 48000; i += 128) blower.run(x.data() + i, 128, lobes, 235 / 48000.0, i < 24000 ? 1 : 1.5, 1, none.data(), none.data());
+    CHECK(rms(x, 36000, 47872) > 15 * rms(x, 12000, 24000));
+}
+
 TEST(engine_synth_rotary) {
     // Two rotors, three chambers each, through each kind of port.
     const Layout two{{0, 240, 480, 120, 360, 600}, {1, 1, 1, 1, 1, 1}, {1.05, 1.04, 1.06, 0.95, 0.94, 0.96}, {0.4, 0.4, 0.4, 0.52, 0.52, 0.52}, 2.2, 0.6, 0, 2};

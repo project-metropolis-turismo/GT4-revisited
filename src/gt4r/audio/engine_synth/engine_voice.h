@@ -10,6 +10,7 @@
 #include "gt4r/audio/engine_synth/exhaust_pipe.h"
 #include "gt4r/audio/engine_synth/gas_source.h"
 #include "gt4r/audio/engine_synth/intake_pipes.h"
+#include "gt4r/audio/engine_synth/lobed_blower.h"
 #include "gt4r/audio/engine_synth/note_edits.h"
 #include "gt4r/audio/engine_synth/rng.h"
 
@@ -73,6 +74,7 @@ struct Sound {
     bool turbo_on = false;
     double spool_volume = 0.5;   // the turbo's whistle
     double blower_volume = 0.5;  // a supercharger's whine
+    double handover = 8000;      // rpm where a turbo beside a supercharger has the engine to itself
     double blowoff_volume = 0.5; // the charge let go when the throttle shuts on boost
     double lift_tone = 1;        // the flutter's pitch, against the turbo's whistle (under 1: deeper)
 };
@@ -135,7 +137,8 @@ private:
     static constexpr int kMax = IntakePipes::kMax;
     IntakePipes pipes_;
     double phase_ = 0; // the gas simulation's turning as the block began
-    std::vector<float> noise_, heard_, ref_, air_, opened_, drop_, pulses_;
+    LobedBlower lobed_;
+    std::vector<float> noise_, heard_, ref_, air_, opened_, drop_, pulses_, asked_, white_;
     std::array<double, kMax> lengths_{}, weights_{}, spread_{}, branch_{}, place_{};
     std::array<int, kMax> ways_{};
     double tick_ = 0, heard_mean_ = 1e-9, ref_mean_ = 1e-9, jet_ = 0;

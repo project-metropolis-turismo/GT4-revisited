@@ -65,7 +65,7 @@ enum class Chop { Short, Messy, Long, Angry };
 // How much of a chop is there at these revs and this throttle, 0..1.
 double chopped_at(double chop, double rpm, double charge);
 
-enum class Blower { None, Roots, Roots2, Screw, Roots2Up };
+enum class Blower { None, Roots, Roots2, Screw, Roots2Up, Roots2Road };
 
 // The engine as built: displacement (liters), ratio (bore / stroke), valves (2..5 a cylinder), cam (0 mild .. 1
 // wild), compression, boost (bar over the air's at full throttle; 0 without a charger), turbo (the exhaust goes
