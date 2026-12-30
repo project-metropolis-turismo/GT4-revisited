@@ -124,6 +124,10 @@ public:
     void set_options(const RaceSoundOptions& o);
     // Ours: the wind's, the road's, the gear whine's, the tires' and the course's own levels, at any time.
     void set_around(const RaceMix::Around& levels) { mix_->around = levels; }
+    // Ours: the live engine sound's levels, at any time.
+    void set_live_mix(const LiveMix& mix) {
+        if (live_) live_->set_mix(mix);
+    }
     void set_music_kind(RaceMusic kind) { kind_ = kind; }
     // The player's play list of racing music (the game's options): its next piece plays at each
     // race's start. Without one the group's pieces play in the group's order.

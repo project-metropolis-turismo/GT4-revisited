@@ -2110,6 +2110,7 @@ void RaceWorld::present(std::span<const race::CarState> cars, const audio::Sound
         const Uint64 start = SDL_GetTicksNS();
         m.sound->set_more_cameras(m.more_cameras);
         m.sound->set_around(app_.sound_settings().around);
+        m.sound->set_live_mix(app_.sound_settings().live);
         if (live && session_) m.sound->update(*session_, *camera, target);
         else if (heard) m.sound->update(*heard, *camera, target);
         else m.sound->update(cars, *camera, target);

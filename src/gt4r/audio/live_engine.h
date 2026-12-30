@@ -81,6 +81,18 @@ LiveEngineSpec matched(LiveEngineSpec spec, const gt3r::sound::EngineBank* engin
 // released), and the fuel, cut at the rev limit, through a gear change and on the overrun.
 engine_synth::Running live_running(const CarSoundState& car);
 
+// The player's own levels of a live engine sound, over the ones in its file: the whole in decibels, its parts as shares
+// of what they are there.
+struct LiveMix {
+    float decibels = 0;
+    float exhaust = 1, intake = 1; // (the intake's pulses and its air's noise together)
+    float suction = 1;             // the air's noise alone
+    float turbo = 1;               // the whistle, and the charge let go
+    float blower = 1;              // a supercharger's whine
+    bool operator==(const LiveMix&) const = default;
+};
+engine_synth::Sound mixed(engine_synth::Sound sound, const LiveMix& mix);
+
 class LiveEngine {
 public:
     static constexpr int kRate = 48000;
@@ -94,6 +106,8 @@ public:
     // One step of the game. doppler: the car's Doppler factor from the camera (1: none; held to a half .. 2): the
     // sound is heard that much higher. Any thread.
     void set(const engine_synth::Running& running, const Levels& levels, float doppler = 1.0f);
+    // The player's levels, at any time and from any thread.
+    void set_mix(const LiveMix& mix);
     // Nothing is heard until the next set().
     void silence();
     Levels levels() const;
@@ -123,6 +137,7 @@ public:
 private:
     static constexpr int kBlock = 128;
 
+    engine_synth::Sound own_; // the sound as its file has it
     engine_synth::EngineSound sound_;
     double volume_;
     bool own_chargers_;
@@ -131,6 +146,7 @@ private:
     mutable std::mutex mutex_;
     engine_synth::Running target_;
     Levels target_levels_;
+    LiveMix target_mix_;
     float target_pitch_ = 1;
     int target_reverb_mode_ = gt3r::SpuReverb::Off;
     s16 target_reverb_depth_ = 0;
@@ -143,6 +159,8 @@ private:
     int glide_ = 0, rev_glide_ = 0, stale_ = 0;
     double rpm_ = 0, load_ = 0, charge_ = 0;
     Levels held_;
+    LiveMix mix_;
+    float gain_;
     // The engine's own samples, a block at a time, and the last four of each part, read between them.
     void more(const engine_synth::Running& target);
     float exhaust_[kBlock] = {}, direct_[kBlock] = {};

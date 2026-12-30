@@ -776,3 +776,35 @@ TEST(live_engine_note_edits) {
     if (!plain || !out) return;
     for (double rpm : {3000.0, 5400.0}) CHECK(level(*plain, rpm) > 0.01 && level(*out, rpm) < 0.02 * level(*plain, rpm));
 }
+
+TEST(live_engine_player_levels) {
+    // The player's levels over the file's: as it is, sample for sample, with none; the whole in decibels; each part alone.
+    const auto spec = audio::parse_live_engine(std::string(kFour) + "volume = 0.5\nintake = 1\nintake_kind = port_street\nchargers = 1\nboost = 1.2\nturbo = 1\nblower = roots\nspool_volume = 0.6\nblower_volume = 0.6\n");
+    CHECK(spec.has_value());
+    if (!spec) return;
+    audio::engine_synth::Running running;
+    running.rpm0 = running.rpm1 = 5000, running.load = running.charge = 1, running.idle = 800, running.limit = 7000;
+    const auto heard = [&](const audio::LiveMix* mix, const audio::LiveEngine::Levels& levels, const audio::LiveMix* then = nullptr) {
+        audio::LiveEngine live(*spec);
+        if (mix) live.set_mix(*mix);
+        std::vector<float> step(2 * 800), all;
+        for (int i = 0; i < 60; ++i) {
+            if (then && i == 20) live.set_mix(*then);
+            live.set(running, levels);
+            live.render(step.data(), 800);
+            if (i >= 40) all.insert(all.end(), step.begin(), step.end());
+        }
+        return all;
+    };
+    const audio::LiveEngine::Levels pipe{0.2f, 0.2f, 0, 0}, engine{0, 0, 0.2f, 0.2f};
+    const audio::LiveMix same, quiet{.decibels = -6}, no_exhaust{.exhaust = 0}, no_direct{.intake = 0, .turbo = 0, .blower = 0}, no_whine{.blower = 0}, no_whistle{.turbo = 0};
+    const auto file_pipe = heard(nullptr, pipe), file_engine = heard(nullptr, engine);
+    CHECK(rms(file_pipe, 0) > 1e-3 && rms(file_engine, 0) > 1e-4);
+    CHECK(heard(&same, pipe) == file_pipe && heard(&same, engine) == file_engine);
+    CHECK(near(rms(heard(&quiet, pipe), 0) / rms(file_pipe, 0), std::pow(10.0, -6 / 20.0), 1e-3));
+    CHECK(rms(heard(&no_exhaust, pipe), 0) < 1e-3 * rms(file_pipe, 0) && heard(&no_exhaust, engine) == file_engine);
+    CHECK(rms(heard(&no_direct, engine), 0) < 1e-2 * rms(file_engine, 0) && heard(&no_direct, pipe) == file_pipe);
+    CHECK(heard(&no_whine, engine) != file_engine && heard(&no_whistle, engine) != file_engine);
+    // Changed as it plays.
+    CHECK(near(rms(heard(&same, pipe, &quiet), 0) / rms(file_pipe, 0), std::pow(10.0, -6 / 20.0), 2e-2));
+}
