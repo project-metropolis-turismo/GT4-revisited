@@ -12,6 +12,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -615,16 +616,20 @@ TEST(live_engine_captured_race) {
         CHECK(r.live && r.exhaust_gain == 0 && race.live_engine() == live && live->levels().exhaust_left > 0);
 
         // By its label a car has its own file, the one for its muffler where there is one; without one, its bank's.
-        const auto first = [&](const std::string& label, int muffler) {
+        const auto first = [&](const std::string& label, int muffler, const std::string& own = {}) {
             audio::RaceSound other(vfs, mixer, driver, nullptr, audio::RaceSoundTables::flat());
             other.enable_live_engine({[] { return u32(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK); }, [] { return 1.0f; }, [] { return false; }});
             audio::CarSoundFiles files;
             files.id = 1, files.muffler = muffler, files.engine = "sound/engine/00001";
+            files.exhaust = "sound/normal" + std::to_string(muffler) + "/00001", files.mod_exhaust = own;
             other.add_car(label, files);
             return other.live_engine_path();
         };
         CHECK(first("one", 0) == "sound/live/one/0" && first("one", 1) == "sound/live/one/0" && first("one", 2) == "sound/live/one/2");
         CHECK(first("two", 0) == "sound/normal0_live/00001" && first("two", 1).empty());
+        // (a mod car with a bank of its own keeps it, unless a live sound has its label)
+        const std::string own = (mods / "m/files/sound/normal1/00001").string();
+        CHECK(first("two", 0, own).empty() && first("one", 0, own) == "sound/live/one/0");
     }
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
