@@ -636,6 +636,50 @@ TEST(live_engine_captured_race) {
     fs::remove_all(mods);
 }
 
+// A recorded run's live engine sound: no device is opened, and the recorder's samples are the engine's own, a frame at a
+// time, added to what is there at the effects volume and held to 16 bits.
+TEST(live_engine_recorded) {
+    const auto spec = audio::parse_live_engine(kFour);
+    CHECK(spec.has_value());
+    if (!spec) return;
+    const auto tap = std::make_shared<audio::LiveEngineTap>();
+    const auto taken = std::make_shared<audio::LiveEngine>(*spec), alone = std::make_shared<audio::LiveEngine>(*spec);
+    float volume = 1;
+    bool device_asked = false;
+    audio::engine_synth::Running running;
+    running.rpm0 = running.rpm1 = 4000, running.load = 1, running.charge = 1;
+    const audio::LiveEngine::Levels levels{0.5f, 0.5f, 0.5f, 0.5f};
+    constexpr size_t kFrame = 800;
+    constexpr float kGain = gt3r::VoiceMixer::kOutputTrim * 120.0f / 127.0f * 32768.0f;
+    std::vector<s16> out(kFrame * 2);
+    std::vector<float> want(kFrame * 2);
+    {
+        audio::LiveEngineOutput output(taken, {[&] { return device_asked = true, u32(0); }, [&] { return volume; }, {}, tap});
+        CHECK(output.ok());
+        int wrong = 0, loudest = 0;
+        for (int f = 0; f < 60; ++f) {
+            volume = f < 30 ? 1.0f : 0.5f;
+            output.follow();
+            taken->set(running, levels), alone->set(running, levels);
+            std::fill(out.begin(), out.end(), s16(100));
+            tap->add(out.data(), kFrame);
+            alone->render(want.data(), int(kFrame));
+            for (size_t i = 0; i < out.size(); ++i) {
+                const long w = std::clamp(std::lround(100.0f + want[i] * kGain * volume), -32768L, 32767L);
+                wrong += std::abs(int(out[i]) - int(w)) > 1;
+                loudest = std::max(loudest, std::abs(int(out[i]) - 100));
+            }
+        }
+        CHECK(wrong == 0 && loudest > 500);
+        CHECK(!device_asked);
+        CHECK(taken->rendered() == 60 * kFrame);
+    }
+    // (its race over, nothing is added)
+    std::fill(out.begin(), out.end(), s16(7));
+    tap->add(out.data(), kFrame);
+    CHECK(std::all_of(out.begin(), out.end(), [](s16 v) { return v == 7; }));
+}
+
 // A car with a mod's off-load banks and a live engine sound: the live sound stands in for the off-load banks too.
 TEST(live_engine_with_off_load_banks) {
     const auto bank = [] {

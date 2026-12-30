@@ -16,6 +16,7 @@
 #include "gt4r/app/performance_hint.h"
 #include "gt4r/app/touch_top.h"
 #include "gt4r/app/unseen_window.h"
+#include "gt4r/audio/live_engine_output.h"
 #include "gt4r/video/video_recorder.h"
 #include "gt4r/audio/app_sound.h"
 #include "gt4r/audio/your_music.h"
@@ -310,6 +311,7 @@ public:
     bool leaves_race_out() const { return race_left_out_; }
     bool scripted() const { return scripted_; } // opens nothing on the screen, reads no real input (settings/run_mode.h)
     bool recording() const { return recorder_ != nullptr; } // --record: a video of the run (video/video_recorder.h)
+    const std::shared_ptr<audio::LiveEngineTap>& live_tap() const { return live_tap_; } // its live engine sounds (null: no recording)
     // A replay's video export (screen_race.cpp): the frames as fast as they draw, without vsync or the frame limit, until
     // it is set off again (the settings' put back).
     void set_unpaced(bool on);
@@ -584,6 +586,7 @@ private:
     std::vector<std::string> pictures_; // save_picture's, saved after this frame's drawing
     std::string sweep_, sweep_out_;     // --sweep <list>, --sweep-out <dir>
     std::unique_ptr<VideoRecorder> recorder_; // --record <out.mkv>: every frame and its sound (video_recorder.h)
+    std::shared_ptr<audio::LiveEngineTap> live_tap_; // the recording's live engine sounds (audio/live_engine_output.h)
     int record_frames_ = 0;             // --record-frames <n>: the recording ends after n frames (0: when the run ends)
 };
 

@@ -439,7 +439,7 @@ bool App::init(int argc, char** argv) {
                 return false;
             }
         }
-        else if (a == "--record" && has_value) recorder_ = std::make_unique<VideoRecorder>(argv[++i]);
+        else if (a == "--record" && has_value) recorder_ = std::make_unique<VideoRecorder>(argv[++i]), live_tap_ = std::make_shared<audio::LiveEngineTap>();
         else if (a == "--record-frames" && has_value) record_frames_ = std::atoi(argv[++i]);
         else if (a == "--stats" && has_value) stats_path_ = argv[++i];
         else if (a == "--fast") paced_ = false;
@@ -1049,7 +1049,7 @@ SDL_AppResult App::iterate() {
     for (const std::string& p : pictures_) save_screenshot(p);
     pictures_.clear();
     if (recorder_) {
-        recorder_->frame(renderer_, audio_ ? &audio_->voices() : nullptr);
+        recorder_->frame(renderer_, audio_ ? &audio_->voices() : nullptr, live_tap_.get());
         if (recorder_->failed() || (record_frames_ > 0 && recorder_->frames() >= record_frames_)) quit_ = true;
     }
     if (!stats_path_.empty()) write_stats(std::max(0.0, wall_ms - gpu_wait_ms_));

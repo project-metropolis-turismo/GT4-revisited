@@ -835,8 +835,10 @@ the center of the panner feeds the mixer's: a tunnel is heard on the live sound 
 
 A video export takes the mixer's sound, which this stream is no part of: while the game captures one
 (`gt3r::AudioEngine::capturing`) the car plays its two banks, and the live sound again after it.
+A recorded run (`--record`, `video/video_recorder.h`) opens no device: the recorder takes the live sound a frame at a
+time and adds it to the mixer's, at the level it plays at (`LiveEngineTap`).
 
-Not done: a video's own sound has the banks, not the live sound; the tools' and tests' sound rendered to
+Not done: a video export has the banks, not the live sound; the tools' and tests' sound rendered to
 memory (`render.h`) does not have it. Tested without a disc: `engine_synth_*` (each part against the same engines'
 figures in the reference implementation the code follows), `live_engine_*`.
 

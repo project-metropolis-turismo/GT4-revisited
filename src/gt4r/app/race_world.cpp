@@ -621,7 +621,7 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup, RaceParts kept) : app_(a
         if (setup.spec_ii) tables.set_transmission_volume(setup.spec_ii->transmission_volume);
         m.sound = std::make_unique<audio::RaceSound>(vfs, engine.voices(), sound->driver(), sound->library_ptr(), tables, music);
         // Ours: the player's car's engine made live when a mod gives it one (audio/live_engine.h).
-        m.sound->enable_live_engine({[&engine] { return u32(engine.output_device_id()); }, [&engine] { return engine.sfx_volume(); }, [&engine] { return engine.capturing(); }});
+        m.sound->enable_live_engine({[&engine] { return u32(engine.output_device_id()); }, [&engine] { return engine.sfx_volume(); }, [&engine] { return engine.capturing(); }, app.live_tap()});
         for (const WorldEntry& e : setup.entries)
             if (!m.sound->add_car(*app.db(), e.label, e.equipment ? &*e.equipment : nullptr)) LOG_WARN("Drive: no engine sound for %s", e.label.c_str());
         m.sound->set_course(course_->section(course::kSlotSound), std::make_shared<const course::Runway>(course_->road()));
