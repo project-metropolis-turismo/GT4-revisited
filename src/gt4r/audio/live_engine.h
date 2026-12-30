@@ -39,6 +39,8 @@ struct LiveEngineSpec {
     // How loud the sound is by itself at `level_rpm` with the throttle open (rms, of full scale), for the game to bring
     // it to the loudness of the car's own banks there (matched()). 0: `volume` is all.
     double level = 0, level_rpm = 0;
+    // The game's own wind (in the car, its rush too) and gear whine around this car, 0 .. 1 of what they are.
+    double wind = 1, gear_whine = 1;
 };
 
 // Reads a live engine sound's file: a first line "live engine sound 1" (2: a rotary's), then lines of "name = value" ('#' starts a
@@ -97,6 +99,9 @@ public:
 
     // The game's own turbo and blow-off sounds are left out for this car: the live sound makes its chargers'.
     bool own_chargers() const { return own_chargers_; }
+    // How much of the game's wind and gear whine is left with this sound, 0 .. 1.
+    float wind() const { return wind_; }
+    float gear_whine() const { return gear_whine_; }
 
     // Fills out[0 .. 2 * frames) with the sound, left and right, at kRate; full scale 1. One thread at a time (the
     // audio thread's). The revs, the levels and the Doppler factor reach what the game last set over one step of
@@ -113,6 +118,7 @@ private:
     engine_synth::EngineSound sound_;
     double volume_;
     bool own_chargers_;
+    float wind_, gear_whine_;
 
     mutable std::mutex mutex_;
     engine_synth::Running target_;

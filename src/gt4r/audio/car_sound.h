@@ -218,6 +218,16 @@ struct RaceMix {
     RaceSoundTables tables = RaceSoundTables::flat();
     OutputMode mode = OutputMode::Stereo;
     float master = 1.0f; // the race's effects level: the option x the mix table's x any fade
+    // Ours: the player's own levels for what stands around the engine, over the views' gains (1: the game's).
+    struct Around {
+        float wind = 1.0f;  // the wind's bank and, seen from the car, the cabin's rush
+        float road = 1.0f;  // the road's roar
+        float whine = 1.0f; // the gearbox's whine
+        bool operator==(const Around&) const = default;
+        float of(SoundChannel c) const {
+            return c == SoundChannel::Wind || c == SoundChannel::InCar ? wind : c == SoundChannel::OnRoad ? road : c == SoundChannel::GearWhine ? whine : 1.0f;
+        }
+    } around;
 };
 
 SoundView sound_view(SoundListener::Kind kind, bool target);

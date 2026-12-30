@@ -461,7 +461,10 @@ void CarSound::update(const CarSoundState& state, const SoundListener& listener,
     const RaceSoundTables& t = mix.tables;
     const RaceSoundTables::Params& k = t.params;
     const SoundView view = sound_view(listener.kind, target);
-    const auto gain = [&](SoundChannel c) { return t.view_gain(view, c); };
+    // (the player's own levels, and what a live engine sound's file leaves of the wind and the gear whine)
+    RaceMix::Around around = mix.around;
+    if (live_) around.wind *= live_->wind(), around.whine *= live_->gear_whine();
+    const auto gain = [&](SoundChannel c) { return t.view_gain(view, c) * around.of(c); };
     report_ = Report{};
     report_.view = view;
 
