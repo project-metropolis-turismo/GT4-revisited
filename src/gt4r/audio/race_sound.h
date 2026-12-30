@@ -122,6 +122,8 @@ public:
     // The course's ambience emitters (its CRSS section) and road (for the tunnels and the gates).
     void set_course(ByteSpan crss, std::shared_ptr<const course::Runway> road);
     void set_options(const RaceSoundOptions& o);
+    // Ours: the wind's, the road's and the gear whine's own levels, at any time.
+    void set_around(const RaceMix::Around& levels) { mix_->around = levels; }
     void set_music_kind(RaceMusic kind) { kind_ = kind; }
     // The player's play list of racing music (the game's options): its next piece plays at each
     // race's start. Without one the group's pieces play in the group's order.

@@ -597,6 +597,9 @@ private:
             set([&](auto& n) { n.effects = v; });
             if (audio::AppSound* sound = a->sound()) sound->menu().play("ok");
         });
+        rows_.slider("Wind volume", s.around.wind, 0, 1, 0.05f, settings::percent, [set](float v) { set([&](auto& n) { n.around.wind = v; }); });
+        rows_.slider("Road volume", s.around.road, 0, 1, 0.05f, settings::percent, [set](float v) { set([&](auto& n) { n.around.road = v; }); });
+        rows_.slider("Gear whine volume", s.around.whine, 0, 1, 0.05f, settings::percent, [set](float v) { set([&](auto& n) { n.around.whine = v; }); });
         rows_.choice("Rear audio", {"Stereo", "PS2 surround (requires decoder)"}, s.rear_cue, [set](size_t i) { set([&](auto& n) { n.rear_cue = i == 1; }); });
         rows_.choice("Sample interpolation", {"PS2 (Gaussian)", "Cubic", "Sinc (high CPU use)"}, size_t(std::clamp(s.interpolation, 0, 2)),
                      [set](size_t i) { set([&](auto& n) { n.interpolation = int(i); }); });

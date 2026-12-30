@@ -10,6 +10,7 @@
 #include "gt4r/audio/course_sound.h"
 #include "gt4r/audio/race_playlist.h"
 #include "gt4r/audio/race_sound.h"
+#include "gt4r/audio/sound_driver.h"
 #include "gt4r/audio/race_tables.h"
 #include "gt4r/audio/render.h"
 #include "gt4r/audio/sim_sound_state.h"
@@ -1406,4 +1407,59 @@ TEST(sound_race_off_load_banks) {
     // One of the pair alone: the other bank stays the game's.
     const auto engine_only = settle(true, false, 0.0f);
     CHECK(near(engine_only.exhaust_gain, stock_shut.exhaust_gain, 1e-6) && engine_only.exhaust_off_gain == 0 && near(engine_only.engine_gain, 0, 1e-3));
+}
+
+TEST(sound_race_around_volumes) {
+    // The wind's, the road's and the gear whine's own levels: each turns down its own sound and nothing else, at once.
+    // One layer over every rev, on a silent looping sample.
+    const auto bank = [] {
+        auto b = std::make_shared<gt3r::sound::EngineBank>();
+        gt3r::sound::EngineLayer l;
+        l.base_rpm = 4000, l.lo_rpm = 0, l.hi_rpm = 32767, l.volume = 0x3FFF, l.pitch = 0x1000;
+        b->layers.push_back(l);
+        Bytes data(64, 0);
+        data[1] = 0x06, data[16 + 1] = 0x02, data[32 + 1] = 0x03; // the loop's start, its body, its end
+        b->adpcm = std::make_shared<const Bytes>(std::move(data));
+        return std::shared_ptr<const gt3r::sound::EngineBank>(std::move(b));
+    }();
+    gt3r::Vfs vfs(nullptr);
+    gt3r::VoiceMixer mixer;
+    audio::SoundDriver driver(mixer);
+    auto mix = std::make_shared<audio::RaceMix>();
+    auto& k = mix->tables.params;
+    k.engine_level = k.exhaust_level = 1;
+    k.wind_gain = 1e-4f, k.wind_max = 1, k.incar_gain = 1e-4f, k.incar_max = 1;
+    k.whine_gain_lo = 0.1f, k.whine_gain_hi = 0.5f, k.whine_torque = 300;
+    auto banks = std::make_shared<audio::EngineBanks>();
+    for (const char* name : {"sound/engine/00001", "sound/normal0/00001", "sound/roadnoiz.es"}) (*banks)[name] = bank;
+    const auto heard = [&](audio::RaceMix::Around around, std::shared_ptr<audio::LiveEngine> live = nullptr) {
+        mix->around = around;
+        audio::CarSound car(vfs, mixer, &driver);
+        car.share_banks(banks);
+        car.set_mix(mix);
+        CHECK(car.load(1, 0));
+        car.set_live(live);
+        audio::CarSoundState s;
+        s.live = true, s.rpm = 6000, s.throttle = 1, s.torque_full = 3, s.torque_friction = 1, s.speed = 50, s.drag = 1;
+        s.gear_whine = true, s.clutch = 1, s.drive_torque = 200, s.gear_ratio = 2, s.low_ratio = 3, s.shaft_speed = 100;
+        s.position = {0, 0, 5};
+        for (int i = 0; i < 30; ++i) car.update(s, audio::SoundListener{}, true);
+        const audio::CarSound::Report r = car.report();
+        car.stop();
+        return r;
+    };
+    const auto game = heard({}), calm = heard({0.5f, 1, 1}), quiet = heard({1, 1, 0});
+    CHECK(game.wind_gain > 0 && game.whine > 0 && game.cabin > 0);
+    CHECK(std::fabs(calm.wind_gain - 0.5f * game.wind_gain) < 1e-5f && std::fabs(calm.cabin - 0.5f * game.cabin) < 1e-3f && calm.whine == game.whine);
+    CHECK(quiet.whine == 0 && quiet.wind_gain == game.wind_gain);
+    CHECK(calm.engine_gain == game.engine_gain && quiet.exhaust_gain == game.exhaust_gain);
+    // A live engine sound's file has its own say over the two.
+    auto spec = audio::parse_live_engine("live engine sound 1\nangles = 0 360 180 540\ndisplacement = 2\nwind = 0.5\ngear_whine = 0\n");
+    CHECK(spec.has_value());
+    if (spec) {
+        const auto own = heard({0.5f, 1, 1}, std::make_shared<audio::LiveEngine>(*spec));
+        CHECK(own.live && own.whine == 0 && std::fabs(own.wind_gain - 0.25f * game.wind_gain) < 1e-5f);
+    }
+    const audio::RaceMix::Around road{1, 0.25f, 1};
+    CHECK(road.of(audio::SoundChannel::OnRoad) == 0.25f && road.of(audio::SoundChannel::Engine) == 1 && road.of(audio::SoundChannel::Rain) == 1);
 }

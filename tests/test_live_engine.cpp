@@ -86,6 +86,8 @@ TEST(live_engine_file) {
     CHECK(geared && geared->build.turbo && geared->build.blower == audio::engine_synth::Blower::Roots2Up);
     const auto road = audio::parse_live_engine(std::string(kFour) + "boost = 0.5\nblower = roots2road\nhandover = 6000\n", &why);
     CHECK(road && road->build.blower == audio::engine_synth::Blower::Roots2Road && road->sound.handover == 6000 && geared->sound.handover == 4500);
+    const auto calm = audio::parse_live_engine(std::string(kFour) + "wind = 0.4\ngear_whine = -1\n", &why);
+    CHECK(calm && calm->wind == 0.4 && calm->gear_whine == 0 && all->wind == 1 && all->gear_whine == 1);
     const auto turn = audio::parse_live_engine(std::string(kFour) + "boost = 0.8\nturbo = 1\nturbos = 2\nturbo_second = 4500\nturbo_dip = 0.9\n", &why);
     CHECK(turn && turn->build.second == 4500 && turn->build.dip == 0.9 && all->build.second == 0);
     CHECK(all->sound.jitter == 0.2 && all->sound.sides == 0.8 && all->sound.apart == 1.7 && all->sound.crossed == audio::engine_synth::Crossed::X);

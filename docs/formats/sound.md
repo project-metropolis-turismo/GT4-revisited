@@ -792,6 +792,7 @@ rotary pass over); then `name = value` lines (`#` starts a comment, unknown name
 | `exhaust_length`, `exhaust_diameter`, `converters`, `silencers`, `shape`, `bends`, `metal` | the exhaust as built (`engine_synth::PipeSpec`): m, m, 0..2, three of `none` / `through` / `chamber` / `resonator` from the middle to the tail, `plain` / `step` / `megaphone` / `narrow`, how many bends, `steel` / `worn` / `titanium` |
 | `edit_1` .. `edit_4` | a note of the whole sound lowered, raised or taken out (`engine_synth::NoteEdits`): the note, its change (dB, -40 .. 12; -40 takes it out), `narrow` / `medium` / `wide`, and `fixed` (the note in Hz) or `revs` (in times a turn of the crank, going with the revs): `edit_1 = 2 -12 medium revs` |
 | `volume` | the sound's level against a bank's samples at full scale (1) |
+| `wind`, `gear_whine` | how much is left of the game's own wind (in the car, its rush too) and gear whine around this car, 0 .. 1 (1 when not given) |
 | `level`, `level_rpm` | how loud the sound is by itself at those revs with the throttle open (rms, of full scale): the game then multiplies `volume` by the loudness of the car's own two banks there (`matched`: each layer's rms by its volume, between two layers by the logarithms) over `level`. Without them `volume` is all |
 
 What makes the sound (`engine_synth/`): a small simulation of the gas in each cylinder gives the flow out of the exhaust
