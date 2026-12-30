@@ -604,16 +604,17 @@ void RaceSound::update(std::span<const CarSoundState> states, const SoundListene
         listeners.push_back(at);
     }
     course_.update(listeners, distances);
+    const float course = mix_->around.course * (live_ ? live_->course() : 1.0f);
     for (int c = 0; c < CourseSound::kChannels; ++c) {
         const CourseSound::Out& o = course_.channel(c);
-        const float l = std::min(o.left * master, 1.0f), r = std::min(o.right * master, 1.0f);
+        const float l = std::min(o.left * master, 1.0f) * course, r = std::min(o.right * master, 1.0f) * course;
         report_.ambience[c] = std::max(l, r);
         send(ambience_[c], l, r, o.pitch);
     }
     const float t1 = course_.tunnel1() * master, t2 = course_.tunnel2() * master;
     send(tunnel_[0], t1, 0, 1), send(tunnel_[1], 0, t1, 1);
     send(tunnel_[2], 0, t2, 1), send(tunnel_[3], t2, 0, 1); // (the second pair's halves cross)
-    send(heri_, helicopter_ ? 1.0f : 0.0f, helicopter_ ? 1.0f : 0.0f, 1);
+    send(heri_, helicopter_ ? course : 0.0f, helicopter_ ? course : 0.0f, 1);
     send(refueling_, refueling_on_ ? master : 0.0f, refueling_on_ ? master : 0.0f, 1);
     report_.tunnel1 = t1, report_.tunnel2 = t2, report_.reverb = course_.reverb();
     const s16 depth = s16(course_.reverb() * 32767.0f);

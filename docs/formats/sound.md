@@ -792,6 +792,8 @@ rotary pass over); then `name = value` lines (`#` starts a comment, unknown name
 | `exhaust_length`, `exhaust_diameter`, `converters`, `silencers`, `shape`, `bends`, `metal` | the exhaust as built (`engine_synth::PipeSpec`): m, m, 0..2, three of `none` / `through` / `chamber` / `resonator` from the middle to the tail, `plain` / `step` / `megaphone` / `narrow`, how many bends, `steel` / `worn` / `titanium` |
 | `edit_1` .. `edit_4` | a note of the whole sound lowered, raised or taken out (`engine_synth::NoteEdits`): the note, its change (dB, -40 .. 12; -40 takes it out), `narrow` / `medium` / `wide`, and `fixed` (the note in Hz) or `revs` (in times a turn of the crank, going with the revs): `edit_1 = 2 -12 medium revs` |
 | `volume` | the sound's level against a bank's samples at full scale (1) |
+| `raise` | 0 to 1 (0 without it): how far a car whose own two banks are quieter than 0.25 there (rms, of full scale) is brought up to that, as a share of the way in decibels. A louder car stays as it is |
+| `course` | how much is left of the course's ambience with this car: its air, city, crowds, cheering and sea, and the helicopter, 0 to 1 (1 without it) |
 | `wind`, `gear_whine`, `tires` | how much is left of the game's own wind (in the car, its rush too), gear whine and tires (their squeal, and slides on loose ground) around this car, 0 .. 1 (1 when not given) |
 | `level`, `level_rpm` | how loud the sound is by itself at those revs with the throttle open (rms, of full scale): the game then multiplies `volume` by the loudness of the car's own two banks there (`matched`: each layer's rms by its volume, between two layers by the logarithms) over `level`. Without them `volume` is all |
 
