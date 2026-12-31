@@ -74,10 +74,13 @@ void GasPlayer::make() {
     // the idle lets in what holds it.
     rpm_ += (d.rpm - rpm_) * (gliding_ > 0 ? std::min(1.0, double(kChunk) / gliding_) : 1.0);
     gliding_ = std::max(0, gliding_ - kChunk);
-    const double idle = d.fuel && rpm_ < 1.5 * d.idle ? parts_.idle_throttle + std::max(0.0, d.idle - rpm_) * 0.00004 : 0, want = std::max(d.plate, idle);
+    const bool low = rpm_ < 1.5 * d.idle;
+    shut_ = d.plate > 0.02 || low ? 0 : std::min(shut_ + kChunk, kHold);
+    const bool fuel = d.fuel && shut_ < kHold;
+    const double idle = fuel && low ? parts_.idle_throttle + std::max(0.0, d.idle - rpm_) * 0.00004 : 0, want = std::max(d.plate, idle);
     plate_ += (want - plate_) * (want > plate_ ? 0.074 : 0.038);
     float exhaust[kChunk], intake[kChunk];
-    engine_.run(exhaust, intake, kChunk, rpm_, plate_, d.fuel, idle > 0 && d.plate <= idle);
+    engine_.run(exhaust, intake, kChunk, rpm_, plate_, fuel, idle > 0 && d.plate <= idle);
     level_.run(exhaust, intake, kChunk);
     const unsigned to = made_.load(std::memory_order_relaxed);
     for (int k = 0; k < kChunk; k++) {
@@ -134,7 +137,8 @@ void GasPlayer::read(float* exhaust, float* intake, int n) {
             played_.store(at + 1, std::memory_order_release);
         } else {
             if (playing_) playing_ = false, gap();
-            open_ = 0, last_[0] *= 0.98f, last_[1] *= 0.98f;
+            open_ = 0;
+            for (float& v : last_) v = std::fabs(v) > 1e-6f ? v * 0.98f : 0.0f;
         }
         exhaust[k] = last_[0], intake[k] = last_[1];
     }

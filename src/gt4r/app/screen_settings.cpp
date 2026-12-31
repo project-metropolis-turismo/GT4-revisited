@@ -609,7 +609,7 @@ private:
         };
         rows_.heading("Live engine sound (mods)");
         rows_.slider("Engine volume", s.live.decibels, -12, 12, 1, decibels, [set](float v) { set([&](auto& n) { n.live.decibels = std::round(v); }); });
-        rows_.choice("Gas simulation", {"Off", "Light (high CPU use)", "Full (very high CPU use)"}, size_t(s.live.gas), [set](size_t i) { set([&](auto& n) { n.live.gas = audio::engine_synth::GasDetail(std::min<size_t>(i, 2)); }); });
+        rows_.choice("Gas simulation", {"Off (simple engine)", "Light (high CPU use)", "Full (very high CPU use)"}, size_t(s.live.gas), [set](size_t i) { set([&](auto& n) { n.live.gas = audio::engine_synth::GasDetail(std::min<size_t>(i, 2)); }); });
         if (const auto& gas = app.live_gas(); gas && s.live.gas != audio::engine_synth::GasDetail::Off) {
             const bool light = gas->detail == audio::engine_synth::GasDetail::Light;
             rows_.info("Gas simulation in this race", gas->gave_up ? std::string("Off: too slow on this processor") :

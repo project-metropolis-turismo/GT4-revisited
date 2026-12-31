@@ -77,6 +77,14 @@ TEST(gas_engine_runs) {
     steady(e, 4000, 0, 12000, false);
     const std::vector<float> shut = steady(e, 4000, 0, 12000, false);
     CHECK(e.torque() < 0 && rms(shut) < 0.4 * rms(open));
+    // The idle is smooth: where a cylinder's pressure comes near the pipe's, and where a valve leaves its seat, nothing jumps.
+    std::vector<float> idle(48000);
+    e.set_revs(900, 0.03);
+    e.run(idle.data(), nullptr, 48000, 900, 0.03, true, true);
+    e.run(idle.data(), nullptr, 48000, 900, 0.03, true, true);
+    float most = 0;
+    for (size_t k = 2; k < idle.size(); ++k) most = std::max(most, std::fabs(idle[k] - 2 * idle[k - 1] + idle[k - 2]));
+    CHECK(rms(idle) > 0.3 && most < 0.08 * rms(idle));
 }
 
 TEST(gas_engine_alike_on_every_processor) {
@@ -194,11 +202,31 @@ TEST(gas_engine_ahead_on_its_thread) {
     bool light = false;
     while (player.heard() && std::chrono::steady_clock::now() < until) {
         player.read(x.data(), y.data(), 128);
-        if (rms(x) == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (rms(x) < 1e-3) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         else player.read(much.data(), beside.data(), int(much.size()));
         light = light || player.state().detail == GasDetail::Light;
     }
     CHECK(light && !player.heard() && player.state().gave_up && player.state().gaps >= 10);
     player.set_detail(GasDetail::Light);
     CHECK(player.heard() && !player.state().gave_up);
+}
+
+TEST(gas_engine_keeps_its_fuel_for_a_moment) {
+    // The throttle shut over the idle: the cylinders go on firing for a fifth of a second, so that a throttle that opens and
+    // shuts many times a second (the AI's, a traction control's) does not make holes in the sound.
+    const auto quietest = [](bool cut_at_once) {
+        GasPlayer player(EngineParts{}, true);
+        player.set_detail(GasDetail::Full);
+        std::vector<float> x(800), y(800), all;
+        for (int step = 0; step < 100; ++step) {
+            const bool open = step < 40 || step % 12 >= 6;
+            player.set({4500, open ? 1.0 : 0.0, 900, open || !cut_at_once}, 800);
+            player.read(x.data(), y.data(), 800);
+            if (step >= 52) all.push_back(float(rms(x)));
+        }
+        std::sort(all.begin(), all.end());
+        return all[all.size() / 10];
+    };
+    const double held = quietest(false), at_once = quietest(true);
+    CHECK(held > 1.5 * at_once);
 }
