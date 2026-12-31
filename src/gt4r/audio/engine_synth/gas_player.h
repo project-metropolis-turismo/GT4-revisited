@@ -19,7 +19,7 @@
 
 namespace gt4r::audio::engine_synth {
 
-enum class GasDetail { Off, Light, Full }; // Light: longer slices; less depth, for two thirds of the work
+enum class GasDetail { Off, Light, Full }; // Light: longer slices; less depth, for half of the work
 
 class GasPlayer {
 public:

@@ -144,13 +144,20 @@ struct GasEngine::Inside {
     Face valve[8] = {}; // the exhaust's, then the intake's
     double across[8] = {}; // the pressure across each
     double merged[24][3], merged_area[24];
+    double in_mass[4] = {}, in_energy[4] = {}, done = 0; // what each cylinder draws in a stride, and the gases' work
     int exhaust_pipe[4], intake_pipe[4], tail = 0, snorkel = 0, plenum = 0;
     double exhaust_middle = 0, intake_middle = 0, piston = 0, swept = 0, least = 0, loss_by = 0;
     double angle = 0, rpm = 850, throttle = 0.03, torque = 0, spark = 10, burn = 52;
     bool fuel = true, idling = false;
-    double left[2] = {}, was[2] = {}, side[2] = {}, side_by[2] = {};
+    double left[2] = {}, was[2] = {}, side[2] = {}, side_by[2] = {}; // left: m3 out of each open end since the last sample
     uint32_t seed = 5;
-    long sample = 0;
+    // The engine's own steps, whose ends fall anywhere between the samples: `left` at each, by seconds from the last sample.
+    struct Knot { double at, left[2]; };
+    static constexpr int kKnots = 32;
+    Knot knots[kKnots];
+    int knot_count = 0;
+    double pace = 1e-5; // seconds a step
+    long strides = 0;
 
     double chance() { // about -3 to 3
         double s = 0;
@@ -182,7 +189,7 @@ struct GasEngine::Inside {
             x.area[j + 1] = float(a1);
             x.per_volume[j] = float(1 / (area * p.cut));
             x.per_length[j] = float(1 / p.cut);
-            x.density[j] = float(kAir / (kR * t));
+            x.density[j] = float(kAir / (kR * t)), x.inverse[j] = 1 / x.density[j];
             x.energy[j] = float(kAir / (g - 1));
             x.rub[j] = float(0.012 / width);
             x.narrow[j] = kind == EngineParts::Piece::Catalyst ? float(32 * 4e-5 / (channel * channel)) : 0;
@@ -201,8 +208,9 @@ struct GasEngine::Inside {
 
     void build();
     void ends(int r, double dt);
+    void stride();
     void step(float* exhaust, float* intake);
-    double turned() const { return angle * 180 / kPi; }
+    void turn_cylinder(int i, double turn, double dt, double share, bool shut);
     double volume_at(double x) const { // of a cylinder, its crank turned by x from the top
         const double r = parts.stroke / 2, s = r * std::sin(x);
         return least + piston * (r * (1 - std::cos(x)) + parts.rod - std::sqrt(parts.rod * parts.rod - s * s));
@@ -211,7 +219,7 @@ struct GasEngine::Inside {
     double through(int which, const Pipe& p, double area, double most_by, double pc, double tc, double volume, double& d) {
         const Row& x = row[p.row];
         const int j = p.first;
-        const double g = x.gamma, a = x.area[j], d1 = x.density[j], u1 = x.speed[j], p1 = x.pressure[j], z = d1 * std::sqrt(g * p1 / d1);
+        const double g = x.gamma, a = x.area[j], d1 = x.density[j], u1 = x.speed[j], p1 = x.pressure[j], z = d1 * x.sound[j];
         if (area < 1e-9) {
             d = 0;
             valve[which] = {0, std::max(3000.0, p1 - z * u1), 0};
@@ -290,7 +298,9 @@ void GasEngine::Inside::build() {
     p = snorkel = pipe(1, 305, Room, air), add(p, 0.25, 0.055, 0.055, e.intake_slice, 300), close(p, Open, 0);
 
     const auto& at = parts.fires;
-    angle = 0, torque = 0, sample = 0;
+    angle = 0, torque = 0, strides = 0, pace = 1e-5, knot_count = 2;
+    knots[0] = {-1e-5, {}}, knots[1] = {}, left[0] = left[1] = 0;
+    std::fill(std::begin(in_mass), std::end(in_mass), 0.0), std::fill(std::begin(in_energy), std::end(in_energy), 0.0);
     for (int i = 0; i < 4; i++) {
         cyl[i] = Cylinder{};
         cyl[i].mass = kAir * (least + swept / 2) / (kR * 500), cyl[i].pressure = kAir, cyl[i].volume = volume_at(std::fmod(1440 - at[i], 720) * kPi / 180);
@@ -313,7 +323,7 @@ void GasEngine::Inside::ends(int r, double dt) {
     for (int k = 0; k < n; k++) {
         if (pipes[k].row != r) continue;
         const int a = pipes[k].first, b = a + pipes[k].count;
-        for (float* v : {x.density, x.speed, x.pressure, x.inverse}) v[a - 1] = v[a], v[b] = v[b - 1];
+        for (float* v : {x.density, x.speed, x.pressure, x.inverse, x.sound}) v[a - 1] = v[a], v[b] = v[b - 1];
         merged[k][0] = merged[k][1] = merged[k][2] = merged_area[k] = 0;
     }
     work->faces(x, float(dt));
@@ -388,7 +398,7 @@ void GasEngine::Inside::ends(int r, double dt) {
             const double v = 1. / x.per_volume[i], pc = (g - 1) * s.energy, pi = (g - 1) * (x.energy[i] - 0.5 * x.flow[i] * x.flow[i] / x.density[i]), high = std::max(pi, pc);
             const double tau = v * s.volume / (v + s.volume) / (g * high * s.breath / 220), dv = (pi - pc) / 220 * s.breath * tau * (1 - std::exp(-dt / tau));
             const double dm = (pi > pc ? x.density[i] : s.density) * dv, dh = g / (g - 1) * high * dv;
-            x.density[i] -= float(dm / v), x.energy[i] -= float(dh / v), s.density += dm / s.volume, s.energy += dh / s.volume;
+            x.density[i] -= float(dm / v), x.inverse[i] = 1 / x.density[i], x.energy[i] -= float(dh / v), s.density += dm / s.volume, s.energy += dh / s.volume;
             s.energy += (s.density * kR * x.wall[i] / (g - 1) - s.energy) * std::min(1.0, dt * 60);
         }
     for (size_t j = 0; j < boxes.size(); j++) {
@@ -399,77 +409,107 @@ void GasEngine::Inside::ends(int r, double dt) {
     }
 }
 
-void GasEngine::Inside::step(float* exhaust, float* intake) {
-    static constexpr double share[4] = {.5, -.8, .9, -.6};
-    const auto& at = parts.fires;
-    const double ds = 1 / kRate;
+// A cylinder a step on, to `turn` degrees of the crank, with this share of what it draws in the stride. shut: its exhaust valve stays shut.
+void GasEngine::Inside::turn_cylinder(int i, double turn, double dt, double share, bool shut) {
+    static constexpr double uneven[4] = {.5, -.8, .9, -.6};
+    Cylinder& c = cyl[i];
+    const double ph = std::fmod(turn - parts.fires[i] + 1440, 720), v = volume_at(ph * kPi / 180), v0 = c.volume, p = c.pressure, t = p * v0 / (c.mass * kR), g = std::max(1.24, 1.40 - 7.0e-5 * t);
+    // the burn, counted from the turn before it, so that a late spark can fall past the top
+    const double now = ph < 360 ? ph + 360 : ph - 360, then = c.was < 360 ? c.was + 360 : c.was - 360, lit = 360 - c.spark + 7;
+    if (c.was >= 0 && then < lit && now >= lit && now < lit + 90) {
+        c.burnt = 0, c.heat = !fuel ? 0 : c.mass / 13.8 * 43.5e6 * 0.93 * (1 + parts.uneven_fill * uneven[i]) * (12.8 / 14.6);
+    }
+    if (c.was < 300 && ph >= 300) c.spark = spark + parts.uneven_burn * 3 * chance(), c.burn = burn * (1 + parts.uneven_burn * 0.1 * chance());
+    c.was = ph;
+    const double since = now >= lit && now < lit + 220 ? now - lit : -1;
+    double heat = 0;
+    if (c.burnt < 1 && since >= 0) {
+        const double z = since / c.burn, part = z >= 1 ? 1 : 1 - std::exp(-5 * z * z * z);
+        heat = c.heat * (part - c.burnt), c.burnt = part;
+    }
+    if ((strides & 1) == (i & 1)) c.loss = loss_by * power(p / 1000 * (2.28 * 2 * parts.stroke * rpm / 60 + (since >= 0 && ph < 200 ? 5 : 0)), 0.8) * power(t, -0.53);
+    const double lost = c.loss * (2.3 * piston + 4 * (v - least) / parts.bore) * (t - 470) * dt;
+    const double pn = std::max(4000.0, p + (g - 1) / v * (heat - lost - in_energy[i] * share) - g * p * (v - v0) / v);
+    done += (0.5 * (p + pn) - kAir) * (v - v0);
+    c.mass = std::max(1e-7, c.mass - in_mass[i] * share), c.pressure = pn, c.volume = v;
+    if (shut) return;
+    const double lift = exhaust_cam.at(ph - exhaust_middle);
+    double d;
+    const double h = through(i, pipes[exhaust_pipe[i]], lift > 0 ? parts.exhaust_flow * along(parts.valve_flow, lift / parts.exhaust_valve) : 0, dt, pn, pn * v / (c.mass * kR), v, d);
+    c.mass = std::max(1e-7, c.mass - d * dt), c.pressure = std::max(4000.0, pn - (g - 1) / v * d * h * dt);
+}
+
+// Two steps of the exhaust and one, as long, of the intake, whose gas is slower and cut into longer slices. A step is as long as the
+// exhaust's fastest wave allows, and is lengthened by little at a time: a sudden change of it would be heard.
+void GasEngine::Inside::stride() {
+    static constexpr int kSteps = 2;
+    static constexpr double kLongest = 1 / 40000.;
     const Box& box = boxes[plenum];
-    if ((sample++ & 15) == 0) {
+    if ((strides++ & 7) == 0) {
         const double load = (box.gamma - 1) * box.energy / box.volume / kAir;
         spark = idling ? parts.idle_spark : along(parts.spark, rpm);
         if (!idling && rpm > 1200) spark += 10 * std::max(0.0, 1 - box.mass / box.volume * kR * 310 / kAir * 1.05); // (thin mixture is lit earlier)
         burn = 52 + 16 * std::max(0.0, 1 - load);
     }
-    const double w = rpm * kPi / 30;
-    // (two steps at the least: a change from one to two is heard as a tick, and long slices would make it after every firing)
-    const int steps = std::clamp(int(std::ceil(work->look(row[0]) * ds / kStep)), 2, 12), in_steps = std::clamp(int(std::ceil(work->look(row[1]) * ds / kStep)), 2, 12);
-    double in_mass[4] = {}, in_energy[4] = {}, done = 0;
-    left[0] = left[1] = 0;
-
-   // the intake's part of the sample first; what each cylinder draws is handed over evenly through the exhaust's steps
-    const double di = ds / in_steps;
-    for (int j = 0; j < in_steps; j++) {
-        if (j) work->look(row[1]);
-        const double turn = (angle + w * di * (j + 0.5)) * 180 / kPi;
-        for (int i = 0; i < 4; i++) {
-            const double ph = std::fmod(turn - at[i] + 1440, 720);
-            double lift = intake_cam.at(ph - intake_middle);
-            if (ph < 60) lift = std::max(lift, intake_cam.at(ph + 720 - intake_middle));
-            const Cylinder& c = cyl[i];
-            double d;
-            const double h = through(i + 4, pipes[intake_pipe[i]], lift > 0 ? parts.intake_flow * along(parts.valve_flow, lift / parts.intake_valve) : 0, di, c.pressure - in_energy[i] * 0.4 / c.volume,
-                                                              c.pressure * c.volume / (c.mass * kR), c.volume, d);
-            in_mass[i] += d * di, in_energy[i] += d * h * di;
-        }
-        ends(1, di);
+    pace = std::min({pace * 1.01, kStep / work->look(row[0]), kStep / kSteps / work->look(row[1]), kLongest});
+    const double dt = pace, whole = dt * kSteps, w = rpm * kPi / 30, degrees = 180 / kPi, from = angle * degrees, to = (angle + w * whole) * degrees, middle = (from + to) / 2;
+    // the intake first; what each cylinder draws is handed over evenly through the exhaust's steps
+    for (int i = 0; i < 4; i++) {
+        const double ph = std::fmod(middle - parts.fires[i] + 1440, 720);
+        double lift = intake_cam.at(ph - intake_middle), d;
+        if (ph < 60) lift = std::max(lift, intake_cam.at(ph + 720 - intake_middle));
+        const Cylinder& c = cyl[i];
+        const double h = through(i + 4, pipes[intake_pipe[i]], lift > 0 ? parts.intake_flow * along(parts.valve_flow, lift / parts.intake_valve) : 0, whole, c.pressure, c.pressure * c.volume / (c.mass * kR), c.volume, d);
+        in_mass[i] = d * whole, in_energy[i] = d * h * whole;
     }
+    ends(1, whole);
 
-    const double dt = ds / steps;
-    for (int s = 0; s < steps; s++) {
+    done = 0;
+    bool shut[4];
+    for (int i = 0; i < 4; i++) {
+        const auto lifted = [&](double turn) { return exhaust_cam.at(std::fmod(turn - parts.fires[i] + 1440, 720) - exhaust_middle) > 0; };
+        shut[i] = !lifted(from) && !lifted(to);
+        if (shut[i]) turn_cylinder(i, to, whole, 1, true); // (nothing passes between it and the pipe: once a stride does)
+    }
+    for (int s = 0; s < kSteps; s++) {
         if (s) work->look(row[0]);
         angle += w * dt;
         for (int i = 0; i < 4; i++) {
-            Cylinder& c = cyl[i];
-            const double ph = std::fmod(turned() - at[i] + 1440, 720), v = volume_at(ph * kPi / 180), v0 = c.volume, p = c.pressure, t = p * v0 / (c.mass * kR), g = std::max(1.24, 1.40 - 7.0e-5 * t);
-           // the burn, counted from the turn before it, so that a late spark can fall past the top
-            const double now = ph < 360 ? ph + 360 : ph - 360, then = c.was < 360 ? c.was + 360 : c.was - 360, lit = 360 - c.spark + 7;
-            if (c.was >= 0 && then < lit && now >= lit && now < lit + 90) {
-                c.burnt = 0, c.heat = !fuel ? 0 : c.mass / 13.8 * 43.5e6 * 0.93 * (1 + parts.uneven_fill * share[i]) * (12.8 / 14.6);
-            }
-            if (c.was < 300 && ph >= 300) c.spark = spark + parts.uneven_burn * 3 * chance(), c.burn = burn * (1 + parts.uneven_burn * 0.1 * chance());
-            c.was = ph;
-            const double since = now >= lit && now < lit + 220 ? now - lit : -1;
-            double heat = 0;
-            if (c.burnt < 1 && since >= 0) {
-                const double z = since / c.burn, part = z >= 1 ? 1 : 1 - std::exp(-5 * z * z * z);
-                heat = c.heat * (part - c.burnt), c.burnt = part;
-            }
-            if (s == 0) c.loss = loss_by * power(p / 1000 * (2.28 * 2 * parts.stroke * rpm / 60 + (since >= 0 && ph < 200 ? 5 : 0)), 0.8) * power(t, -0.53);
-            const double lost = c.loss * (2.3 * piston + 4 * (v - least) / parts.bore) * (t - 470) * dt;
-            double pn = std::max(4000.0, p + (g - 1) / v * (heat - lost - in_energy[i] / steps) - g * p * (v - v0) / v), mass = std::max(1e-7, c.mass - in_mass[i] / steps), d;
-            done += (0.5 * (p + pn) - kAir) * (v - v0);
-            const double lift = exhaust_cam.at(ph - exhaust_middle);
-            const double h = through(i, pipes[exhaust_pipe[i]], lift > 0 ? parts.exhaust_flow * along(parts.valve_flow, lift / parts.exhaust_valve) : 0, dt, pn, pn * v / (mass * kR), v, d);
-            c.mass = std::max(1e-7, mass - d * dt), c.pressure = std::max(4000.0, pn - (g - 1) / v * d * h * dt), c.volume = v;
+            double none;
+            if (shut[i]) through(i, pipes[exhaust_pipe[i]], 0, dt, 0, 0, 0, none);
+            else turn_cylinder(i, angle * degrees, dt, 1. / kSteps, false);
         }
         ends(0, dt);
+        const Knot& last = knots[knot_count - 1];
+        knots[knot_count++] = {last.at + dt, {left[0], left[1]}};
     }
-    torque += (done / (w * ds) - torque) * 0.0007; // the gases' push on the crank, smoothed over about a turn
+    // (the intake's flow is spread evenly over its longer step)
+    knots[knot_count - 2].left[1] = (knots[knot_count - 3].left[1] + left[1]) / 2;
+    if (angle > 4e3 * kPi) angle -= 4e3 * kPi;
+    torque += (done / (w * whole) - torque) * 0.0007 * whole * kRate; // the gases' push on the crank, smoothed over about a turn
+}
+
+void GasEngine::Inside::step(float* exhaust, float* intake) {
+    const double at = 1 / kRate;
+    while (knot_count < 4 || knots[knot_count - 2].at < at) stride();
+    int k = 1;
+    while (knots[k + 1].at < at) k++;
+    // what has left the pipes at the sample, on a curve through the steps' ends beside it
+    const Knot &a = knots[k - 1], &b = knots[k], &c = knots[k + 1], &d = knots[k + 2];
+    const double h = c.at - b.at, x = (at - b.at) / h, before = b.at - a.at, after = d.at - c.at;
+    double now[2];
     for (int s = 0; s < 2; s++) {
-       // the sound a meter off: how fast the flow out of the pipe's end changes
-        const double q = left[s] * kRate, y = 1.2 * (q - was[s]) * kRate / (4 * kPi);
-        was[s] = q, side[s] += (y - side[s]) * side_by[s];
+        const double fa = (b.left[s] - a.left[s]) / before, fb = (c.left[s] - b.left[s]) / h, fc = (d.left[s] - c.left[s]) / after;
+        const double m0 = (fa * h + fb * before) / (before + h), m1 = (fb * after + fc * h) / (h + after);
+        now[s] = b.left[s] + h * x * (m0 + x * (3 * fb - 2 * m0 - m1 + x * (m0 + m1 - 2 * fb)));
+        // the sound a meter off: how fast the flow out of the pipe's end changes
+        const double q = now[s] * kRate, y = 1.2 * (q - was[s]) * kRate / (4 * kPi);
+        was[s] = q, side[s] += (y - side[s]) * side_by[s], left[s] -= now[s];
     }
+    // the knots that are needed again, counted from this sample
+    const int past = k - 1;
+    for (int i = past; i < knot_count; i++) knots[i - past] = {knots[i].at - at, {knots[i].left[0] - now[0], knots[i].left[1] - now[1]}};
+    knot_count -= past;
     *exhaust = float(side[0]);
     if (intake) *intake = float(side[1]);
 }

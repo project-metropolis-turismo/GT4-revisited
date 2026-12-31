@@ -806,7 +806,9 @@ supercharger's whine are made beside it. Then the edits by note, a filter each, 
 **The gas simulation** (`gas_engine.*`, `gas_rows.*`): a four-cylinder engine worked out from its parts alone. The gas is followed
 in every pipe, from the air box to the exhaust's end, in slices of 1.25 cm: density, speed and heat (the Euler equations,
 second order in space and time, HLLC between slices), with the walls' friction and cooling. The pistons move as their rods make them,
-the valves are holes by their cams' lifts and a flow bench's figures, the mixture burns by the spark's map. The sound is how
+the valves are holes by their cams' lifts and a flow bench's figures, the mixture burns by the spark's map. The engine runs at a pace of
+its own, not the samples': a step is as long as the exhaust's fastest wave allows, about half a sample, and the intake takes one for
+every two. What has left the exhaust is then read at each sample, on a curve through the steps. The sound is how
 fast the flow out of the exhaust's end changes, a meter off, in pascals; `ListeningLevel` makes two of its decibels one. It is heard
 in place of the sound above for a car whose file has at least one `gas_` line, with `[audio] live_gas_simulation` at `light` (slices
 of 2 cm) or `full`. Lengths in m, areas in m2, volumes in m3, angles in degrees of the crank; a line left out is a plain two-liter four's

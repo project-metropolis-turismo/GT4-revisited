@@ -7,14 +7,14 @@ using gt4r::audio::engine_synth::Row;
 constexpr float kR = 287.0f;
 
 float look(Row& x) {
-    const V g = x.gamma, g1 = x.gamma - 1, half = 0.5f, least = 2000.0f, one = 1.0f;
+    const V g = x.gamma, g1 = x.gamma - 1, half = 0.5f, least = 2000.0f;
     V top = 0.0f;
     for (int i = 0; i < x.count; i += V::N) {
-        const V iv = one / load(x.density + i), m = load(x.flow + i), u = m * iv, p = vmax(g1 * fnma(half * m, u, load(x.energy + i)), least);
-        store(x.inverse + i, iv);
+        const V iv = load(x.inverse + i), m = load(x.flow + i), u = m * iv, p = vmax(g1 * fnma(half * m, u, load(x.energy + i)), least), c = vsqrt(g * p * iv);
         store(x.speed + i, u);
         store(x.pressure + i, p);
-        top = vmax(top, (vabs(u) + vsqrt(g * p * iv)) * load(x.per_length + i));
+        store(x.sound + i, c);
+        top = vmax(top, (vabs(u) + c) * load(x.per_length + i));
     }
     alignas(32) float each[V::N];
     store(each, top);
@@ -30,7 +30,7 @@ inline V slope(V a, V b) {
 }
 
 void faces(Row& x, float dt) {
-    const V g = x.gamma, half = 0.5f, h = 0.5f * dt, ig = 1 / (x.gamma - 1), igg = 1 / (x.gamma * (x.gamma - 1)), thin = 0.01f, least = 2000.0f, zero = 0.0f;
+    const V g = x.gamma, half = 0.5f, h = 0.5f * dt, ig = 1 / (x.gamma - 1), thin = 0.01f, least = 2000.0f, zero = 0.0f, one = 1.0f;
     const int n = x.count;
     for (int i = 1; i < n - 1; i += V::N) {
         const V d = load(x.density + i), u = load(x.speed + i), p = load(x.pressure + i);
@@ -43,19 +43,20 @@ void faces(Row& x, float dt) {
         store(x.next_u + i, fnma(l, fma(u, su, sp * load(x.inverse + i)), u));
         store(x.next_p + i, fnma(l, fma(u, sp, g * p * su), p));
     }
-   // each face between two slices: the two waves that part them and the contact between (HLLC)
+    // each face between two slices: the two waves that part them and the contact between (HLLC)
     for (int i = 2; i < n - 1; i += V::N) {
         const V dl = vmax(load(x.next_d + i - 1) + load(x.half_d + i - 1), thin), ul = load(x.next_u + i - 1) + load(x.half_u + i - 1),
                         pl = vmax(load(x.next_p + i - 1) + load(x.half_p + i - 1), least), dr = vmax(load(x.next_d + i) - load(x.half_d + i), thin),
                         ur = load(x.next_u + i) - load(x.half_u + i), pr = vmax(load(x.next_p + i) - load(x.half_p + i), least);
-        const V cl = vsqrt(g * pl / dl), cr = vsqrt(g * pr / dr), wl = vmin(ul - cl, ur - cr), wr = vmax(ul + cl, ur + cr);
+        const V cl = load(x.sound + i - 1), cr = load(x.sound + i), wl = vmin(ul - cl, ur - cr), wr = vmax(ul + cl, ur + cr);
         const V ml = dl * (wl - ul), mr = dr * (wr - ur), middle = (pr - pl + ul * ml - ur * mr) / (ml - mr);
         const M left = above_zero(middle);
-        const V d = pick(left, dl, dr), u = pick(left, ul, ur), p = pick(left, pl, pr), c = pick(left, cl, cr), mk = pick(left, ml, mr), w = pick(left, wl, wr);
-        const V by = pick(left, vmin(wl, zero), vmax(wr, zero)), du = d * u, star = mk / (w - middle), uu = half * u * u, e = fma(p, ig, d * uu);
+        const V d = pick(left, dl, dr), u = pick(left, ul, ur), p = pick(left, pl, pr), mk = pick(left, ml, mr), w = pick(left, wl, wr);
+        const V by = pick(left, vmin(wl, zero), vmax(wr, zero)), du = d * u, e = fma(p, ig, half * du * u), past = middle - u;
+        const V share = one / (w - middle), star = mk * share, energy = fma(share, fma(e, w - u, past * p), star * past * middle);
         store(x.face_m + i, fma(by, star - d, du));
-        store(x.face_i + i, fma(by, fma(star, middle, V(0.0f) - du), fma(du, u, p)));
-        store(x.face_e + i, fma(u, e + p, by * fma(star, fma(c * c, igg, uu) + (middle - u) * (middle + p / mk), V(0.0f) - e)));
+        store(x.face_i + i, fma(by, fma(star, middle, zero - du), fma(du, u, p)));
+        store(x.face_e + i, fma(u, e + p, by * (energy - e)));
     }
 }
 
@@ -67,8 +68,10 @@ void move(Row& x, float dt) {
         const V m = fnma(k, load(x.face_i + i + 1) * b - load(x.face_i + i) * a - load(x.pressure + i) * (b - a), load(x.flow + i));
         const V e = fnma(k, load(x.face_e + i + 1) * b - load(x.face_e + i) * a, load(x.energy + i));
         const V iv = one / d, u = m * iv, su = vabs(u), temperature = gr * fnma(half * m, u, e) * iv;
+        const V held = vmin(t * fma(load(x.rub + i), su, load(x.narrow + i) * iv), half); // (little: 1 / (1 + held) without a division)
         store(x.density + i, d);
-        store(x.flow + i, m / fma(t, fma(load(x.rub + i), su, load(x.narrow + i) * iv), one));
+        store(x.inverse + i, iv);
+        store(x.flow + i, m * fma(held, held - one, one));
         store(x.energy + i, fnma(load(x.heat + i) * d * (su + still) * (temperature - load(x.wall + i)), t, e));
     }
 }

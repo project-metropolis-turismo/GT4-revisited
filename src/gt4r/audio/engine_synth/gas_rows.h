@@ -12,9 +12,10 @@ struct Row {
     GAS_ROW(density);
     GAS_ROW(flow); // momentum for each cubic meter
     GAS_ROW(energy);
-    GAS_ROW(speed);    // from here to `pressure`: worked out by look()
-    GAS_ROW(inverse);  // one over the density
+    GAS_ROW(inverse);  // one over the density: whoever changes that keeps this
+    GAS_ROW(speed);    // from here to `sound`: worked out by look()
     GAS_ROW(pressure);
+    GAS_ROW(sound);    // the speed of sound
     GAS_ROW(half_d); GAS_ROW(half_u); GAS_ROW(half_p);    // half of each slice's slope
     GAS_ROW(next_d); GAS_ROW(next_u); GAS_ROW(next_p);    // each slice half a step on
     GAS_ROW(face_m); GAS_ROW(face_i); GAS_ROW(face_e);    // what crosses the face before each slice: mass, momentum, energy
