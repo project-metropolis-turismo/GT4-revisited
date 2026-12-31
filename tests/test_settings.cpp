@@ -271,7 +271,7 @@ TEST(settings_video_round_trip) {
     v.save(ini);
     CHECK(ini.serialize().find("video") == std::string::npos);
     // Every field changed comes back, and only the changed ones are written.
-    v.fullscreen = true, v.vsync = false, v.frame_rate_target = gt3r::render::FrameRateTarget::Fps60, v.show_fps = true, v.dynamic_resolution = true, v.sharp_menu_models = false, v.texture_packs = false, v.texture_compression = true, v.quick_loading = false;
+    v.fullscreen = true, v.vsync = false, v.frame_rate_target = gt3r::render::FrameRateTarget::Fps60, v.show_fps = true, v.show_sound_load = true, v.dynamic_resolution = true, v.sharp_menu_models = false, v.texture_packs = false, v.texture_compression = true, v.quick_loading = false;
     v.showroom_wheels = !v.showroom_wheels, v.stretch_16_9 = Stretch::Off;
     v.car_detail = CarDetail::High;
     v.generate_mod_lods = true;

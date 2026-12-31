@@ -61,9 +61,7 @@ double along(const std::vector<CurvePoint>& curve, double x) {
 }
 
 // A cam: the valve's lift by the crank's degrees from the middle of its opening. The points go from the valve's opening to its full lift.
-// Before the first one, whose lift is what a cam's degrees are counted from, the valve leaves its seat over kSeat degrees.
 struct Cam {
-    static constexpr double kSeat = 6;
     static constexpr int kMost = 16;
     double lift[kMost], half[kMost];
     int count = 0;
@@ -73,10 +71,7 @@ struct Cam {
     }
     double at(double x) const {
         x = std::fabs(x);
-        if (x >= half[0]) {
-            const double z = std::max(0.0, 1 - (x - half[0]) / kSeat);
-            return lift[0] * z * z;
-        }
+        if (x >= half[0]) return 0;
         const int last = count - 1;
         for (int i = 1; i < last; i++)
             if (x >= half[i]) return lift[i - 1] + (half[i - 1] - x) / (half[i - 1] - half[i]) * (lift[i] - lift[i - 1]);
@@ -416,7 +411,8 @@ void GasEngine::Inside::step(float* exhaust, float* intake) {
         burn = 52 + 16 * std::max(0.0, 1 - load);
     }
     const double w = rpm * kPi / 30;
-    const int steps = std::clamp(int(std::ceil(work->look(row[0]) * ds / kStep)), 1, 12), in_steps = std::clamp(int(std::ceil(work->look(row[1]) * ds / kStep)), 2, 12);
+    // (two steps at the least: a change from one to two is heard as a tick, and long slices would make it after every firing)
+    const int steps = std::clamp(int(std::ceil(work->look(row[0]) * ds / kStep)), 2, 12), in_steps = std::clamp(int(std::ceil(work->look(row[1]) * ds / kStep)), 2, 12);
     double in_mass[4] = {}, in_energy[4] = {}, done = 0;
     left[0] = left[1] = 0;
 

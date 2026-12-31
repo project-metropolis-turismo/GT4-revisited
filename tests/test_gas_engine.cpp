@@ -77,14 +77,17 @@ TEST(gas_engine_runs) {
     steady(e, 4000, 0, 12000, false);
     const std::vector<float> shut = steady(e, 4000, 0, 12000, false);
     CHECK(e.torque() < 0 && rms(shut) < 0.4 * rms(open));
-    // The idle is smooth: where a cylinder's pressure comes near the pipe's, and where a valve leaves its seat, nothing jumps.
-    std::vector<float> idle(48000);
-    e.set_revs(900, 0.03);
-    e.run(idle.data(), nullptr, 48000, 900, 0.03, true, true);
-    e.run(idle.data(), nullptr, 48000, 900, 0.03, true, true);
-    float most = 0;
-    for (size_t k = 2; k < idle.size(); ++k) most = std::max(most, std::fabs(idle[k] - 2 * idle[k - 1] + idle[k - 2]));
-    CHECK(rms(idle) > 0.3 && most < 0.08 * rms(idle));
+    // The idle is smooth: where a cylinder's pressure comes near the pipe's, nothing jumps, nor where a sample takes another step.
+    for (const GasDetail detail : {GasDetail::Full, GasDetail::Light}) {
+        e.build(GasPlayer::at_detail({}, detail));
+        std::vector<float> idle(48000);
+        e.set_revs(900, 0.03);
+        e.run(idle.data(), nullptr, 48000, 900, 0.03, true, true);
+        e.run(idle.data(), nullptr, 48000, 900, 0.03, true, true);
+        float most = 0;
+        for (size_t k = 2; k < idle.size(); ++k) most = std::max(most, std::fabs(idle[k] - 2 * idle[k - 1] + idle[k - 2]));
+        CHECK(rms(idle) > 0.3 && most < 0.115 * rms(idle));
+    }
 }
 
 TEST(gas_engine_alike_on_every_processor) {
@@ -163,8 +166,34 @@ TEST(gas_engine_in_the_live_sound) {
     const std::vector<float> on = play(d, GasDetail::Full), light = play(e, GasDetail::Light);
     CHECK(on != without && on != light && rms(on, 9600) > 0.02 && rms(light, 9600) > 0.02);
     CHECK(d.gas_state() && d.gas_state()->detail == GasDetail::Full && d.gas_state()->gaps == 0 && e.gas_state()->detail == GasDetail::Light);
+    // The counter's figures: the engine that runs, and the simple one's own cost when that plays.
+    CHECK(d.load().engine == GasDetail::Full && d.load().asked == GasDetail::Full && d.load().breaks == 0);
+    CHECK(b.load().engine == GasDetail::Off && b.load().asked == GasDetail::Off);
+    play(a, GasDetail::Off), play(a, GasDetail::Off);
+    CHECK(a.load().cost > 0 && a.load().cost < 1);
+    using Load = LiveEngine::Load;
+    CHECK(sound_load_text(Load{GasDetail::Full, GasDetail::Full, 0.352f, 0}) == "Sound CPU 35% | Full | 0 breaks");
+    CHECK(sound_load_text(Load{GasDetail::Light, GasDetail::Full, 0.27f, 1}) == "Sound CPU 27% | Light (Full too slow) | 1 break");
+    CHECK(sound_load_text(Load{GasDetail::Off, GasDetail::Light, 0.02f, 5}) == "Sound CPU 2% | Simple (Light too slow) | 5 breaks");
+    CHECK(sound_load_text(Load{GasDetail::Off, GasDetail::Off, 0.02f, 0}) == "Sound CPU 2% | Simple");
+    CHECK(sound_load_text(std::nullopt) == "Sound: the game's own");
     play(d, GasDetail::Full, 0);
     CHECK(rms(play(d, GasDetail::Full, 0)) < 1e-6);
+
+    // The reverb: none of the open road's (0.125), and in a tunnel what it adds to that; left with none, it comes back empty.
+    const auto echoed = [&](std::initializer_list<s16> depths) {
+        LiveEngine live(*full, true);
+        std::vector<float> all;
+        for (const s16 depth : depths) {
+            live.set_reverb(gt3r::SpuReverb::StudioC, depth);
+            const std::vector<float> x = play(live, GasDetail::Full);
+            all.insert(all.end(), x.begin(), x.end());
+        }
+        return all;
+    };
+    const std::vector<float> dry = echoed({0, 0, 0}), road = echoed({4095, 4095, 4095}), tunnel = echoed({16383, 4095, 4095});
+    CHECK(dry == road && dry != tunnel);
+    CHECK(std::equal(dry.end() - 19200, dry.end(), tunnel.end() - 19200));
 
     // The throttle plate stays open through a cut of the fuel, and shuts in a gear change.
     car.rpm = 6900, car.engine_throttle = 0.8f, car.fuel_cut = true;

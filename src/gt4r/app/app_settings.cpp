@@ -396,10 +396,11 @@ void App::begin_gamma_frame() {
     gamma_frame_ = gamma_pass_->begin(pw, ph);
 }
 
-// The frames drawn a second, over everything: at the top left of the window, on the app's own pages (whose header is there) at the
-// bottom right.
-void App::draw_fps(bool own_page) {
-    if (!video_.show_fps || fps_shown_ <= 0) return;
+// The frames drawn a second and, in a race, the sound's load, over everything: at the top left of the window, one under the other, on the
+// app's own pages (whose header is there) at the bottom right.
+void App::draw_counters(bool own_page) {
+    const bool fps = video_.show_fps && fps_shown_ > 0, load = video_.show_sound_load && !sound_load_.empty();
+    if (!fps && !load) return;
     int lw = 0, lh = 0;
     SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
     SDL_GetRenderLogicalPresentation(renderer_, &lw, &lh, &mode);
@@ -407,14 +408,13 @@ void App::draw_fps(bool own_page) {
     int pw = 0, ph = 0;
     SDL_GetCurrentRenderOutputSize(renderer_, &pw, &ph);
     const float k = std::max(0.25f, std::min(float(pw) / Ui::kWidth, float(ph) / Ui::kHeight)); // pixels per UI unit
-    char text[32];
+    char text[32] = {};
     // Developer tools' Resolution beside the frame rate ([video] fps_resolution): the 3D views' size now (the dynamic
     // resolution's, or the setting's).
     if (video_.fps_resolution && gpu_)
         std::snprintf(text, sizeof text, "%d FPS  %d%%", int(std::lround(fps_shown_)), int(std::lround(gpu_->render_scale() * 100)));
     else
         std::snprintf(text, sizeof text, "%d FPS", int(std::lround(fps_shown_)));
-    const float w = std::ceil(Ui::text_width(text)) + 8, h = Ui::kChar + 4;
     // The area it keeps to (UI units): the whole output, or on phones and tablets the part clear of the cutout and rounded corners.
     float x0 = 0, y0 = 0, x1 = float(pw) / k, y1 = float(ph) / k;
     int ww = 0, wh = 0;
@@ -423,10 +423,17 @@ void App::draw_fps(bool own_page) {
         const float sx = float(pw) / float(ww) / k, sy = float(ph) / float(wh) / k; // window units to UI units
         x0 = sa.x * sx, y0 = sa.y * sy, x1 = (sa.x + sa.w) * sx, y1 = (sa.y + sa.h) * sy;
     }
-    const float x = own_page ? x1 - 2 - w : x0 + 2, y = own_page ? y1 - 2 - h : y0 + 2;
     SDL_SetRenderScale(renderer_, k, k);
-    ui_->fill_round(x, y, w, h, 3, Color{0, 0, 0, 150});
-    ui_->text(x + 4, y + 2, text);
+    const float h = Ui::kChar + 4;
+    float y = own_page ? y1 - 2 - h * float(fps + load) - (fps && load ? 2 : 0) : y0 + 2;
+    const auto line = [&](std::string_view words) {
+        const float w = std::ceil(Ui::text_width(words)) + 8, x = own_page ? x1 - 2 - w : x0 + 2;
+        ui_->fill_round(x, y, w, h, 3, Color{0, 0, 0, 150});
+        ui_->text(x + 4, y + 2, words);
+        y += h + 2;
+    };
+    if (fps) line(text);
+    if (load) line(sound_load_);
     SDL_SetRenderScale(renderer_, 1, 1);
     SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
 }

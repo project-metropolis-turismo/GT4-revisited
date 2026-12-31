@@ -14,6 +14,7 @@
 //   thermal = auto           ; auto | off: phones and tablets, the frame rate stepped down as the device warms and back up as
 //                            ; it cools (Android's thermal headroom; app/app_thermal.cpp), never over what the line above gives
 //   show_fps = off           ; on: the frames drawn a second in the top left corner
+//   show_sound_load = off    ; on: in a race, what the car's live engine sound (a mod's) takes, under them
 //   fps_resolution = off     ; on: with show_fps, the 3D resolution now beside them (Developer tools)
 //   msaa = auto              ; auto (the performance benchmark's, else 4; phones and tablets: 2) | 1 | 2 | 4 | 8
 //   anisotropy = 4           ; 1 | 2 | 4 | 8 | 16
@@ -95,7 +96,7 @@ using WeatherEffects = gt3r::render::WeatherEffects;
 enum class DrawDistance { Original, Unlimited };
 
 struct Video {
-    bool fullscreen = false, vsync = true, show_fps = false;
+    bool fullscreen = false, vsync = true, show_fps = false, show_sound_load = false;
     gt3r::render::FrameRateTarget frame_rate_target = gt3r::render::FrameRateTarget::Unlimited;
     bool fps_resolution = false; // the frame rate counter shows the 3D resolution too (Developer tools)
     bool thermal = true; // [video] thermal = auto (phones and tablets: the thermal governor) | off
@@ -131,7 +132,7 @@ struct Video {
     void save(gt3r::IniDocument& config) const;
 };
 
-// The settings as config.ini's [video] words, for the log: "fullscreen off, vsync on, msaa 4, ... gpu auto" (show_fps and
+// The settings as config.ini's [video] words, for the log: "fullscreen off, vsync on, msaa 4, ... gpu auto" (show_fps, show_sound_load and
 // loading_page left out: they do not change the 3D picture or its cost).
 std::string describe(const Video& v);
 

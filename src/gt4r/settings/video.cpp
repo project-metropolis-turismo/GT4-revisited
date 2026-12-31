@@ -65,6 +65,7 @@ Video Video::load(const gt3r::IniDocument& c) {
     v.frame_rate_target = gt3r::render::frame_rate_target_setting(c, false);
     v.thermal = gt3r::to_lower(gt3r::trim(c.get(kSection, "thermal").value_or("auto"))) != "off";
     v.show_fps = flag(c, "show_fps", v.show_fps);
+    v.show_sound_load = flag(c, "show_sound_load", v.show_sound_load);
     v.fps_resolution = flag(c, "fps_resolution", v.fps_resolution);
     v.dynamic_resolution = flag(c, "dynamic_resolution", v.dynamic_resolution);
     v.texture_packs = flag(c, "texture_packs", v.texture_packs);
@@ -123,6 +124,7 @@ void Video::save(gt3r::IniDocument& c) const {
     }
     if (thermal != was.thermal) c.set(kSection, "thermal", thermal ? "auto" : "off");
     on_off("show_fps", show_fps, was.show_fps);
+    on_off("show_sound_load", show_sound_load, was.show_sound_load);
     on_off("fps_resolution", fps_resolution, was.fps_resolution);
     on_off("dynamic_resolution", dynamic_resolution, was.dynamic_resolution);
     on_off("texture_packs", texture_packs, was.texture_packs);

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <map>
@@ -20,6 +21,7 @@ constexpr std::string_view kMagic = "live engine sound 1", kMagic2 = "live engin
 // The audio thread: the samples in a step of the game, and how long after the game's last step the sound fades out.
 constexpr int kStep = LiveEngine::kRate / 60, kStale = LiveEngine::kRate / 4;
 // The throttle follows the pedal in about this long, seconds.
+constexpr s16 kOpenRoadReverb = 4095; // the reverb's depth outside the tunnels (course_sound.h: 0.125)
 constexpr double kEase = 0.015;
 
 std::string_view trim(std::string_view s) {
@@ -430,6 +432,25 @@ std::optional<engine_synth::GasPlayer::State> LiveEngine::gas_state() const {
     return gas_->state();
 }
 
+LiveEngine::Load LiveEngine::load() const {
+    const auto gas = gas_state();
+    if (gas && gas->asked != engine_synth::GasDetail::Off && !gas->gave_up) return {gas->detail, gas->asked, gas->cost, gas->gaps};
+    Load simple;
+    simple.cost = cost_;
+    if (gas && gas->gave_up) simple.asked = gas->asked, simple.breaks = gas->gaps;
+    return simple;
+}
+
+std::string sound_load_text(const std::optional<LiveEngine::Load>& load) {
+    if (!load) return "Sound: the game's own";
+    using engine_synth::GasDetail;
+    const auto name = [](GasDetail d) { return std::string(d == GasDetail::Full ? "Full" : d == GasDetail::Light ? "Light" : "Simple"); };
+    std::string text = "Sound CPU " + std::to_string(std::lround(load->cost * 100)) + "% | " + name(load->engine);
+    if (load->engine != load->asked) text += " (" + name(load->asked) + " too slow)";
+    if (load->asked != GasDetail::Off) text += " | " + std::to_string(load->breaks) + (load->breaks == 1 ? " break" : " breaks");
+    return text;
+}
+
 void LiveEngine::set_mix(const LiveMix& mix) {
     if (gas_) gas_->set_detail(mix.gas);
     std::lock_guard lock(mutex_);
@@ -480,7 +501,10 @@ void LiveEngine::more(const engine_synth::Running& target) {
     const double ease = std::min(1.0, (double(kBlock) / kRate) / kEase);
     load_ += (target.load - load_) * ease, charge_ += (target.charge - charge_) * ease;
     r.load = load_, r.charge = charge_;
+    const auto start = std::chrono::steady_clock::now();
     sound_.render(exhaust_, direct_, kBlock, r);
+    spent_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), made_ += kBlock;
+    if (made_ >= kRate / 2) cost_ = float(spent_ * kRate / made_), spent_ = 0, made_ = 0;
 }
 
 void LiveEngine::render(float* out, int frames) {
@@ -506,7 +530,10 @@ void LiveEngine::render(float* out, int frames) {
     gas_heard_ = gas;
     // The reverb as the game's voices have it: a full-scale sample of a voice at the center of the panner is
     // kToMixer in the mixer's own figures, where the reverb unit works.
-    if (reverb_mode != reverb_.mode()) reverb_.set_mode(reverb_mode);
+    // (The gas simulation takes only what a tunnel adds to the open road's: that one's echoes, 40 to 180 ms after each firing, stand
+    // apart at idle, as loud as the exhaust between two firings.)
+    if (gas) reverb_depth = std::max<s16>(0, s16(reverb_depth - kOpenRoadReverb));
+    if (reverb_mode != reverb_.mode() || (reverb_depth && !reverb_.depth_l())) reverb_.set_mode(reverb_mode); // (back from none: with nothing left in it)
     reverb_.set_depth(reverb_depth, reverb_depth);
     const bool wet = reverb_.active();
     constexpr float kToMixer = 32768.0f * 120.0f / 127.0f;

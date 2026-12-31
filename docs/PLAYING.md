@@ -262,7 +262,8 @@ shows which renderer the app chose.
   (Automatic, the default: on while an enabled mod has pictures drawn narrow for a TV that stretches the console's picture;
   or On, or Off. Each of the mod's pictures drawn narrow is drawn 4/3 wider about its middle, in its shape; the pages, the
   race display's layout and course map, the race's menus (pause, pit, results, Race Monitor), the 3D views and every other picture stay as they are); vsync; *Frame rate target* (30 fps, 60 fps, 90 fps, 120 fps or Unlimited); a frame
-  rate counter; gamma over the whole picture; anti-aliasing; anisotropic filtering; the 3D views' resolution, and
+  rate counter; a *Sound load counter* (in a race, for a car with a mod's live engine sound: the share of one processor core it takes, the engine
+  that runs, Full, Light or Simple, and how often its sound broke off); gamma over the whole picture; anti-aliasing; anisotropic filtering; the 3D views' resolution, and
   whether it is lowered while the GPU is too slow; *Tire smoke quality*, the tire smoke on the few courses whose data divides its picture (Tsukuba
   Circuit in the wet among them): Full, or Reduced (a quarter of the view's width and height, less work for
   the GPU while smoke covers the screen), Automatic by default (Reduced on phones and tablets); *Car reflection method*: Per pixel (each spot of the paint
@@ -335,6 +336,7 @@ vsync = on               ; on | off
 frame_rate_target = unlimited ; 30, 60, 90, 120 or unlimited. At 30 fps input still targets 60 Hz.
 thermal = auto           ; auto | off (Android phones and tablets)
 show_fps = off           ; on | off
+show_sound_load = off    ; on: in a race, "Sound CPU 35% | Full | 0 breaks" under the frame rate, for a mod's live engine sound
 fps_resolution = off     ; on: the frame rate counter shows the 3D resolution too (Developer tools)
 gamma = 1.00             ; 0.50 .. 2.00
 msaa = auto              ; auto (the benchmark's, else 4; phones and tablets: 2) | 1 | 2 | 4 | 8

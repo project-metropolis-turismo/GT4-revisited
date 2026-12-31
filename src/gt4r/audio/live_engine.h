@@ -120,6 +120,14 @@ public:
     void drive(const engine_synth::GasPlayer::Drive& drive);
     // What the full engine is doing; none for a car whose file does not have one.
     std::optional<engine_synth::GasPlayer::State> gas_state() const;
+    // The engine that is heard (Off: the simple one), whether the one asked for was too slow here, the share of a processor core it
+    // takes, and how often the full engine's sound ran out.
+    struct Load {
+        engine_synth::GasDetail engine = engine_synth::GasDetail::Off, asked = engine_synth::GasDetail::Off;
+        float cost = 0;
+        int breaks = 0;
+    };
+    Load load() const;
     // The player's levels, at any time and from any thread.
     void set_mix(const LiveMix& mix);
     // Nothing is heard until the next set().
@@ -168,6 +176,7 @@ private:
     s16 target_reverb_depth_ = 0;
     unsigned serial_ = 0;
     std::atomic<std::uint64_t> rendered_{0};
+    std::atomic<float> cost_{0}; // the simple engine's share of a processor core
 
     // The audio thread's.
     unsigned seen_ = 0;
@@ -185,7 +194,12 @@ private:
     int source_at_ = 0, source_count_ = 0;
     float last_exhaust_[4] = {}, last_direct_[4] = {};
     double pitch_ = 1, phase_ = 0;
+    double spent_ = 0; // seconds, on this many of the simple engine's samples
+    int made_ = 0;
     gt3r::SpuReverb reverb_;
 };
+
+// The sound load counter's line for a race: "Sound CPU 35% | Full | 0 breaks"; none: a car with the game's own sound.
+std::string sound_load_text(const std::optional<LiveEngine::Load>& load);
 
 } // namespace gt4r::audio
