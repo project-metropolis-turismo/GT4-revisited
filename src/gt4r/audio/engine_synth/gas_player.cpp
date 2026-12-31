@@ -47,7 +47,7 @@ GasPlayer::State GasPlayer::state() const {
     State s;
     const GasDetail wanted = wanted_;
     s.detail = wanted == GasDetail::Full && lighter_ ? GasDetail::Light : wanted;
-    s.gave_up = gave_up_, s.cost = cost_, s.gaps = gaps_;
+    s.asked = wanted, s.gave_up = gave_up_, s.cost = cost_, s.gaps = gaps_;
     return s;
 }
 

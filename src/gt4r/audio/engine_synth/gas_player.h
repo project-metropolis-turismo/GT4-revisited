@@ -49,10 +49,10 @@ public:
     // How many samples the loudspeaker's device asks for at a time: at least that much is kept in hand.
     void expect(int frames) { burst_.store(frames, std::memory_order_relaxed); }
 
-    // For the settings page: what runs (Light when Full was too much), the share of a processor core it takes, and how
+    // For the settings page and the counter: what runs (Light when Full was too much) and what was asked for, the share of a processor core it takes, and how
     // often the sound ran out.
     struct State {
-        GasDetail detail = GasDetail::Off;
+        GasDetail detail = GasDetail::Off, asked = GasDetail::Off;
         bool gave_up = false;
         float cost = 0;
         int gaps = 0;

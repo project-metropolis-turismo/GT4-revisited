@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <map>
@@ -431,6 +432,25 @@ std::optional<engine_synth::GasPlayer::State> LiveEngine::gas_state() const {
     return gas_->state();
 }
 
+LiveEngine::Load LiveEngine::load() const {
+    const auto gas = gas_state();
+    if (gas && gas->asked != engine_synth::GasDetail::Off && !gas->gave_up) return {gas->detail, gas->asked, gas->cost, gas->gaps};
+    Load simple;
+    simple.cost = cost_;
+    if (gas && gas->gave_up) simple.asked = gas->asked, simple.breaks = gas->gaps;
+    return simple;
+}
+
+std::string sound_load_text(const std::optional<LiveEngine::Load>& load) {
+    if (!load) return "Sound: the game's own";
+    using engine_synth::GasDetail;
+    const auto name = [](GasDetail d) { return std::string(d == GasDetail::Full ? "Full" : d == GasDetail::Light ? "Light" : "Simple"); };
+    std::string text = "Sound CPU " + std::to_string(std::lround(load->cost * 100)) + "% | " + name(load->engine);
+    if (load->engine != load->asked) text += " (" + name(load->asked) + " too slow)";
+    if (load->asked != GasDetail::Off) text += " | " + std::to_string(load->breaks) + (load->breaks == 1 ? " break" : " breaks");
+    return text;
+}
+
 void LiveEngine::set_mix(const LiveMix& mix) {
     if (gas_) gas_->set_detail(mix.gas);
     std::lock_guard lock(mutex_);
@@ -481,7 +501,10 @@ void LiveEngine::more(const engine_synth::Running& target) {
     const double ease = std::min(1.0, (double(kBlock) / kRate) / kEase);
     load_ += (target.load - load_) * ease, charge_ += (target.charge - charge_) * ease;
     r.load = load_, r.charge = charge_;
+    const auto start = std::chrono::steady_clock::now();
     sound_.render(exhaust_, direct_, kBlock, r);
+    spent_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), made_ += kBlock;
+    if (made_ >= kRate / 2) cost_ = float(spent_ * kRate / made_), spent_ = 0, made_ = 0;
 }
 
 void LiveEngine::render(float* out, int frames) {

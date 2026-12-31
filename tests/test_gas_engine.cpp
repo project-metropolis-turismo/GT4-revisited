@@ -166,6 +166,17 @@ TEST(gas_engine_in_the_live_sound) {
     const std::vector<float> on = play(d, GasDetail::Full), light = play(e, GasDetail::Light);
     CHECK(on != without && on != light && rms(on, 9600) > 0.02 && rms(light, 9600) > 0.02);
     CHECK(d.gas_state() && d.gas_state()->detail == GasDetail::Full && d.gas_state()->gaps == 0 && e.gas_state()->detail == GasDetail::Light);
+    // The counter's figures: the engine that runs, and the simple one's own cost when that plays.
+    CHECK(d.load().engine == GasDetail::Full && d.load().asked == GasDetail::Full && d.load().breaks == 0);
+    CHECK(b.load().engine == GasDetail::Off && b.load().asked == GasDetail::Off);
+    play(a, GasDetail::Off), play(a, GasDetail::Off);
+    CHECK(a.load().cost > 0 && a.load().cost < 1);
+    using Load = LiveEngine::Load;
+    CHECK(sound_load_text(Load{GasDetail::Full, GasDetail::Full, 0.352f, 0}) == "Sound CPU 35% | Full | 0 breaks");
+    CHECK(sound_load_text(Load{GasDetail::Light, GasDetail::Full, 0.27f, 1}) == "Sound CPU 27% | Light (Full too slow) | 1 break");
+    CHECK(sound_load_text(Load{GasDetail::Off, GasDetail::Light, 0.02f, 5}) == "Sound CPU 2% | Simple (Light too slow) | 5 breaks");
+    CHECK(sound_load_text(Load{GasDetail::Off, GasDetail::Off, 0.02f, 0}) == "Sound CPU 2% | Simple");
+    CHECK(sound_load_text(std::nullopt) == "Sound: the game's own");
     play(d, GasDetail::Full, 0);
     CHECK(rms(play(d, GasDetail::Full, 0)) < 1e-6);
 

@@ -1033,7 +1033,7 @@ SDL_AppResult App::iterate() {
         touch_.set_safe_area(safe_area_window());
         touch_.render(*ui_);
     }
-    draw_fps(!game);
+    draw_counters(!game);
 #if GT3R_XR
     xr_draw_pointer();
 #endif

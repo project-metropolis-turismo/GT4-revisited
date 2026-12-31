@@ -405,6 +405,8 @@ private:
         rows_.choice("Thermal control", {"Automatic", "Off"}, !v.thermal, [set](size_t i) { set([&](auto& n) { n.thermal = i == 0; }); });
 #endif
         rows_.choice("Frame rate counter", {"Hidden", "Shown"}, v.show_fps, [set](size_t i) { set([&](auto& n) { n.show_fps = i == 1; }); });
+        // (a mod's live engine sound in a race: the processor it takes, the engine that runs and how often it ran out)
+        rows_.choice("Sound load counter", {"Hidden", "Shown"}, v.show_sound_load, [set](size_t i) { set([&](auto& n) { n.show_sound_load = i == 1; }); });
         rows_.slider("Gamma", v.gamma, gt3r::render::kGammaMin, gt3r::render::kGammaMax, gt3r::render::kGammaStep,
                      [](float g) {
                          char b[32];
