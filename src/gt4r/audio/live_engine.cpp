@@ -61,6 +61,83 @@ int word(std::string_view s, std::initializer_list<std::string_view> words) {
     return -1;
 }
 
+// The full engine's parts from its lines, "gas_" before each name. None, with `why` set, for a line that does not read.
+std::optional<EngineParts> read_gas_parts(const std::map<std::string, std::string, std::less<>>& lines, std::string& why) {
+    EngineParts p;
+    std::vector<double> v;
+    // A line of some figures, each to be over 0 and no more than `most`.
+    const auto line = [&](const char* name, std::initializer_list<double*> into, double most) {
+        const auto it = lines.find(name);
+        if (it == lines.end() || !why.empty()) return;
+        if (!numbers(it->second, v) || v.size() != into.size() || std::any_of(v.begin(), v.end(), [&](double x) { return !(x > 0) || x > most; })) {
+            why = std::string(name) + ": not read";
+            return;
+        }
+        size_t i = 0;
+        for (double* to : into) *to = v[i++];
+    };
+    // A curve: pairs, the first of each going one way.
+    const auto curve = [&](const char* name, std::vector<CurvePoint>& into, bool down, size_t most) {
+        const auto it = lines.find(name);
+        if (it == lines.end() || !why.empty()) return;
+        std::vector<CurvePoint> points;
+        bool good = numbers(it->second, v) && v.size() >= 4 && v.size() % 2 == 0 && v.size() <= 2 * most;
+        for (size_t i = 0; good && i < v.size(); i += 2) {
+            good = i == 0 || (down ? v[i] < v[i - 2] : v[i] > v[i - 2]);
+            points.push_back({v[i], v[i + 1]});
+        }
+        // (a cam's goes from its opening, over 0 degrees, to its full lift, at 0)
+        if (good && down) good = points.back().x == 0 && points.back().y > 0;
+        if (good) into = points;
+        else why = std::string(name) + ": not read";
+    };
+    line("gas_cylinder", {&p.bore, &p.stroke, &p.rod, &p.compression}, 30);
+    line("gas_exhaust_valves", {&p.exhaust_opens, &p.exhaust_closes, &p.exhaust_lift, &p.exhaust_valve, &p.exhaust_flow}, 120);
+    line("gas_intake_valves", {&p.intake_opens, &p.intake_closes, &p.intake_lift, &p.intake_valve, &p.intake_flow}, 120);
+    curve("gas_exhaust_cam", p.exhaust_cam, true, 16), curve("gas_intake_cam", p.intake_cam, true, 16);
+    curve("gas_valve_flow", p.valve_flow, false, 32), curve("gas_spark", p.spark, false, 32);
+    line("gas_port", {&p.port_length, &p.port_from, &p.port_to}, 1);
+    line("gas_tubes", {&p.tube_width, &p.tube[0], &p.tube[1], &p.tube[2], &p.tube[3]}, 2);
+    line("gas_intake", {&p.runner, &p.runner_width, &p.plenum, &p.throttle_width, &p.air_box}, 2);
+    line("gas_uneven", {&p.uneven_burn, &p.uneven_fill}, 5);
+    line("gas_slices", {&p.slice, &p.intake_slice}, 0.1);
+    if (const auto it = lines.find("gas_fires"); it != lines.end() && why.empty()) {
+        if (numbers(it->second, v) && v.size() == 4 && std::all_of(v.begin(), v.end(), [](double x) { return x >= 0 && x < 720; })) std::copy(v.begin(), v.end(), p.fires.begin());
+        else why = "gas_fires: not read";
+    }
+    if (const auto it = lines.find("gas_idle"); it != lines.end() && why.empty()) {
+        if (numbers(it->second, v) && v.size() == 2 && v[0] > 0 && v[0] < 0.5 && std::abs(v[1]) <= 60) p.idle_throttle = v[0], p.idle_spark = v[1];
+        else why = "gas_idle: not read";
+    }
+    if (!why.empty()) return std::nullopt;
+    p.slice = std::max(p.slice, 0.005), p.intake_slice = std::max(p.intake_slice, 0.005);
+    if (p.rod < p.stroke || p.compression < 4 || p.stroke > 0.3 || p.bore > 0.3) return why = "gas_cylinder: not an engine's", std::nullopt;
+
+    // The exhaust from the collector on: gas_exhaust_1, 2 and so on.
+    std::vector<EngineParts::Piece> pieces;
+    double length = *std::max_element(p.tube.begin(), p.tube.end()) * 4;
+    for (int i = 1; i <= 16; ++i) {
+        const std::string name = "gas_exhaust_" + std::to_string(i);
+        const auto it = lines.find(name);
+        if (it == lines.end()) break;
+        const std::string_view rest = trim(it->second);
+        const size_t space = rest.find_first_of(" \t");
+        const int kind = word(rest.substr(0, space), {"pipe", "cone", "catalyst", "perforated", "box"});
+        constexpr size_t kFigures[] = {2, 3, 2, 3, 1}; // (length, width, and a cone's or a shell's other width; a box's volume)
+        if (kind < 0 || space == std::string_view::npos || !numbers(rest.substr(space), v) || v.size() != kFigures[kind] ||
+            std::any_of(v.begin(), v.end(), [](double x) { return !(x > 0) || x > 8; })) return why = name + ": not read", std::nullopt;
+        const bool box = kind == EngineParts::Piece::Box;
+        if ((!box && (v[1] < 0.01 || v[1] > 0.3 || (v.size() > 2 && v[2] > 0.5))) || (kind == EngineParts::Piece::Perforated && v[2] <= v[1]) || (box && (v[0] > 0.2 || pieces.empty() || pieces.back().kind == EngineParts::Piece::Box)))
+            return why = name + ": not a pipe's", std::nullopt;
+        pieces.push_back({EngineParts::Piece::Kind(kind), v[0], v.size() > 1 ? v[1] : 0, v.size() > 2 ? v[2] : 0});
+        if (!box) length += v[0];
+    }
+    if (!pieces.empty()) p.exhaust = std::move(pieces);
+    if (p.exhaust.back().kind == EngineParts::Piece::Box) return why = "gas_exhaust: ends in a box", std::nullopt;
+    if (length / p.slice > 1200) return why = "gas_exhaust: too long for its slices", std::nullopt;
+    return p;
+}
+
 } // namespace
 
 std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::string* why) {
@@ -186,6 +263,18 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
     p.length = std::clamp(p.length, 0.3, 8.0), p.diameter = std::clamp(p.diameter, 0.02, 0.15), p.cats = std::clamp(p.cats, 0, 2);
     p.bends = std::clamp(p.bends, 0.0, 12.0);
 
+    // The full engine's parts.
+    const bool gas = std::any_of(lines.begin(), lines.end(), [](const auto& line) { return line.first.starts_with("gas_"); });
+    if (gas) {
+        if (count != 4 || l.rotors > 0) return fail("gas_: a four-cylinder engine's");
+        std::string reason;
+        spec.gas = read_gas_parts(lines, reason);
+        if (!spec.gas) return fail(reason);
+        real("gas_volume", spec.gas_volume), real("gas_level", spec.gas_level), real("gas_intake_volume", spec.gas_intake);
+        spec.gas_volume = std::clamp(spec.gas_volume, 0.0, 16.0), spec.gas_level = std::clamp(spec.gas_level, 0.0, 16.0);
+        spec.gas_intake = std::clamp(spec.gas_intake, 0.0, 16.0);
+    }
+
     // The edits by note: "<note> <dB> <narrow | medium | wide> <fixed | revs>".
     for (int i = 1; i <= NoteEdits::kMost; ++i) {
         const std::string name = "edit_" + std::to_string(i);
@@ -223,6 +312,7 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
 LiveEngineSpec with_turbine_kit(LiveEngineSpec spec, int sold, int fitted) {
     Build& b = spec.build;
     if (fitted <= 0 || fitted == sold) return spec;
+    spec.gas.reset();
     if (sold > 0 && b.turbo && b.boost > 0) {
         const double boost = std::min(3.0, b.boost * double(fitted) / sold);
         // (a turbo's size is the air it moves: the engine's, times the pressure it is fed at)
@@ -281,6 +371,7 @@ LiveEngineSpec matched(LiveEngineSpec spec, const gt3r::sound::EngineBank* engin
     if (own <= 0) return spec;
     const double raised = own < kLoudBank ? own * std::pow(kLoudBank / own, spec.raise) : own;
     spec.volume = std::clamp(spec.volume * raised / spec.level, 0.0, 16.0);
+    if (spec.gas_level > 0) spec.gas_volume = std::clamp(spec.gas_volume * raised / spec.gas_level, 0.0, 16.0);
     return spec;
 }
 
@@ -303,14 +394,24 @@ engine_synth::Running live_running(const CarSoundState& car) {
     return r;
 }
 
+engine_synth::GasPlayer::Drive live_drive(const CarSoundState& car) {
+    const Running r = live_running(car);
+    const bool shifting = car.clutch == 3;
+    GasPlayer::Drive d;
+    d.rpm = r.rpm1, d.idle = r.idle, d.fuel = r.fuel;
+    d.plate = shifting ? 0 : std::clamp<double>(car.engine_throttle >= 0 ? car.engine_throttle : car.throttle, 0, 1);
+    return d;
+}
+
 engine_synth::Sound mixed(engine_synth::Sound sound, const LiveMix& mix) {
     sound.exhaust_volume *= mix.exhaust, sound.intake_volume *= mix.intake, sound.suction *= mix.suction;
     sound.spool_volume *= mix.turbo, sound.blowoff_volume *= mix.turbo, sound.blower_volume *= mix.blower;
     return sound;
 }
 
-LiveEngine::LiveEngine(const LiveEngineSpec& spec)
-    : own_(spec.sound), sound_(kRate, spec.layout, spec.build, spec.sound, spec.pipe, 7, spec.edits), volume_(spec.volume),
+LiveEngine::LiveEngine(const LiveEngineSpec& spec, bool in_step)
+    : own_(spec.sound), sound_(kRate, spec.layout, spec.build, spec.sound, spec.pipe, 7, spec.edits),
+      gas_(spec.gas ? std::make_unique<GasPlayer>(*spec.gas, in_step) : nullptr), volume_(spec.volume), gas_volume_(spec.gas_volume), gas_intake_(float(spec.gas_intake)),
       own_chargers_(spec.sound.turbo_on && sound_.voice().gas().build().boost > 0), wind_(float(spec.wind)), gear_whine_(float(spec.gear_whine)), tires_(float(spec.tires)), course_(float(spec.course)), gain_(float(spec.volume)) {}
 
 void LiveEngine::set(const engine_synth::Running& running, const Levels& levels, float doppler) {
@@ -320,7 +421,17 @@ void LiveEngine::set(const engine_synth::Running& running, const Levels& levels,
     ++serial_;
 }
 
+void LiveEngine::drive(const engine_synth::GasPlayer::Drive& drive) {
+    if (gas_) gas_->set(drive, std::max(kStep, asked_.load(std::memory_order_relaxed)));
+}
+
+std::optional<engine_synth::GasPlayer::State> LiveEngine::gas_state() const {
+    if (!gas_) return std::nullopt;
+    return gas_->state();
+}
+
 void LiveEngine::set_mix(const LiveMix& mix) {
+    if (gas_) gas_->set_detail(mix.gas);
     std::lock_guard lock(mutex_);
     target_mix_ = mix;
 }
@@ -354,6 +465,13 @@ s16 LiveEngine::reverb_depth() const {
 // The next block of the engine's own samples. The revs reach the game's over one of its steps; the throttle
 // follows the pedal.
 void LiveEngine::more(const engine_synth::Running& target) {
+    source_at_ = 0, source_count_ = kBlock;
+    if (gas_heard_) {
+        gas_->read(exhaust_, direct_, kBlock);
+        for (int k = 0; k < kBlock; ++k) exhaust_[k] *= mix_.exhaust, direct_[k] *= mix_.intake * gas_intake_;
+        rpm_ = target.rpm1, load_ = target.load, charge_ = target.charge; // (where the other goes on from)
+        return;
+    }
     const double share = rev_glide_ > 0 ? std::min(1.0, double(kBlock) / rev_glide_) : 1.0;
     rev_glide_ = std::max(0, rev_glide_ - kBlock);
     Running r = target;
@@ -363,7 +481,6 @@ void LiveEngine::more(const engine_synth::Running& target) {
     load_ += (target.load - load_) * ease, charge_ += (target.charge - charge_) * ease;
     r.load = load_, r.charge = charge_;
     sound_.render(exhaust_, direct_, kBlock, r);
-    source_at_ = 0, source_count_ = kBlock;
 }
 
 void LiveEngine::render(float* out, int frames) {
@@ -381,8 +498,12 @@ void LiveEngine::render(float* out, int frames) {
         reverb_mode = target_reverb_mode_, reverb_depth = target_reverb_depth_;
     }
     if (mix != mix_) mix_ = mix, sound_.voice().set_sound(mixed(own_, mix_));
-    const float gain = mix_.decibels == 0 ? float(volume_) : float(volume_ * std::pow(10.0, mix_.decibels / 20.0));
-    if (!started_) gain_ = gain;
+    const bool gas = gas_ && gas_->heard();
+    if (gas_) asked_.store(frames, std::memory_order_relaxed), gas_->expect(frames);
+    const double volume = gas ? gas_volume_ : volume_;
+    const float gain = mix_.decibels == 0 ? float(volume) : float(volume * std::pow(10.0, mix_.decibels / 20.0));
+    if (!started_ || gas != gas_heard_) gain_ = gain;
+    gas_heard_ = gas;
     // The reverb as the game's voices have it: a full-scale sample of a voice at the center of the panner is
     // kToMixer in the mixer's own figures, where the reverb unit works.
     if (reverb_mode != reverb_.mode()) reverb_.set_mode(reverb_mode);

@@ -206,6 +206,9 @@ public:
     };
     const Sound& sound_settings() const { return sound_settings_; }
     void set_sound(const Sound& s);
+    // What the full engine of the race's live engine sound is doing (none: no race, or a car without one), for the settings page.
+    const std::optional<audio::engine_synth::GasPlayer::State>& live_gas() const { return live_gas_; }
+    void note_live_gas(std::optional<audio::engine_synth::GasPlayer::State> state) { live_gas_ = state; }
 
     // Ours: the player's own race music (audio/your_music.h). [music] folder: the music folder, by default the data folder's
     // music/ (made at the start); read at the start, when the game comes back to the foreground and when another is chosen.
@@ -589,6 +592,7 @@ private:
     std::vector<std::string> pictures_; // save_picture's, saved after this frame's drawing
     std::string sweep_, sweep_out_;     // --sweep <list>, --sweep-out <dir>
     std::unique_ptr<VideoRecorder> recorder_; // --record <out.mkv>: every frame and its sound (video_recorder.h)
+    std::optional<audio::engine_synth::GasPlayer::State> live_gas_;
     std::shared_ptr<audio::LiveEngineTap> live_tap_; // the recording's live engine sounds (audio/live_engine_output.h)
     int record_frames_ = 0;             // --record-frames <n>: the recording ends after n frames (0: when the run ends)
 };

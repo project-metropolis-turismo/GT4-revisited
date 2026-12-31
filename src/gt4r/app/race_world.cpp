@@ -706,6 +706,7 @@ RaceParts RaceWorld::take_parts() {
 }
 
 RaceWorld::~RaceWorld() {
+    app_.note_live_gas(std::nullopt);
     release_gap_pictures();
     if (impl_->icon_env && app_.gpu()) app_.gpu()->release_texture(impl_->icon_env);
     if (impl_->weather_sound.loaded()) impl_->weather_sound.stop(app_.audio().voices()); // (the rain's loop ends with the race)
@@ -2111,6 +2112,7 @@ void RaceWorld::present(std::span<const race::CarState> cars, const audio::Sound
         m.sound->set_more_cameras(m.more_cameras);
         m.sound->set_around(app_.sound_settings().around);
         m.sound->set_live_mix(app_.sound_settings().live);
+        app_.note_live_gas(m.sound->live_engine() ? m.sound->live_engine()->gas_state() : std::nullopt);
         if (live && session_) m.sound->update(*session_, *camera, target);
         else if (heard) m.sound->update(*heard, *camera, target);
         else m.sound->update(cars, *camera, target);

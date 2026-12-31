@@ -151,7 +151,7 @@ void RaceSound::attach_live(CarSound& car, const std::string& label, int sold) {
     // (a turbine kit other than the car's own as sold, for which the file was written)
     const LiveEngineSpec level = matched(*spec, car.engine_bank(), car.exhaust_bank());
     const LiveEngineSpec fitted = sold >= 0 ? with_turbine_kit(level, sold, car.files().boost) : level;
-    auto live = std::make_shared<LiveEngine>(fitted);
+    auto live = std::make_shared<LiveEngine>(fitted, bool(live_host_.tap));
     auto output = std::make_unique<LiveEngineOutput>(live, live_host_);
     if (!output->ok()) return; // (no stream: the car plays its banks)
     live_output_ = std::move(output);
