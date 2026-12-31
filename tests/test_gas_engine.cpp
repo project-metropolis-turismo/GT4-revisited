@@ -77,8 +77,8 @@ TEST(gas_engine_runs) {
     steady(e, 4000, 0, 12000, false);
     const std::vector<float> shut = steady(e, 4000, 0, 12000, false);
     CHECK(e.torque() < 0 && rms(shut) < 0.4 * rms(open));
-    // The idle is smooth: where a cylinder's pressure comes near the pipe's, nothing jumps. Longer slices leave it a little rougher.
-    for (const auto& [detail, roughest] : {std::pair{GasDetail::Full, 0.115}, std::pair{GasDetail::Light, 0.23}}) {
+    // The idle is smooth: where a cylinder's pressure comes near the pipe's, nothing jumps, nor where a sample takes another step.
+    for (const GasDetail detail : {GasDetail::Full, GasDetail::Light}) {
         e.build(GasPlayer::at_detail({}, detail));
         std::vector<float> idle(48000);
         e.set_revs(900, 0.03);
@@ -86,7 +86,7 @@ TEST(gas_engine_runs) {
         e.run(idle.data(), nullptr, 48000, 900, 0.03, true, true);
         float most = 0;
         for (size_t k = 2; k < idle.size(); ++k) most = std::max(most, std::fabs(idle[k] - 2 * idle[k - 1] + idle[k - 2]));
-        CHECK(rms(idle) > 0.3 && most < roughest * rms(idle));
+        CHECK(rms(idle) > 0.3 && most < 0.115 * rms(idle));
     }
 }
 

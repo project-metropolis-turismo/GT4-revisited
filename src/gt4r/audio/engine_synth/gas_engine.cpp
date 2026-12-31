@@ -411,7 +411,8 @@ void GasEngine::Inside::step(float* exhaust, float* intake) {
         burn = 52 + 16 * std::max(0.0, 1 - load);
     }
     const double w = rpm * kPi / 30;
-    const int steps = std::clamp(int(std::ceil(work->look(row[0]) * ds / kStep)), 1, 12), in_steps = std::clamp(int(std::ceil(work->look(row[1]) * ds / kStep)), 2, 12);
+    // (two steps at the least: a change from one to two is heard as a tick, and long slices would make it after every firing)
+    const int steps = std::clamp(int(std::ceil(work->look(row[0]) * ds / kStep)), 2, 12), in_steps = std::clamp(int(std::ceil(work->look(row[1]) * ds / kStep)), 2, 12);
     double in_mass[4] = {}, in_energy[4] = {}, done = 0;
     left[0] = left[1] = 0;
 
