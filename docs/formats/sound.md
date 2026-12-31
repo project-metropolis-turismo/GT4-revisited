@@ -872,7 +872,9 @@ over the device's buffer when it asks for more than a step at a time; the thrott
 factor is the pace at which the engine's own samples are read, between them on a curve through four (at 1, each sample
 as it is): the whole sound is higher or lower by it, as a bank's voice is. What is then heard on each side goes through a
 reverb unit of the live sound's own (`gt3r::SpuReverb`), in the mixer's mode and at its return level, fed as a voice at
-the center of the panner feeds the mixer's: a tunnel is heard on the live sound as on the voices. A paused race silences it, and so does a quarter of a second without a step.
+the center of the panner feeds the mixer's: a tunnel is heard on the live sound as on the voices. The gas simulation takes only
+what a tunnel adds to the open road's depth (0.125): that one's echoes, 40 to 180 ms after each firing, are as loud at idle as
+the exhaust between two firings. A paused race silences it, and so does a quarter of a second without a step.
 
 A video export takes the mixer's sound, which this stream is no part of: while the game captures one
 (`gt3r::AudioEngine::capturing`) the car plays its two banks, and the live sound again after it.

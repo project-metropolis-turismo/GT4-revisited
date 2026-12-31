@@ -20,6 +20,7 @@ constexpr std::string_view kMagic = "live engine sound 1", kMagic2 = "live engin
 // The audio thread: the samples in a step of the game, and how long after the game's last step the sound fades out.
 constexpr int kStep = LiveEngine::kRate / 60, kStale = LiveEngine::kRate / 4;
 // The throttle follows the pedal in about this long, seconds.
+constexpr s16 kOpenRoadReverb = 4095; // the reverb's depth outside the tunnels (course_sound.h: 0.125)
 constexpr double kEase = 0.015;
 
 std::string_view trim(std::string_view s) {
@@ -506,7 +507,10 @@ void LiveEngine::render(float* out, int frames) {
     gas_heard_ = gas;
     // The reverb as the game's voices have it: a full-scale sample of a voice at the center of the panner is
     // kToMixer in the mixer's own figures, where the reverb unit works.
-    if (reverb_mode != reverb_.mode()) reverb_.set_mode(reverb_mode);
+    // (The gas simulation takes only what a tunnel adds to the open road's: that one's echoes, 40 to 180 ms after each firing, stand
+    // apart at idle, as loud as the exhaust between two firings.)
+    if (gas) reverb_depth = std::max<s16>(0, s16(reverb_depth - kOpenRoadReverb));
+    if (reverb_mode != reverb_.mode() || (reverb_depth && !reverb_.depth_l())) reverb_.set_mode(reverb_mode); // (back from none: with nothing left in it)
     reverb_.set_depth(reverb_depth, reverb_depth);
     const bool wet = reverb_.active();
     constexpr float kToMixer = 32768.0f * 120.0f / 127.0f;
