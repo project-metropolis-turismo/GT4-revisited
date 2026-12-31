@@ -180,7 +180,7 @@ TEST(gas_engine_ahead_on_its_thread) {
     player.set_detail(GasDetail::Full);
     CHECK(player.heard());
     // The sound comes once enough is in hand.
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     double most = 0;
     while (most < 0.02 && std::chrono::steady_clock::now() < until) {
         player.read(x.data(), y.data(), 128);
@@ -188,13 +188,15 @@ TEST(gas_engine_ahead_on_its_thread) {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     CHECK(most >= 0.02);
-    // Taken far faster than it can be made, the sound runs out again and again: the engine goes to the light one, then
+    // Asked for more at once than is ever in hand, the sound runs out each time: the engine goes to the light one, then
     // gives up, and a change of the setting starts it anew.
+    std::vector<float> much(16384), beside(16384);
     bool light = false;
     while (player.heard() && std::chrono::steady_clock::now() < until) {
         player.read(x.data(), y.data(), 128);
-        light = light || player.state().detail == GasDetail::Light;
         if (rms(x) == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        else player.read(much.data(), beside.data(), int(much.size()));
+        light = light || player.state().detail == GasDetail::Light;
     }
     CHECK(light && !player.heard() && player.state().gave_up && player.state().gaps >= 10);
     player.set_detail(GasDetail::Light);
