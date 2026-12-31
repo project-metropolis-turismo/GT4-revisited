@@ -54,6 +54,9 @@ constexpr std::pair<const char*, float audio::LiveMix::*> kLiveParts[] = {{"live
                                                                          {"live_turbo_volume", &audio::LiveMix::turbo},
                                                                          {"live_supercharger_volume", &audio::LiveMix::blower}};
 
+// The full engine of a live engine sound: its settings' names, by engine_synth::GasDetail.
+constexpr const char* kGas[] = {"off", "light", "full"};
+
 std::string two_digits(float v) {
     char b[16];
     std::snprintf(b, sizeof b, "%.2f", double(v));
@@ -75,6 +78,14 @@ void App::load_settings() {
     sound_settings_.around.course = level_of(config_, "course_volume", 1.0f);
     sound_settings_.live.decibels = number_of(config_, "live_engine_level", 0, -12, 12);
     for (const auto& [key, part] : kLiveParts) sound_settings_.live.*part = number_of(config_, key, 1, 0, 2);
+    {
+        // (unset: the full one, and none on a phone)
+        const std::string g = gt3r::to_lower(config_.get("audio", "live_gas_simulation").value_or(""));
+        int detail = gt3r::platform::is_mobile() ? 0 : 2;
+        for (int i = 0; i < 3; ++i)
+            if (g == kGas[i]) detail = i;
+        sound_settings_.live.gas = audio::engine_synth::GasDetail(detail);
+    }
     sound_settings_.rear_cue = gt3r::to_lower(config_.get("audio", "rear_cue").value_or("on")) != "off";
     {
         const std::string i = gt3r::to_lower(config_.get("audio", "interpolation").value_or(""));
@@ -508,6 +519,7 @@ void App::set_sound(const Sound& s) {
     config_.set("audio", "course_volume", two_digits(s.around.course));
     config_.set("audio", "live_engine_level", two_digits(s.live.decibels));
     for (const auto& [key, part] : kLiveParts) config_.set("audio", key, two_digits(s.live.*part));
+    config_.set("audio", "live_gas_simulation", kGas[std::clamp(int(s.live.gas), 0, 2)]);
     config_.set("audio", "rear_cue", s.rear_cue ? "on" : "off");
     static const char* kInterp[] = {"gaussian", "cubic", "sinc"};
     config_.set("audio", "interpolation", kInterp[std::clamp(s.interpolation, 0, 2)]);

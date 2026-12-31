@@ -380,6 +380,8 @@ live_intake_volume = 1.00    ; the intake, its air's noise with it
 live_suction_volume = 1.00   ; the air's noise alone
 live_turbo_volume = 1.00     ; the turbo's whistle, and the charge let go on a lift
 live_supercharger_volume = 1.00
+live_gas_simulation = full   ; off | light | full: for a mod's car that has its engine's parts, the sound worked out from the gas in its
+                             ; pipes; full takes from a third to two thirds of a processor core (unset: full; on a phone: off)
 rear_cue = on            ; on | off
 interpolation = gaussian ; gaussian (the console's) | cubic | sinc (clearest, about 4x the mixing work per sound)
 voices = 46              ; sounds at once: 46 (the console's) up to 256; only sounds playing cost mixing time

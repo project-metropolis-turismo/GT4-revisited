@@ -547,6 +547,7 @@ void CarSound::update(const CarSoundState& state, const SoundListener& listener,
             levels.exhaust_left = levels.exhaust_right = (std::fabs(levels.exhaust_left) + std::fabs(levels.exhaust_right)) * 0.5f;
             levels.engine_left = levels.engine_right = (std::fabs(levels.engine_left) + std::fabs(levels.engine_right)) * 0.5f;
         }
+        live_->drive(live_drive(car));
         live_->set(live_running(car), levels, doppler);
         live_->set_reverb(mixer_.reverb_mode(), mixer_.reverb_depth()); // (the reverb the voices send to)
         engine_level_ = exhaust_level_ = 0;

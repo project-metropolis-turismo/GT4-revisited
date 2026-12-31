@@ -792,6 +792,7 @@ rotary pass over); then `name = value` lines (`#` starts a comment, unknown name
 | `exhaust_length`, `exhaust_diameter`, `converters`, `silencers`, `shape`, `bends`, `metal` | the exhaust as built (`engine_synth::PipeSpec`): m, m, 0..2, three of `none` / `through` / `chamber` / `resonator` from the middle to the tail, `plain` / `step` / `megaphone` / `narrow`, how many bends, `steel` / `worn` / `titanium` |
 | `edit_1` .. `edit_4` | a note of the whole sound lowered, raised or taken out (`engine_synth::NoteEdits`): the note, its change (dB, -40 .. 12; -40 takes it out), `narrow` / `medium` / `wide`, and `fixed` (the note in Hz) or `revs` (in times a turn of the crank, going with the revs): `edit_1 = 2 -12 medium revs` |
 | `volume` | the sound's level against a bank's samples at full scale (1) |
+| `gas_...` | the engine's parts for the gas simulation, below |
 | `raise` | 0 to 1 (0 without it): how far a car whose own two banks are quieter than 0.25 there (rms, of full scale) is brought up to that, as a share of the way in decibels. A louder car stays as it is |
 | `course` | how much is left of the course's ambience with this car: its air, city, crowds, cheering and sea, and the helicopter, 0 to 1 (1 without it) |
 | `wind`, `gear_whine`, `tires` | how much is left of the game's own wind (in the car, its rush too), gear whine and tires (their squeal, and slides on loose ground) around this car, 0 .. 1 (1 when not given) |
@@ -801,6 +802,42 @@ What makes the sound (`engine_synth/`): a small simulation of the gas in each cy
 valves; that flow goes through the exhaust, a line of pipes with converters and silencers along it, and comes out at the
 loudness wanted for the revs and the throttle. The intake's pipes, a turbo's whistle, what a lift on boost gives and a
 supercharger's whine are made beside it. Then the edits by note, a filter each, on both alike. No file of the disc is read for any of it.
+
+**The gas simulation** (`gas_engine.*`, `gas_rows.*`): a four-cylinder engine worked out from its parts alone. The gas is followed
+in every pipe, from the air box to the exhaust's end, in slices of 1.25 cm: density, speed and heat (the Euler equations,
+second order in space and time, HLLC between slices), with the walls' friction and cooling. The pistons move as their rods make them,
+the valves are holes by their cams' lifts and a flow bench's figures, the mixture burns by the spark's map. The sound is how
+fast the flow out of the exhaust's end changes, a meter off, in pascals; `ListeningLevel` makes two of its decibels one. It is heard
+in place of the sound above for a car whose file has at least one `gas_` line, with `[audio] live_gas_simulation` at `light` (slices
+of 2 cm) or `full`. Lengths in m, areas in m2, volumes in m3, angles in degrees of the crank; a line left out is a plain two-liter four's
+(`EngineParts`):
+
+| Names | What |
+|---|---|
+| `gas_cylinder` | bore, stroke, rod, compression ratio |
+| `gas_fires` | when each of the four cylinders fires in the two turns of a cycle |
+| `gas_exhaust_valves`, `gas_intake_valves` | opens, closes (from the nearest dead center), lift, a valve's width, the area a cylinder's valves leave fully open |
+| `gas_exhaust_cam`, `gas_intake_cam` | the cam's shape: pairs of the degrees for which the valve is open more than a lift, and that lift, from its opening to 0 and the full lift |
+| `gas_valve_flow` | pairs: the lift over the valve's width, and the share of the full area it leaves |
+| `gas_spark` | pairs: rpm, and the spark's degrees before the top |
+| `gas_port`, `gas_tubes` | the exhaust port's length, its width at the valves and at the head's face; the manifold's tubes: their width, then the four lengths |
+| `gas_exhaust_1` .. `gas_exhaust_16` | the exhaust from the collector on, a piece a line: `pipe` length width, `cone` length width width, `catalyst` length width, `perforated` length width shell's width, `box` volume |
+| `gas_intake` | a runner's length and width, the plenum's volume, the throttle's width, the air box's volume |
+| `gas_idle` | the throttle plate's opening that holds the idle, and the spark there |
+| `gas_uneven` | how far one burn differs from the next (1: 3 degrees and 10 %), and one cylinder's filling from another's (a share) |
+| `gas_slices` | a slice's length in the exhaust and in the intake |
+| `gas_volume`, `gas_level` | as `volume` and `level`, for this sound (at the same `level_rpm`) |
+| `gas_intake_volume` | the intake's own sound beside the exhaust's (0: not heard) |
+
+It has no turbo, supercharger or edits by note: with another turbine kit than the car is sold with, the other sound plays. The throttle plate
+follows the pedal and stays open while the limiter cuts the fuel (`live_drive`); it shuts through a gear change.
+
+A thread of its own makes it (`GasPlayer`), 30 ms ahead of the audio thread, which wakes it as it takes the sound: a block of it can
+take most of the time that it lasts. When nothing is left in hand the sound fades out and comes back, and 10 ms more is kept from
+then on, up to 100 ms. Five such dropouts within 15 s and Full becomes Light, and Light the other sound, until the setting is
+changed or the next race; the Audio settings show what runs, the share of a processor core it takes, and the dropouts. A recorded run has no
+thread: its samples are made as the frames ask for them. The passes over the slices are written once (`gas_rows.inl`) and built for AVX2
+(chosen at run time), SSE2 or NEON, and one slice at a time elsewhere.
 
 Each step of the game gives the live sound (`CarSound::update`, `live_running`):
 
@@ -843,7 +880,7 @@ time and adds it to the mixer's, at the level it plays at (`LiveEngineTap`).
 
 Not done: a video export has the banks, not the live sound; the tools' and tests' sound rendered to
 memory (`render.h`) does not have it. Tested without a disc: `engine_synth_*` (each part against the same engines'
-figures in the reference implementation the code follows), `live_engine_*`.
+figures in the reference implementation the code follows), `live_engine_*`, `gas_engine_*`.
 
 ### The course (0x398B70)
 

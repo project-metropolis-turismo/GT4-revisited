@@ -13,6 +13,7 @@
 
 #include "audio/spu_reverb.h"
 #include "gt4r/audio/engine_synth/engine_voice.h"
+#include "gt4r/audio/engine_synth/gas_player.h"
 #include "formats/sound/engn.h"
 #include "gt4r/base/types.h"
 
@@ -36,6 +37,10 @@ struct LiveEngineSpec {
     engine_synth::PipeSpec pipe;
     std::vector<engine_synth::NoteEdit> edits;
     double volume = 1;
+    // The parts of the full engine, when the file has them (its "gas_" lines), its level as `volume` and `level` are, and
+    // its intake's beside its exhaust's.
+    std::optional<engine_synth::EngineParts> gas;
+    double gas_volume = 1, gas_level = 0, gas_intake = 0;
     // How loud the sound is by itself at `level_rpm` with the throttle open (rms, of full scale), for the game to bring
     // it to the loudness of the car's own banks there (matched()). 0: `volume` is all.
     double level = 0, level_rpm = 0;
@@ -57,6 +62,7 @@ std::optional<LiveEngineSpec> parse_live_engine(std::string_view text, std::stri
 //  A turbo fitted to an engine sold without one: one turbo at the fitted cap (as bar), its size from the engine's;
 //  on a lift its charge is let out by a valve, unless the file says otherwise by naming the flutter.
 //  The same cap, or no turbo fitted: the file as it is.
+// The full engine has no turbo: with another kit it is left out.
 LiveEngineSpec with_turbine_kit(LiveEngineSpec spec, int sold, int fitted);
 
 // The file of the live engine sound beside an exhaust's bank: "sound/normal0/00123" gives
@@ -80,6 +86,8 @@ LiveEngineSpec matched(LiveEngineSpec spec, const gt3r::sound::EngineBank* engin
 // throttle heard, the throttle as the engine has it (what holds the idle with the clutch open and the pedal
 // released), and the fuel, cut at the rev limit, through a gear change and on the overrun.
 engine_synth::Running live_running(const CarSoundState& car);
+// The same for the full engine, whose throttle plate stays where the pedal has it through a cut of the fuel.
+engine_synth::GasPlayer::Drive live_drive(const CarSoundState& car);
 
 // The player's own levels of a live engine sound, over the ones in its file: the whole in decibels, its parts as shares
 // of what they are there.
@@ -89,6 +97,7 @@ struct LiveMix {
     float suction = 1;             // the air's noise alone
     float turbo = 1;               // the whistle, and the charge let go
     float blower = 1;              // a supercharger's whine
+    engine_synth::GasDetail gas = engine_synth::GasDetail::Off; // the full engine, for a car whose file has its parts
     bool operator==(const LiveMix&) const = default;
 };
 engine_synth::Sound mixed(engine_synth::Sound sound, const LiveMix& mix);
@@ -97,7 +106,8 @@ class LiveEngine {
 public:
     static constexpr int kRate = 48000;
 
-    explicit LiveEngine(const LiveEngineSpec& spec);
+    // in_step: nothing is made ahead on another thread (a recorded video takes the sound a frame at a time).
+    explicit LiveEngine(const LiveEngineSpec& spec, bool in_step = false);
 
     // Each side's level of the two places the engine is heard from (negative: that side inverted).
     struct Levels {
@@ -106,6 +116,10 @@ public:
     // One step of the game. doppler: the car's Doppler factor from the camera (1: none; held to a half .. 2): the
     // sound is heard that much higher. Any thread.
     void set(const engine_synth::Running& running, const Levels& levels, float doppler = 1.0f);
+    // The same step for the full engine, before set().
+    void drive(const engine_synth::GasPlayer::Drive& drive);
+    // What the full engine is doing; none for a car whose file does not have one.
+    std::optional<engine_synth::GasPlayer::State> gas_state() const;
     // The player's levels, at any time and from any thread.
     void set_mix(const LiveMix& mix);
     // Nothing is heard until the next set().
@@ -139,7 +153,9 @@ private:
 
     engine_synth::Sound own_; // the sound as its file has it
     engine_synth::EngineSound sound_;
-    double volume_;
+    std::unique_ptr<engine_synth::GasPlayer> gas_; // the full engine, when the file has one
+    double volume_, gas_volume_;
+    float gas_intake_;
     bool own_chargers_;
     float wind_, gear_whine_, tires_, course_;
 
@@ -161,6 +177,8 @@ private:
     Levels held_;
     LiveMix mix_;
     float gain_;
+    bool gas_heard_ = false;
+    std::atomic<int> asked_{0}; // the frames the device asks for at a time
     // The engine's own samples, a block at a time, and the last four of each part, read between them.
     void more(const engine_synth::Running& target);
     float exhaust_[kBlock] = {}, direct_[kBlock] = {};
