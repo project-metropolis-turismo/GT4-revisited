@@ -830,7 +830,8 @@ of 2 cm) or `full`. Lengths in m, areas in m2, volumes in m3, angles in degrees 
 | `gas_intake_volume` | the intake's own sound beside the exhaust's (0: not heard) |
 
 It has no turbo, supercharger or edits by note: with another turbine kit than the car is sold with, the other sound plays. The throttle plate
-follows the pedal and stays open while the limiter cuts the fuel (`live_drive`); it shuts through a gear change.
+follows the pedal and stays open while the limiter cuts the fuel (`live_drive`); it shuts through a gear change. Shut over 1.5 x the idle
+it cuts the fuel by itself after a fifth of a second, so a throttle that opens and shuts many times a second (the AI's) makes no holes.
 
 A thread of its own makes it (`GasPlayer`), 30 ms ahead of the audio thread, which wakes it as it takes the sound: a block of it can
 take most of the time that it lasts. When nothing is left in hand the sound fades out and comes back, and 10 ms more is kept from

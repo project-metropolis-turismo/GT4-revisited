@@ -398,7 +398,7 @@ engine_synth::GasPlayer::Drive live_drive(const CarSoundState& car) {
     const Running r = live_running(car);
     const bool shifting = car.clutch == 3;
     GasPlayer::Drive d;
-    d.rpm = r.rpm1, d.idle = r.idle, d.fuel = r.fuel;
+    d.rpm = r.rpm1, d.idle = r.idle, d.fuel = !car.fuel_cut && !shifting;
     d.plate = shifting ? 0 : std::clamp<double>(car.engine_throttle >= 0 ? car.engine_throttle : car.throttle, 0, 1);
     return d;
 }

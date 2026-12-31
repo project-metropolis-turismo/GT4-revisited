@@ -61,7 +61,9 @@ double along(const std::vector<CurvePoint>& curve, double x) {
 }
 
 // A cam: the valve's lift by the crank's degrees from the middle of its opening. The points go from the valve's opening to its full lift.
+// Before the first one, whose lift is what a cam's degrees are counted from, the valve leaves its seat over kSeat degrees.
 struct Cam {
+    static constexpr double kSeat = 6;
     static constexpr int kMost = 16;
     double lift[kMost], half[kMost];
     int count = 0;
@@ -71,7 +73,10 @@ struct Cam {
     }
     double at(double x) const {
         x = std::fabs(x);
-        if (x >= half[0]) return 0;
+        if (x >= half[0]) {
+            const double z = std::max(0.0, 1 - (x - half[0]) / kSeat);
+            return lift[0] * z * z;
+        }
         const int last = count - 1;
         for (int i = 1; i < last; i++)
             if (x >= half[i]) return lift[i - 1] + (half[i - 1] - x) / (half[i - 1] - half[i]) * (lift[i] - lift[i - 1]);
@@ -142,6 +147,7 @@ struct GasEngine::Inside {
     Cylinder cyl[4];
     Cam exhaust_cam, intake_cam;
     Face valve[8] = {}; // the exhaust's, then the intake's
+    double across[8] = {}; // the pressure across each
     double merged[24][3], merged_area[24];
     int exhaust_pipe[4], intake_pipe[4], tail = 0, snorkel = 0, plenum = 0;
     double exhaust_middle = 0, intake_middle = 0, piston = 0, swept = 0, least = 0, loss_by = 0;
@@ -211,21 +217,31 @@ struct GasEngine::Inside {
         const Row& x = row[p.row];
         const int j = p.first;
         const double g = x.gamma, a = x.area[j], d1 = x.density[j], u1 = x.speed[j], p1 = x.pressure[j], z = d1 * std::sqrt(g * p1 / d1);
-        if (area <= 0) {
+        if (area < 1e-9) {
             d = 0;
             valve[which] = {0, std::max(3000.0, p1 - z * u1), 0};
             return 0;
         }
-        const double gc = std::max(1.24, 1.40 - 7.0e-5 * tc), t1 = p1 / (d1 * kR);
-        double h;
-        if (pc >= p1) d = std::min(hole(area, pc, tc, p1, gc), 0.6 * (pc - p1) * volume / (gc * kR * tc) / most_by), h = gc / (gc - 1) * kR * tc;
-        else d = std::max(-hole(area, p1, t1, pc, g), 0.6 * (pc - p1) * volume / (g * kR * t1) / most_by), h = g / (g - 1) * kR * t1;
+        // The valve and the pipe's own push back are solved together: with no flow the pipe would stand at `rest`, and each kg/s
+        // takes w off the pressure across the valve.
+        const double gc = std::max(1.24, 1.40 - 7.0e-5 * tc), t1 = p1 / (d1 * kR), rest = p1 - z * u1, over = pc - rest, size = std::fabs(over);
+        const bool out = over >= 0;
+        const double w = z * kR * (out ? tc : t1) / (p1 * a);
+        double h, drop = std::clamp(across[which], 1.0, size + 1); // (from where it stood a step ago)
+        d = 0;
+        for (int i = 0; i < 2; i++) {
+            const double c = out ? hole(area, pc, tc, pc - drop, gc) : hole(area, pc + drop, t1, pc, g), k2 = c * c / drop;
+            d = 0.5 * (-k2 * w + std::sqrt(k2 * k2 * w * w + 4 * k2 * size)), drop = std::max(1.0, size - w * d);
+        }
+        across[which] = drop;
+        if (out) d = std::min(d, 0.6 * size * volume / (gc * kR * tc) / most_by), h = gc / (gc - 1) * kR * tc;
+        else d = -std::min(d, 0.6 * size * volume / (g * kR * t1) / most_by), h = g / (g - 1) * kR * t1;
         const double carried = d > 0 ? g / (g - 1) * kR * tc : h;
         double u, push;
         if (d > 0) {
-            const double k = d * (g - 1) / (g * a), qa = z + k / 2, qb = p1 - z * u1;
-            u = std::min((-qb + std::sqrt(qb * qb + 4 * qa * k * carried)) / (2 * qa), std::sqrt((g - 1) * carried / (1 + (g - 1) / 2)));
-            push = std::max(p1 + z * (u - u1), d * (g - 1) * (carried - u * u / 2) / (g * a * u));
+            const double k = d * (g - 1) / (g * a), qa = z + k / 2, qb = p1 - z * u1, root = std::sqrt(qb * qb + 4 * qa * k * carried);
+            u = std::min(qb > 0 ? 2 * k * carried / (qb + root) : (root - qb) / (2 * qa), std::sqrt((g - 1) * carried / (1 + (g - 1) / 2)));
+            push = std::max(p1 + z * (u - u1), k * (carried - u * u / 2) / u);
         } else {
             u = d / (d1 * a), push = p1 + z * (u - u1);
         }

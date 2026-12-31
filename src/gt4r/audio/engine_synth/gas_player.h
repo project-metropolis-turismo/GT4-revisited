@@ -25,7 +25,8 @@ class GasPlayer {
 public:
     static constexpr int kRate = 48000;
 
-    // What the car's engine is doing: the throttle plate's opening as the pedal has it, the fuel, the idle's revs.
+    // What the car's engine is doing: the throttle plate's opening as the pedal has it, the idle's revs, and the fuel, false
+    // while the limiter or a gear change cuts it (with the plate shut over the idle the player cuts it by itself, kHold on).
     struct Drive {
         double rpm = 900, plate = 0, idle = 900;
         bool fuel = true;
@@ -62,6 +63,7 @@ public:
 
 private:
     static constexpr int kChunk = 64, kFirstAhead = 1440, kMoreAhead = 480, kMostAhead = 4800, kFade = 7200;
+    static constexpr int kHold = kRate / 5;
     static constexpr int kOften = 5, kWithin = 15 * kRate; // so many gaps within this long are too many
     static constexpr unsigned kRing = 1u << 14;
 
@@ -88,7 +90,7 @@ private:
     ListeningLevel level_;
     GasDetail built_ = GasDetail::Off;
     unsigned asked_seen_ = 0, seen_ = 0;
-    int gliding_ = 0, fade_ = 0;
+    int gliding_ = 0, fade_ = 0, shut_ = 0; // (shut_: for how long the plate has been, samples)
     double rpm_ = 0, plate_ = 0;
 
     // From one thread to the other.
