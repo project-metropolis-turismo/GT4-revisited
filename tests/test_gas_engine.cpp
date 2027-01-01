@@ -44,6 +44,7 @@ gas_exhaust_6 = pipe 0.4 0.05
 gas_intake = 0.33 0.04 0.002 0.06 0.006
 gas_idle = 0.03 -10
 gas_rush = 0.7
+gas_idle_uneven = 6 0.12
 gas_uneven = 0.8 0.01
 gas_level = 0.2
 gas_volume = 1.5
@@ -141,6 +142,37 @@ TEST(gas_engine_rush) {
     CHECK(full > 0.1 && full < 4 && idle < 0.1 * full);
 }
 
+TEST(gas_engine_uneven_idle) {
+    // Firings that differ: an idle does not repeat itself, the full throttle stays as it was, and no burn is so short that it cracks.
+    const auto corner = [](const std::vector<float>& x) {
+        float most = 0;
+        for (size_t k = 2; k < x.size(); ++k) most = std::max(most, std::fabs(x[k] - 2 * x[k - 1] + x[k - 2]));
+        return most / rms(x);
+    };
+    const auto apart = [](const std::vector<float>& x, size_t cycle) { // one cycle less the next
+        std::vector<float> off(x.size() - cycle);
+        for (size_t k = 0; k < off.size(); ++k) off[k] = x[k + cycle] - x[k];
+        return rms(off) / rms(x);
+    };
+    EngineParts p, q;
+    q.idle_burn = 6, q.idle_charge = 0.2;
+    std::vector<float> x[2][2];
+    for (const bool uneven : {false, true}) {
+        GasEngine e;
+        e.build(uneven ? q : p);
+        for (const bool full : {false, true}) {
+            const double rpm = full ? 6000 : 900, open = full ? 1 : 0.02;
+            std::vector<float>& to = x[uneven][full];
+            to.resize(96000);
+            e.set_revs(rpm, open);
+            e.run(to.data(), nullptr, 48000, rpm, open, true, !full);
+            e.run(to.data(), nullptr, 96000, rpm, open, true, !full);
+        }
+    }
+    CHECK(apart(x[1][0], 6400) > 3 * apart(x[0][0], 6400));
+    CHECK(corner(x[1][0]) < 2 * corner(x[0][0]) && corner(x[1][1]) < 1.3f * corner(x[0][1]));
+}
+
 TEST(gas_engine_parts_in_a_file) {
     std::string why;
     const auto plain = parse_live_engine(kPlain, &why);
@@ -151,7 +183,7 @@ TEST(gas_engine_parts_in_a_file) {
     const EngineParts& p = *full->gas;
     CHECK(p.bore == 0.086 && p.rod == 0.145 && p.compression == 10 && p.fires[1] == 540 && p.exhaust_valve == 0.029 && p.intake_flow == 0.00085);
     CHECK(p.exhaust_cam.size() == 4 && p.exhaust_cam[1].x == 200 && p.exhaust_cam[3].y == 9 && p.valve_flow.size() == 3 && p.spark[1].y == 34);
-    CHECK(p.tube_width == 0.038 && p.tube[2] == 0.26 && p.exhaust.size() == 6 && p.idle_throttle == 0.03 && p.idle_spark == -10 && p.uneven_burn == 0.8 && p.rush == 0.7);
+    CHECK(p.tube_width == 0.038 && p.tube[2] == 0.26 && p.exhaust.size() == 6 && p.idle_throttle == 0.03 && p.idle_spark == -10 && p.uneven_burn == 0.8 && p.rush == 0.7 && p.idle_burn == 6 && p.idle_charge == 0.12);
     CHECK(p.exhaust[0].kind == EngineParts::Piece::Cone && p.exhaust[0].to == 0.05 && p.exhaust[3].kind == EngineParts::Piece::Box && p.exhaust[3].length == 0.004);
     CHECK(p.exhaust[4].kind == EngineParts::Piece::Perforated && p.exhaust[4].to == 0.12);
     CHECK(full->gas_level == 0.2 && full->gas_volume == 1.5 && full->gas_intake == 0.4);

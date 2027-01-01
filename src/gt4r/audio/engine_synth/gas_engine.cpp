@@ -131,7 +131,7 @@ struct GasEngine::Inside {
     };
     struct Box { double volume, mass, energy, gamma, wall, skin; };
     struct Stretch { int from, to; }; // perforated slices
-    struct Cylinder { double mass, pressure, volume, burnt = 1, heat = 0, spark = 10, burn = 52, was = -1, loss = 0; };
+    struct Cylinder { double mass, pressure, volume, burnt = 1, heat = 0, spark = 10, burn = 52, charge = 1, was = -1, loss = 0; };
 
     EngineParts parts;
     const RowWork* work = &best_row_work();
@@ -147,7 +147,7 @@ struct GasEngine::Inside {
     double in_mass[4] = {}, in_energy[4] = {}, done = 0; // what each cylinder draws in a stride, and the gases' work
     int exhaust_pipe[4], intake_pipe[4], tail = 0, snorkel = 0, plenum = 0;
     double exhaust_middle = 0, intake_middle = 0, piston = 0, swept = 0, least = 0, loss_by = 0;
-    double angle = 0, rpm = 850, throttle = 0.03, torque = 0, spark = 10, burn = 52;
+    double angle = 0, rpm = 850, throttle = 0.03, torque = 0, spark = 10, burn = 52, thin = 0; // thin: 1 with the throttle nearly shut, 0 under load
     bool fuel = true, idling = false;
     double left[2] = {}, was[2] = {}, side[2] = {}, side_by[2] = {}; // left: m3 out of each open end since the last sample
     uint32_t seed = 5, hiss = 77;
@@ -428,9 +428,14 @@ void GasEngine::Inside::turn_cylinder(int i, double turn, double dt, double shar
     // the burn, counted from the turn before it, so that a late spark can fall past the top
     const double now = ph < 360 ? ph + 360 : ph - 360, then = c.was < 360 ? c.was + 360 : c.was - 360, lit = 360 - c.spark + 7;
     if (c.was >= 0 && then < lit && now >= lit && now < lit + 90) {
-        c.burnt = 0, c.heat = !fuel ? 0 : c.mass / 13.8 * 43.5e6 * 0.93 * (1 + parts.uneven_fill * uneven[i]) * (12.8 / 14.6);
+        c.burnt = 0, c.heat = !fuel ? 0 : c.mass / 13.8 * 43.5e6 * 0.93 * (1 + parts.uneven_fill * uneven[i]) * c.charge * (12.8 / 14.6);
     }
-    if (c.was < 300 && ph >= 300) c.spark = spark + parts.uneven_burn * 3 * chance(), c.burn = burn * (1 + parts.uneven_burn * 0.1 * chance());
+    if (c.was < 300 && ph >= 300) {
+        // No two firings are alike, least of all in the thin, half burnt gas of an idle. A burn is never much shorter than usual: it would crack.
+        const double most = parts.uneven_burn + thin * parts.idle_burn;
+        c.spark = spark + std::clamp(most * 3 * chance(), -15.0, 15.0), c.burn = burn * std::exp(std::clamp(most * 0.1 * chance(), -0.35, 0.6));
+        c.charge = parts.idle_charge > 0 ? std::clamp(1 + thin * parts.idle_charge * chance(), 0.4, 1.4) : 1;
+    }
     c.was = ph;
     const double since = now >= lit && now < lit + 220 ? now - lit : -1;
     double heat = 0;
@@ -461,6 +466,7 @@ void GasEngine::Inside::stride() {
         spark = idling ? parts.idle_spark : along(parts.spark, rpm);
         if (!idling && rpm > 1200) spark += 10 * std::max(0.0, 1 - box.mass / box.volume * kR * 310 / kAir * 1.05); // (thin mixture is lit earlier)
         burn = 52 + 16 * std::max(0.0, 1 - load);
+        thin = std::clamp((0.75 - load) / 0.3, 0.0, 1.0);
     }
     pace = std::min({pace * 1.01, kStep / work->look(row[0]), kStep / kSteps / work->look(row[1]), kLongest});
     const double dt = pace, whole = dt * kSteps, w = rpm * kPi / 30, degrees = 180 / kPi, from = angle * degrees, to = (angle + w * whole) * degrees, middle = (from + to) / 2;

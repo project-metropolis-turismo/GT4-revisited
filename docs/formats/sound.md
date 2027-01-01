@@ -827,6 +827,7 @@ of 2 cm) or `full`. Lengths in m, areas in m2, volumes in m3, angles in degrees 
 | `gas_intake` | a runner's length and width, the plenum's volume, the throttle's width, the air box's volume |
 | `gas_idle` | the throttle plate's opening that holds the idle, and the spark there |
 | `gas_uneven` | how far one burn differs from the next (1: 3 degrees and 10 %), and one cylinder's filling from another's (a share) |
+| `gas_idle_uneven` | how much more the firings differ with the throttle nearly shut: added to the first figure of `gas_uneven`, and the share by which a charge's heat differs from the next one's (neither without the line) |
 | `gas_rush` | the rush of the gas itself out of the exhaust's end, which a silencer leaves standing above the pulses: 1 is about 79 dB at a meter at 100 m/s out of 42 mm, and it grows with the cube of the speed (none without the line) |
 | `gas_slices` | a slice's length in the exhaust and in the intake |
 | `gas_volume`, `gas_level` | as `volume` and `level`, for this sound (at the same `level_rpm`) |

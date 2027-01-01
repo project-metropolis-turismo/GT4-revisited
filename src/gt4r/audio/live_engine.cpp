@@ -102,6 +102,7 @@ std::optional<EngineParts> read_gas_parts(const std::map<std::string, std::strin
     line("gas_tubes", {&p.tube_width, &p.tube[0], &p.tube[1], &p.tube[2], &p.tube[3]}, 2);
     line("gas_intake", {&p.runner, &p.runner_width, &p.plenum, &p.throttle_width, &p.air_box}, 2);
     line("gas_uneven", {&p.uneven_burn, &p.uneven_fill}, 5);
+    line("gas_idle_uneven", {&p.idle_burn, &p.idle_charge}, 10);
     line("gas_rush", {&p.rush}, 10);
     line("gas_slices", {&p.slice, &p.intake_slice}, 0.1);
     if (const auto it = lines.find("gas_fires"); it != lines.end() && why.empty()) {
