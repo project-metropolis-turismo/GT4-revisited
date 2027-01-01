@@ -75,4 +75,22 @@ void move(Row& x, float dt) {
         store(x.energy + i, fnma(load(x.heat + i) * d * (su + still) * (temperature - load(x.wall + i)), t, e));
     }
 }
+
+// A perforated wall: gas goes in and out of the shell round it through packing that resists it.
+void shells(Row& x, int from, int to, float dt) {
+    const V t = dt, g = x.gamma, g1 = x.gamma - 1, half = 0.5f, twelfth = 1 / 12.f, one = 1.0f, heats = kR / (x.gamma - 1), cools = dt * 60 < 1 ? dt * 60 : 1.0f;
+    for (int i = from; i < to; i += V::N) {
+        const V d = load(x.density + i), m = load(x.flow + i), e = load(x.energy + i), sd = load(x.shell_d + i), se = load(x.shell_e + i);
+        const V inside = g1 * fnma(half * m, m * load(x.inverse + i), e), outside = g1 * se, over = inside - outside, high = vmax(inside, outside);
+        // both sides settle towards each other as exp(-by); its mean over the step is 1 / (1 + by / 2 + by^2 / 12)
+        const V ready = t * load(x.seep + i), beside = load(x.beside + i), by = ready * g * high * (one + beside);
+        const V part = ready * over / fma(by, fma(by, twelfth, half), one), mass = part * pick(above_zero(over), d, sd), heat = part * high * g / g1;
+        const V left = d - mass, held = fma(mass, beside, sd), warm = fma(heat, beside, se);
+        store(x.density + i, left);
+        store(x.inverse + i, one / left);
+        store(x.energy + i, e - heat);
+        store(x.shell_d + i, held);
+        store(x.shell_e + i, fma(cools, fma(held * heats, load(x.wall + i), V(0.0f) - warm), warm));
+    }
+}
 } // namespace

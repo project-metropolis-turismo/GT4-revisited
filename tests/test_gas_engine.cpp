@@ -43,6 +43,8 @@ gas_exhaust_5 = perforated 0.3 0.05 0.12
 gas_exhaust_6 = pipe 0.4 0.05
 gas_intake = 0.33 0.04 0.002 0.06 0.006
 gas_idle = 0.03 -10
+gas_rush = 0.7
+gas_idle_uneven = 6 0.12
 gas_uneven = 0.8 0.01
 gas_level = 0.2
 gas_volume = 1.5
@@ -103,6 +105,74 @@ TEST(gas_engine_alike_on_every_processor) {
     CHECK(rms(off) < 0.02 * rms(x));
 }
 
+TEST(gas_engine_perforated_walls) {
+    // A still pipe with a shell round some of its slices: gas goes over until both sides are level, and none is lost. What lies
+    // beside the stretch stays as it is, and one slice at a time gives what several do.
+    auto row = std::make_unique<Row>();
+    for (const RowWork* work : {&row_work_base(), &best_row_work()}) {
+        Row& x = *row;
+        x.gamma = 1.33f, x.clear(), x.count = 40;
+        for (int i = 0; i < 40; ++i) x.density[i] = 0.5f, x.inverse[i] = 2, x.energy[i] = (i == 12 ? 160000.0f : 101325.0f) / 0.33f, x.wall[i] = 101325.0f / (0.5f * 287.0f);
+        for (int i = 10; i < 13; ++i) x.seep[i] = 0.1f, x.beside[i] = 0.25f, x.shell_d[i] = 0.5f, x.shell_e[i] = 101325.0f / 0.33f;
+        const float all = x.density[12] + x.shell_d[12] / 0.25f;
+        for (int n = 0; n < 4000; ++n) work->shells(x, 10, 13, 1e-5f);
+        CHECK(std::abs(x.density[12] + x.shell_d[12] / 0.25f - all) < 2e-3f * all && x.density[12] < 0.49f);
+        CHECK(std::abs(x.energy[12] - x.shell_e[12]) < 1e-3f * x.energy[12] && std::abs(x.energy[10] * 0.33f - 101325.0f) < 50);
+        CHECK(std::abs(x.inverse[12] * x.density[12] - 1) < 1e-5f && x.density[13] == 0.5f && x.density[19] == 0.5f && x.energy[14] == 101325.0f / 0.33f);
+    }
+}
+
+TEST(gas_engine_rush) {
+    // The rush of the gas: much at full throttle, little at the idle.
+    EngineParts p;
+    p.exhaust = {{EngineParts::Piece::Cone, 0.08, 0.078, 0.05}, {EngineParts::Piece::Pipe, 1, 0.05, 0}, {EngineParts::Piece::Perforated, 0.3, 0.05, 0.12},
+                 {EngineParts::Piece::Box, 0.004, 0, 0}, {EngineParts::Piece::Pipe, 0.4, 0.042, 0}};
+    EngineParts q = p;
+    q.rush = 1;
+    const auto apart = [&](double rpm, double throttle) {
+        GasEngine a, b;
+        a.build(p), b.build(q), a.set_revs(rpm, throttle), b.set_revs(rpm, throttle);
+        steady(a, rpm, throttle, 9600), steady(b, rpm, throttle, 9600);
+        const std::vector<float> x = steady(a, rpm, throttle, 9600), y = steady(b, rpm, throttle, 9600);
+        std::vector<float> off(x.size());
+        for (size_t k = 0; k < x.size(); ++k) off[k] = y[k] - x[k];
+        return rms(off);
+    };
+    const double full = apart(6000, 1), idle = apart(900, 0.03);
+    CHECK(full > 0.1 && full < 4 && idle < 0.1 * full);
+}
+
+TEST(gas_engine_uneven_idle) {
+    // Firings that differ: an idle does not repeat itself, the full throttle stays as it was, and no burn is so short that it cracks.
+    const auto corner = [](const std::vector<float>& x) {
+        float most = 0;
+        for (size_t k = 2; k < x.size(); ++k) most = std::max(most, std::fabs(x[k] - 2 * x[k - 1] + x[k - 2]));
+        return most / rms(x);
+    };
+    const auto apart = [](const std::vector<float>& x, size_t cycle) { // one cycle less the next
+        std::vector<float> off(x.size() - cycle);
+        for (size_t k = 0; k < off.size(); ++k) off[k] = x[k + cycle] - x[k];
+        return rms(off) / rms(x);
+    };
+    EngineParts p, q;
+    q.idle_burn = 6, q.idle_charge = 0.2;
+    std::vector<float> x[2][2];
+    for (const bool uneven : {false, true}) {
+        GasEngine e;
+        e.build(uneven ? q : p);
+        for (const bool full : {false, true}) {
+            const double rpm = full ? 6000 : 900, open = full ? 1 : 0.02;
+            std::vector<float>& to = x[uneven][full];
+            to.resize(96000);
+            e.set_revs(rpm, open);
+            e.run(to.data(), nullptr, 48000, rpm, open, true, !full);
+            e.run(to.data(), nullptr, 96000, rpm, open, true, !full);
+        }
+    }
+    CHECK(apart(x[1][0], 6400) > 3 * apart(x[0][0], 6400));
+    CHECK(corner(x[1][0]) < 2 * corner(x[0][0]) && corner(x[1][1]) < 1.3f * corner(x[0][1]));
+}
+
 TEST(gas_engine_parts_in_a_file) {
     std::string why;
     const auto plain = parse_live_engine(kPlain, &why);
@@ -113,7 +183,7 @@ TEST(gas_engine_parts_in_a_file) {
     const EngineParts& p = *full->gas;
     CHECK(p.bore == 0.086 && p.rod == 0.145 && p.compression == 10 && p.fires[1] == 540 && p.exhaust_valve == 0.029 && p.intake_flow == 0.00085);
     CHECK(p.exhaust_cam.size() == 4 && p.exhaust_cam[1].x == 200 && p.exhaust_cam[3].y == 9 && p.valve_flow.size() == 3 && p.spark[1].y == 34);
-    CHECK(p.tube_width == 0.038 && p.tube[2] == 0.26 && p.exhaust.size() == 6 && p.idle_throttle == 0.03 && p.idle_spark == -10 && p.uneven_burn == 0.8);
+    CHECK(p.tube_width == 0.038 && p.tube[2] == 0.26 && p.exhaust.size() == 6 && p.idle_throttle == 0.03 && p.idle_spark == -10 && p.uneven_burn == 0.8 && p.rush == 0.7 && p.idle_burn == 6 && p.idle_charge == 0.12);
     CHECK(p.exhaust[0].kind == EngineParts::Piece::Cone && p.exhaust[0].to == 0.05 && p.exhaust[3].kind == EngineParts::Piece::Box && p.exhaust[3].length == 0.004);
     CHECK(p.exhaust[4].kind == EngineParts::Piece::Perforated && p.exhaust[4].to == 0.12);
     CHECK(full->gas_level == 0.2 && full->gas_volume == 1.5 && full->gas_intake == 0.4);

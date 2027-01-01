@@ -43,6 +43,9 @@ struct EngineParts {
     double idle_throttle = 0.025, idle_spark = -14; // what holds the idle
     double uneven_burn = 1;    // how far one burn differs from the next: 1 is 3 degrees and 10 %
     double uneven_fill = 0.02; // and one cylinder's filling from another's
+    double idle_burn = 0;      // with the throttle nearly shut, so much is added to uneven_burn,
+    double idle_charge = 0;    // and a charge gives so much more or less heat than the next (a share)
+    double rush = 0;           // the rush of the gas itself out of the exhaust's end: 1 is a silencer's, 0 none
     double slice = 0.0125, intake_slice = 0.025;
 };
 

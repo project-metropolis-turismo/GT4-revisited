@@ -1,7 +1,8 @@
 #pragma once
 
 // From pascals at one meter to a level for a loudspeaker: two real decibels become one, by a slow measure of what the
-// ear hears, so that the idle is still heard beside a full throttle 35 dB louder; the highest peaks are rounded.
+// ear hears, so that the idle is still heard beside a full throttle 35 dB louder (down to about 60 dB, a silenced idle); the highest
+// peaks are rounded.
 
 #include <algorithm>
 #include <cmath>
@@ -25,7 +26,7 @@ public:
             ear_[2] += (e - ear_[2]) * 0.8f, e = ear_[2];
             const float p = e * e * 1.6f;
             loud_ += (p - loud_) * (p > loud_ ? 0.0006f : 0.0003f);
-            const float gain = 0.0045f * std::min(12.0f, 1 / std::sqrt(std::sqrt(loud_ / 820 + 1e-12f)));
+            const float gain = 0.0045f * std::min(40.0f, 1 / std::sqrt(std::sqrt(loud_ / 820 + 1e-12f)));
             x[k] = rounded(v * gain);
             if (beside) beside[k] = rounded(beside[k] * gain);
         }
