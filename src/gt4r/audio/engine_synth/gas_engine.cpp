@@ -130,7 +130,7 @@ struct GasEngine::Inside {
         double cut = 0, wall = 0, pushed = 0;        // pushed: how fast the air outside an open end moves already
     };
     struct Box { double volume, mass, energy, gamma, wall, skin; };
-    struct Shell { int slice; double volume, density, energy, breath; }; // round a perforated stretch
+    struct Stretch { int from, to; }; // perforated slices
     struct Cylinder { double mass, pressure, volume, burnt = 1, heat = 0, spark = 10, burn = 52, was = -1, loss = 0; };
 
     EngineParts parts;
@@ -138,7 +138,7 @@ struct GasEngine::Inside {
     Row row[2]; // the exhaust, the intake
     std::vector<Pipe> pipes;
     std::vector<Box> boxes;
-    std::vector<Shell> shells;
+    std::vector<Stretch> perforated;
     Cylinder cyl[4];
     Cam exhaust_cam, intake_cam;
     Face valve[8] = {}; // the exhaust's, then the intake's
@@ -150,7 +150,8 @@ struct GasEngine::Inside {
     double angle = 0, rpm = 850, throttle = 0.03, torque = 0, spark = 10, burn = 52;
     bool fuel = true, idling = false;
     double left[2] = {}, was[2] = {}, side[2] = {}, side_by[2] = {}; // left: m3 out of each open end since the last sample
-    uint32_t seed = 5;
+    uint32_t seed = 5, hiss = 77;
+    double rush_by = 0, rush_width = 0, rough = 0, slow = 0; // the rush of the gas: see rushing()
     // The engine's own steps, whose ends fall anywhere between the samples: `left` at each, by seconds from the last sample.
     struct Knot { double at, left[2]; };
     static constexpr int kKnots = 32;
@@ -163,6 +164,15 @@ struct GasEngine::Inside {
         double s = 0;
         for (int i = 0; i < 12; i++) seed = seed * 1664525u + 1013904223u, s += seed / 4294967296.;
         return s - 6;
+    }
+    // The gas is rough where it leaves the last baffles and the pipe's end. The sound of that grows with the cube of its speed, and
+    // moves up with it: strongest about where half the pipe's width passes by in one swing. q: m3/s, at a sample.
+    double rushing(double q) {
+        hiss = hiss * 1664525u + 1013904223u;
+        const double u = std::min(300.0, std::fabs(q) * rush_by), by = std::min(0.9, 2 * kPi * 0.5 * u / rush_width / kRate);
+        rough += ((hiss / 4294967296. - 0.5) * 3.4641 - rough) * by;      // (evenly spread from -0.5 to 0.5, made 1 strong)
+        slow += (rough - slow) * by / 4;
+        return 0.2e-6 * parts.rush * u * u * u * (rush_width / 0.042) * (rough - slow) * std::sqrt((2 - by) / std::max(by, 1e-6));
     }
     double gamma(const Pipe& p) const { return row[p.row].gamma; }
 
@@ -194,7 +204,13 @@ struct GasEngine::Inside {
             x.rub[j] = float(0.012 / width);
             x.narrow[j] = kind == EngineParts::Piece::Catalyst ? float(32 * 4e-5 / (channel * channel)) : 0;
             x.heat[j] = kind == EngineParts::Piece::Catalyst ? 0 : float(0.0032 * 4 / width * g / (g - 1) * kR);
-            if (kind == EngineParts::Piece::Perforated) shells.push_back({j, (kPi * shell * shell / 4 - area) * p.cut * 0.92, kAir / (kR * t), kAir / (g - 1), 0.25 * kPi * width * p.cut});
+            x.shell_d[j] = x.density[j], x.shell_e[j] = x.energy[j], x.seep[j] = x.beside[j] = 0;
+            if (kind != EngineParts::Piece::Perforated) continue;
+            x.seep[j] = float(0.25 * kPi * width / (area * 220)); // a quarter of the wall is holes
+            x.beside[j] = float(area / ((kPi * shell * shell / 4 - area) * 0.92));
+            // (the passes run on over up to seven slices past a stretch: one that begins among them joins it)
+            if (perforated.empty() || j > perforated.back().to + 7) perforated.push_back({j, j});
+            perforated.back().to = j + 1;
         }
     }
     void close(int which, End end, int to) {
@@ -260,7 +276,7 @@ void GasEngine::Inside::build() {
     exhaust_cam.set(e.exhaust_cam, e.exhaust_lift, open_e), intake_cam.set(e.intake_cam, e.intake_lift, open_i);
     exhaust_middle = 180 - e.exhaust_opens + open_e / 2, intake_middle = 360 - e.intake_opens + open_i / 2;
     piston = kPi * e.bore * e.bore / 4, swept = piston * e.stroke, least = swept / (e.compression - 1), loss_by = 3.26 * std::pow(e.bore, -0.2);
-    pipes.clear(), boxes.clear(), shells.clear();
+    pipes.clear(), boxes.clear(), perforated.clear();
     row[0].gamma = 1.33f, row[1].gamma = 1.4f;
     row[0].clear(), row[1].clear();
 
@@ -305,6 +321,8 @@ void GasEngine::Inside::build() {
         cyl[i] = Cylinder{};
         cyl[i].mass = kAir * (least + swept / 2) / (kR * 500), cyl[i].pressure = kAir, cyl[i].volume = volume_at(std::fmod(1440 - at[i], 720) * kPi / 180);
     }
+    const double mouth = row[0].area[pipes[tail].first + pipes[tail].count];
+    rush_by = 1 / mouth, rush_width = std::sqrt(4 * mouth / kPi), rough = slow = 0;
     for (int s = 0; s < 2; s++) {
         const Pipe& q = pipes[s ? snorkel : tail];
         was[s] = side[s] = 0;
@@ -393,14 +411,7 @@ void GasEngine::Inside::ends(int r, double dt) {
     }
     work->move(x, float(dt));
     if (r == 0)
-        for (Shell& s : shells) { // the perforated wall: gas goes in and out of the shell through packing that resists it
-            const int i = s.slice;
-            const double v = 1. / x.per_volume[i], pc = (g - 1) * s.energy, pi = (g - 1) * (x.energy[i] - 0.5 * x.flow[i] * x.flow[i] / x.density[i]), high = std::max(pi, pc);
-            const double tau = v * s.volume / (v + s.volume) / (g * high * s.breath / 220), dv = (pi - pc) / 220 * s.breath * tau * (1 - std::exp(-dt / tau));
-            const double dm = (pi > pc ? x.density[i] : s.density) * dv, dh = g / (g - 1) * high * dv;
-            x.density[i] -= float(dm / v), x.inverse[i] = 1 / x.density[i], x.energy[i] -= float(dh / v), s.density += dm / s.volume, s.energy += dh / s.volume;
-            s.energy += (s.density * kR * x.wall[i] / (g - 1) - s.energy) * std::min(1.0, dt * 60);
-        }
+        for (const Stretch& s : perforated) work->shells(x, s.from, s.to, float(dt));
     for (size_t j = 0; j < boxes.size(); j++) {
         Box& q = boxes[j];
         if ((q.gamma > 1.36) != (r == 1)) continue;
@@ -510,7 +521,7 @@ void GasEngine::Inside::step(float* exhaust, float* intake) {
     const int past = k - 1;
     for (int i = past; i < knot_count; i++) knots[i - past] = {knots[i].at - at, {knots[i].left[0] - now[0], knots[i].left[1] - now[1]}};
     knot_count -= past;
-    *exhaust = float(side[0]);
+    *exhaust = float(parts.rush > 0 ? side[0] + rushing(was[0]) : side[0]);
     if (intake) *intake = float(side[1]);
 }
 

@@ -20,7 +20,7 @@
 #endif
 
 const gt4r::audio::engine_synth::RowWork* gt4r::audio::engine_synth::row_work_avx2() {
-    static const RowWork w{"AVX2, 8 slices at a time", look, faces, move};
+    static const RowWork w{"AVX2, 8 slices at a time", look, faces, move, shells};
     return &w;
 }
 #else

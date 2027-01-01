@@ -9,7 +9,7 @@ namespace gt4r::audio::engine_synth {
 
 void Row::clear() {
    // every slice still, thin and at one atmosphere: the empty ones stay so, since nothing leaves them
-    for (float* p : {flow, energy, speed, pressure, half_d, half_u, half_p, next_d, next_u, next_p, face_m, face_i, face_e, area, per_volume, per_length, rub, narrow, heat, wall})
+    for (float* p : {flow, energy, speed, pressure, half_d, half_u, half_p, next_d, next_u, next_p, face_m, face_i, face_e, area, per_volume, per_length, rub, narrow, heat, wall, seep, beside, shell_d, shell_e})
         std::fill(p, p + kMost + kSpare, 0.0f);
     std::fill(density, density + kMost + kSpare, 1.0f);
     std::fill(inverse, inverse + kMost + kSpare, 1.0f);
@@ -22,11 +22,11 @@ void Row::clear() {
 
 const RowWork& row_work_base() {
 #if defined(GAS_SSE2)
-    static const RowWork w{"SSE2, 4 slices at a time", look, faces, move};
+    static const RowWork w{"SSE2, 4 slices at a time", look, faces, move, shells};
 #elif defined(GAS_NEON)
-    static const RowWork w{"NEON, 4 slices at a time", look, faces, move};
+    static const RowWork w{"NEON, 4 slices at a time", look, faces, move, shells};
 #else
-    static const RowWork w{"one slice at a time", look, faces, move};
+    static const RowWork w{"one slice at a time", look, faces, move, shells};
 #endif
     return w;
 }

@@ -25,16 +25,20 @@ struct Row {
     GAS_ROW(narrow);   // drag of narrow channels (a catalyst)
     GAS_ROW(heat);     // how readily the wall takes heat
     GAS_ROW(wall);     // the wall's temperature, K
+    GAS_ROW(seep);     // how readily gas goes through the slice's wall into a shell round it: 1/s for each Pa, 0 where there is none
+    GAS_ROW(beside);   // the slice's volume by its shell's
+    GAS_ROW(shell_d); GAS_ROW(shell_e);    // the density and the energy of the gas in that shell
 #undef GAS_ROW
     void clear();
 };
 
-// The three passes over a row, for one kind of processor.
+// The passes over a row, for one kind of processor.
 struct RowWork {
     const char* name;
     float (*look)(Row&);             // speeds and pressures; gives the fastest wave, in slices a second
     void (*faces)(Row&, float dt);   // what crosses every face
     void (*move)(Row&, float dt);    // the slices a step on
+    void (*shells)(Row&, int from, int to, float dt); // what goes through the walls of these slices, and of up to seven after them
 };
 const RowWork& row_work_base();    // what every processor of this kind has: SSE2, NEON, or one by one
 const RowWork* row_work_avx2();    // null where the program was built without it
